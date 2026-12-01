@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
+import { join } from 'node:path'
 import type { Duplex } from 'node:stream'
 import { allowsProject } from './access.ts'
 import type { AiConfig } from './ai/settings.ts'
@@ -31,6 +32,8 @@ import { GIT_PREFIX, handleGit } from './git-http.ts'
 import type { HomeAssistant } from './homeassistant/client.ts'
 import type { HomeAssistantSettings } from './homeassistant/settings.ts'
 import type { Host } from './host.ts'
+import { ICONS_DIR, iconFile } from '../../packages/sdk/src/icons/icon.ts'
+import { getProject } from './projects.ts'
 import { json, refuseUpgrade } from './http.ts'
 import { createLiveSockets } from './live.ts'
 import { bearerTokenAuth, createMcpHandler, MCP_PATH, mcpAuth, type McpAuthenticator } from './mcp/http.ts'
@@ -155,6 +158,11 @@ export function createApp(
     publicUrl: web.publicUrl,
     devices,
     appleAppId: web.appleAppId,
+    projectIcon: async (project, size) => {
+      if (!getProject(host, project)) return undefined
+      const build = await options.runtime?.storedBuild(project).catch(() => undefined)
+      return build && join(build, ICONS_DIR, iconFile(size))
+    },
   })
   const deviceSockets = createDeviceSockets({ db: host.db, allowlist: web.allowlist, devices })
   const liveSockets = createLiveSockets({ db: host.db, auth, publicUrl: web.publicUrl })

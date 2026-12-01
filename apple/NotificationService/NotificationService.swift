@@ -4,6 +4,7 @@ import UserNotifications
 /// from command pushes and registers the category a notification push names
 /// (`aps.category`, `hobwork.<id>`) from the actions in its `hobwork` key. Categories have
 /// to exist before iOS shows a notification, and every notification can have its own actions.
+/// Notifications from hobs show the hob's icon in place of Hobwork's (see `HobSender`).
 final class NotificationService: UNNotificationServiceExtension {
     private var contentHandler: ((UNNotificationContent) -> Void)?
     private var original: UNNotificationContent?
@@ -58,16 +59,22 @@ final class NotificationService: UNNotificationServiceExtension {
             }
             return
         }
-        guard let payload = NotificationPayload(userInfo: content.userInfo), payload.actions?.isEmpty == false else {
+        guard let payload = NotificationPayload(userInfo: content.userInfo) else {
             deliver(content)
             return
         }
+        let hob = HobSender.hob(icon: payload.icon, project: payload.project)
         Task {
             let (service, content) = pending.value
             if let category = await NotificationCategories.register(payload) {
                 content.categoryIdentifier = category
             }
-            service.deliver(content)
+            // The sending hob's icon instead of Hobwork's, like Pushover's per-app icons.
+            guard let hob, let icon = await HobSender.icon(hob, host: host) else {
+                service.deliver(content)
+                return
+            }
+            service.deliver(HobSender.content(content, hob: hob, icon: icon))
         }
     }
 

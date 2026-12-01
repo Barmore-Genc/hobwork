@@ -1,0 +1,87 @@
+import Foundation
+import Intents
+import UserNotifications
+
+/// Shows the hob that sent a notification in place of Hobwork's icon, the way Pushover shows
+/// each application's icon: the notification becomes a communication notification from that
+/// hob, so iOS and macOS draw the hob's icon as the sender's picture with a small Hobwork icon
+/// in its corner. Needs the Communication Notifications entitlement; without it, or without an
+/// icon, the notification shows as before.
+enum HobSender {
+    static func isHobName(_ name: String) -> Bool {
+        name.range(of: "^[a-z0-9][a-z0-9._-]{0,63}$", options: .regularExpression) != nil
+    }
+
+    /// Whose icon to show: the hob an `icon` path names (`/api/projects/<hob>/icon`, which the
+    /// notify hob sets for the app it sends for), else the hob that sent the notification.
+    static func hob(userInfo: [AnyHashable: Any]) -> String? {
+        guard let payload = NotificationPayload(userInfo: userInfo) else { return nil }
+        return hob(icon: payload.icon, project: payload.project)
+    }
+
+    static func hob(icon: String?, project: String?) -> String? {
+        if let icon, let path = URLComponents(string: icon)?.path {
+            let parts = path.split(separator: "/").map(String.init)
+            if parts.count == 4, parts[0] == "api", parts[1] == "projects", parts[3] == "icon",
+               isHobName(parts[2]) {
+                return parts[2]
+            }
+        }
+        guard let project, isHobName(project) else { return nil }
+        return project
+    }
+
+    /// The hob's icon from the cache in the app group, fetched again once a day. A stale copy
+    /// is better than Hobwork's icon when the host does not answer.
+    static func icon(_ hob: String, host: URL? = nil, now: Date = .now) async -> Data? {
+        guard isHobName(hob) else { return nil }
+        let file = cacheDirectory.appending(path: "\(hob).png")
+        let cached = try? Data(contentsOf: file)
+        if cached != nil, let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
+           now.timeIntervalSince(modified) < maxAge {
+            return cached
+        }
+        guard let pairing = StoredPairing.load(), host == nil || host == pairing.host,
+              let fresh = await HostAPI(host: pairing.host, token: pairing.credentials.token).hobIcon(hob)
+        else { return cached }
+        try? FileManager.default.createDirectory(at: cacheDirectory, withIntermediateDirectories: true)
+        try? fresh.write(to: file, options: .atomic)
+        return fresh
+    }
+
+    /// The same notification, sent by the hob. The title stays the title: it is the sender's
+    /// name, which iOS shows in bold where the title was.
+    static func content(_ content: UNMutableNotificationContent, hob: String, icon: Data) -> UNNotificationContent {
+        let id = "hobwork.hob.\(hob)"
+        let image = INImage(imageData: icon)
+        let sender = INPerson(
+            personHandle: INPersonHandle(value: id, type: .unknown),
+            nameComponents: nil,
+            displayName: content.title.isEmpty ? hob : content.title,
+            image: image,
+            contactIdentifier: nil,
+            customIdentifier: id
+        )
+        let intent = INSendMessageIntent(
+            recipients: nil,
+            outgoingMessageType: .outgoingMessageText,
+            content: content.body,
+            speakableGroupName: nil,
+            conversationIdentifier: content.threadIdentifier.isEmpty ? id : content.threadIdentifier,
+            serviceName: nil,
+            sender: sender,
+            attachments: nil
+        )
+        intent.setImage(image, forParameterNamed: \.sender)
+        let interaction = INInteraction(intent: intent, response: nil)
+        interaction.direction = .incoming
+        interaction.donate(completion: nil)
+        return (try? content.updating(from: intent)) ?? content
+    }
+
+    private static let maxAge: TimeInterval = 24 * 60 * 60
+
+    private static var cacheDirectory: URL {
+        AppGroup.containerURL.appending(path: "Library/Caches/HobIcons", directoryHint: .isDirectory)
+    }
+}

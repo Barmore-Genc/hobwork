@@ -94,6 +94,8 @@ targets:
             CFBundleURLSchemes: [hobwork]
         NSSupportsLiveActivities: true
         NSSupportsLiveActivitiesFrequentUpdates: true
+        # Notifications from hobs are communication notifications, so they show the hob's icon.
+        NSUserActivityTypes: [INSendMessageIntent]
         # Relay grant renewals arrive as background pushes.
         UIBackgroundModes: [remote-notification]
         NSAlarmKitUsageDescription: Hobs on your Hobwork host can set alarms and timers on this device.
@@ -174,6 +176,8 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         NSExtension:
+          NSExtensionAttributes:
+            IntentsSupported: [INSendMessageIntent]
           NSExtensionPointIdentifier: com.apple.usernotifications.service
           NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
     settings:

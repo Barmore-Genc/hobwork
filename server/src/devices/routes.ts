@@ -7,6 +7,7 @@ import { getUser, isAllowed } from '../auth/users.ts'
 import { AASA_PATH } from '../apps/app-links.ts'
 import { DEFAULT_APPLE_APP_ID, type Allowlist } from '../config.ts'
 import { HttpError, json, readJson, redirect } from '../http.ts'
+import { fileStats, sendFile } from '../static.ts'
 import type { Devices } from './devices.ts'
 import { createNfcPage, NFC_PATH, page } from './nfc-page.ts'
 import { SurfaceError } from './hob-surfaces.ts'
@@ -53,6 +54,9 @@ const LIVE_ACTIVITIES_PATH = '/api/devices/live-activities'
 const HOBS_PATH = '/api/devices/hobs'
 const INTENTS_PATH = '/api/devices/intents'
 const WIDGET_PATH = /^\/api\/devices\/widgets\/([a-z0-9][a-z0-9-]*)$/
+// A hob's icon for the notification service extension, which has the device
+// token but no web session. It shows the icon as the sender's picture.
+const ICON_PATH = /^\/api\/devices\/icons\/([a-z0-9][a-z0-9._-]*)$/
 const SHARE_PATH = '/api/devices/share'
 const UPLOADS_PATH = '/api/devices/uploads'
 // <hob>/<share target>/<upload ID>
@@ -196,6 +200,8 @@ export function createDeviceRoutes(options: {
   publicUrl: string
   devices: Devices
   appleAppId?: string
+  // The rendered PNG icon of a hob's deployed build at this size, if it has one.
+  projectIcon?: (project: string, size: number) => Promise<string | undefined>
 }) {
   const { db, auth, allowlist, publicUrl, devices } = options
   const appleAppId = options.appleAppId ?? DEFAULT_APPLE_APP_ID
@@ -328,6 +334,18 @@ export function createDeviceRoutes(options: {
       if (!(err instanceof DeviceError)) throw err
       json(res, err.code === 'unsupported' ? 403 : 400, { error: err.message, code: err.code })
     }
+  }
+
+  // PNG only: iOS cannot draw the SVG letter icon of an unbuilt hob, so that
+  // is a 404 and the notification keeps Hobwork's icon.
+  async function icon(req: IncomingMessage, res: ServerResponse, project: string, search: URLSearchParams) {
+    requireDevice(req)
+    const asked = Number(search.get('size'))
+    const size = [64, 180, 192, 512].includes(asked) ? asked : 180
+    const path = await options.projectIcon?.(project, size)
+    const stats = path ? fileStats(path) : undefined
+    if (!path || !stats) throw new HttpError(404, 'This hob has no icon yet')
+    sendFile(req, res, path, stats, 'private, max-age=3600', { 'x-content-type-options': 'nosniff' })
   }
 
   // Hobs with a widget or intents, for the widget's and Shortcuts' pickers.
@@ -485,6 +503,16 @@ export function createDeviceRoutes(options: {
     if (widgetMatch && req.method === 'GET') {
       try {
         await widget(req, res, widgetMatch[1]!)
+      } catch (err) {
+        if (err instanceof HttpError) json(res, err.status, { error: err.message })
+        else throw err
+      }
+      return true
+    }
+    const iconMatch = ICON_PATH.exec(pathname)
+    if (iconMatch && req.method === 'GET') {
+      try {
+        await icon(req, res, iconMatch[1]!, search)
       } catch (err) {
         if (err instanceof HttpError) json(res, err.status, { error: err.message })
         else throw err

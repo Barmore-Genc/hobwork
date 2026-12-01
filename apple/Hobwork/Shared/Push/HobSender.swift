@@ -1,5 +1,7 @@
 import Foundation
+import ImageIO
 import Intents
+import UniformTypeIdentifiers
 import UserNotifications
 
 /// Shows the hob that sent a notification in place of Hobwork's icon, the way Pushover shows
@@ -53,7 +55,7 @@ enum HobSender {
     /// name, which iOS shows in bold where the title was.
     static func content(_ content: UNMutableNotificationContent, hob: String, icon: Data) -> UNNotificationContent {
         let id = "hobwork.hob.\(hob)"
-        let image = INImage(imageData: icon)
+        let image = INImage(imageData: circleSafe(icon))
         let sender = INPerson(
             personHandle: INPersonHandle(value: id, type: .unknown),
             nameComponents: nil,
@@ -77,6 +79,39 @@ enum HobSender {
         interaction.direction = .incoming
         interaction.donate(completion: nil)
         return (try? content.updating(from: intent)) ?? content
+    }
+
+    /// How much of the sender's picture the icon takes. The system crops that picture to a
+    /// circle, and at this size a square icon with rounded corners, as app icons are drawn,
+    /// stays inside it.
+    static let iconScale = 0.8
+
+    /// The icon made smaller on a larger square, so the circle does not cut its edges. The
+    /// margin takes the color of the icon's corner. Data that is not an image comes back as is.
+    static func circleSafe(_ icon: Data) -> Data {
+        guard let source = CGImageSourceCreateWithData(icon as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
+              let corner = image.cropping(to: CGRect(x: 0, y: 0, width: 1, height: 1))
+        else { return icon }
+        let side = max(image.width, image.height)
+        guard let context = CGContext(
+            data: nil, width: side, height: side, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ) else { return icon }
+        let canvas = CGRect(x: 0, y: 0, width: side, height: side)
+        context.interpolationQuality = .high
+        context.draw(corner, in: canvas)
+        let width = Double(image.width) * iconScale
+        let height = Double(image.height) * iconScale
+        context.draw(image, in: CGRect(
+            x: (Double(side) - width) / 2, y: (Double(side) - height) / 2, width: width, height: height
+        ))
+        let output = NSMutableData()
+        guard let result = context.makeImage(),
+              let destination = CGImageDestinationCreateWithData(output, UTType.png.identifier as CFString, 1, nil)
+        else { return icon }
+        CGImageDestinationAddImage(destination, result, nil)
+        return CGImageDestinationFinalize(destination) ? output as Data : icon
     }
 
     private static let maxAge: TimeInterval = 24 * 60 * 60

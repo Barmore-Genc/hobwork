@@ -223,6 +223,18 @@ struct HostAPI: Sendable {
         request(method: "POST", path: "api/devices/events", body: event)
     }
 
+    /// A hob's icon as PNG, which notifications show as the sender's picture. Nil when the
+    /// hob has no rendered icon or the host does not answer within a few seconds.
+    func hobIcon(_ hob: String) async -> Data? {
+        var request = request(method: "GET", path: "api/devices/icons/\(hob)")
+        request.timeoutInterval = 5
+        request.setValue("image/png", forHTTPHeaderField: "Accept")
+        guard let (data, response) = try? await session.data(for: request),
+              (response as? HTTPURLResponse)?.statusCode == 200, !data.isEmpty
+        else { return nil }
+        return data
+    }
+
     func resultRequest(_ result: DeviceCallResult) -> URLRequest {
         request(method: "POST", path: "api/devices/results", body: result)
     }

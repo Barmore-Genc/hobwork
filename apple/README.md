@@ -16,7 +16,7 @@ open Hobwork.xcodeproj
 Every `just` recipe regenerates the project first. Targets:
 
 - `Hobwork`: the app, for iOS and macOS.
-- `HobworkNotificationService`: notification service extension, for iOS and macOS. It opens sealed relay pushes and answers the relay's proof and renewal pushes (see Push). Pushes with actions name a category `hobwork.<id>` that the app has never seen, so the extension registers it from the payload's `hobwork.actions` before the system shows the notification. Command pushes (`hobwork.command` without `foreground`) run through the same command runner as the app, post the result to `POST /api/devices/results` and replace the notification text with a summary. When the extension runs out of time, the system shows the host's text.
+- `HobworkNotificationService`: notification service extension, for iOS and macOS. It opens sealed relay pushes and answers the relay's proof and renewal pushes (see Push). Pushes with actions name a category `hobwork.<id>` that the app has never seen, so the extension registers it from the payload's `hobwork.actions` before the system shows the notification. Command pushes (`hobwork.command` without `foreground`) run through the same command runner as the app, post the result to `POST /api/devices/results` and replace the notification text with a summary. Notifications from hobs become communication notifications from the hob (`HobSender` in `Hobwork/Shared/Push/`), so they show the hob's icon instead of Hobwork's; see Hob icons in `docs/architecture.md`. When the extension runs out of time, the system shows the host's text.
 - `HobworkWidgets` (iOS only): widget extension with the Live Activity AlarmKit shows for timers, with Pause, Resume, Cancel and Stop buttons. The buttons run `AlarmControlIntent` (`Hobwork/Alarms/AlarmControlIntent.swift`), a `LiveActivityIntent` that is part of both the app and the extension, as Apple requires; iOS runs it in the app, which AlarmKit authorized. It also has hobs' Live Activities, the hob widget and the Hob Action and Hob Page controls (see Live Activities, widgets and intents).
 - `HobworkShare` (iOS only): the share extension, "Hobwork" in the share sheet. It lists the hobs' share targets that take what was shared, uploads files in parts from disk and runs the target's route (see Share targets in `docs/architecture.md`). Sources: `ShareExtension/` and `Hobwork/Shared/Share/`, which the app compiles too so the tests reach it.
 - `HobworkTests`: unit tests (Swift Testing), for iOS and macOS. Tests of iOS-only capabilities are in `HobworkTests/iOS/`.
@@ -32,11 +32,11 @@ State shared with the extensions lives in the app group `group.dev.bgenc.hobwork
 
 | Target | Entitlements |
 | --- | --- |
-| Hobwork | Push, App Attest, App Groups, HealthKit with background delivery, NFC tag reading, Associated Domains (optional) |
+| Hobwork | Push, Communication Notifications, App Attest, App Groups, HealthKit with background delivery, NFC tag reading, Associated Domains (optional) |
 | HobworkNotificationService | App Groups, HealthKit |
 | HobworkWidgets | App Groups |
 | HobworkShare | App Groups |
-| Hobwork (macOS) | Push, App Attest, App Sandbox with outgoing connections, App Groups |
+| Hobwork (macOS) | Push, Communication Notifications, App Attest, App Sandbox with outgoing connections, App Groups |
 | HobworkNotificationService (macOS) | App Sandbox with outgoing connections, App Groups |
 
 The App Attest entitlement says `development`; TestFlight and App Store builds use the production environment whatever it says. The macOS targets use the `-macOS` files (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`) and the hardened runtime.

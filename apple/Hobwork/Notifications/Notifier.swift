@@ -87,8 +87,13 @@ final class Notifier: NSObject, CapabilityHandler {
         if let category = await NotificationCategories.register(notification.payload) {
             content.categoryIdentifier = category
         }
+        var shown: UNNotificationContent = content
+        if let hob = HobSender.hob(icon: notification.icon, project: notification.project),
+           let icon = await HobSender.icon(hob) {
+            shown = HobSender.content(content, hob: hob, icon: icon)
+        }
         do {
-            try await center.add(UNNotificationRequest(identifier: notification.id, content: content, trigger: nil))
+            try await center.add(UNNotificationRequest(identifier: notification.id, content: shown, trigger: nil))
         } catch {
             throw CallError(code: "failed", message: error.localizedDescription)
         }

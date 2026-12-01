@@ -25,14 +25,14 @@ _udid name="":
     #!/usr/bin/env bash
     set -euo pipefail
     devices="$(xcrun simctl list devices available)"
-    if [ -n '{{name}}' ]; then
-        match="$(echo "$devices" | grep -F '{{name}} (' | tail -1 || true)"
+    if [ -n {{quote(name)}} ]; then
+        match="$(echo "$devices" | grep -F {{quote(name + " (")}} | tail -1 || true)"
     else
         match="$(echo "$devices" | awk '/^-- iOS /{in_ios=1; next} /^-- /{in_ios=0} in_ios' \
             | grep -E '^ +iPhone' | tail -1 || true)"
     fi
     if [ -z "$match" ]; then
-        echo 'no available iPhone simulator{{ if name != "" { " named " + name } else { "" } }}' >&2
+        echo {{quote("no available iPhone simulator" + if name != "" { " named " + name } else { "" })}} >&2
         exit 1
     fi
     echo "$match" | sed -E 's/.*\(([0-9A-Fa-f-]{36})\).*/\1/'
@@ -46,7 +46,7 @@ build: generate
 run name="": generate
     #!/usr/bin/env bash
     set -euo pipefail
-    udid="$(just _udid '{{name}}')"
+    udid="$(just _udid {{quote(name)}})"
     xcodebuild -scheme Hobwork -destination "id=$udid" -derivedDataPath {{derived}} build
     xcrun simctl boot "$udid" 2>/dev/null || true
     xcrun simctl bootstatus "$udid" -b
@@ -66,7 +66,7 @@ _device name="" field="identifier":
     set -euo pipefail
     json="$(mktemp)"
     xcrun devicectl list devices --json-output "$json" >/dev/null
-    python3 - "$json" '{{name}}' '{{field}}' <<'PY'
+    python3 - "$json" {{quote(name)}} '{{field}}' <<'PY'
     import json, sys
     devices = json.load(open(sys.argv[1]))["result"]["devices"]
     for device in devices:
@@ -87,16 +87,16 @@ _device name="" field="identifier":
 install-device name="": generate
     #!/usr/bin/env bash
     set -euo pipefail
-    device="$(just _device '{{name}}')"
+    device="$(just _device {{quote(name)}})"
     # Signing registers a device with the team only when it builds for that device.
-    xcodebuild -scheme Hobwork -destination "id=$(just _device '{{name}}' udid)" \
+    xcodebuild -scheme Hobwork -destination "id=$(just _device {{quote(name)}} udid)" \
         -derivedDataPath {{derived}} -allowProvisioningUpdates -allowProvisioningDeviceRegistration build
     xcrun devicectl device install app --device "$device" \
         "{{derived}}/Build/Products/Debug-iphoneos/Hobwork.app"
 
 # Run on a connected iPhone or iPad, e.g. `just run-device "Kaan's iPhone"`
 run-device name="": (install-device name)
-    xcrun devicectl device process launch --device "$(just _device '{{name}}')" {{bundle_id}}
+    xcrun devicectl device process launch --device "$(just _device {{quote(name)}})" {{bundle_id}}
 
 # Archive a release build and upload it to App Store Connect for TestFlight
 upload: generate
@@ -114,7 +114,7 @@ upload: generate
 test name="": generate
     #!/usr/bin/env bash
     set -euo pipefail
-    udid="$(just _udid '{{name}}')"
+    udid="$(just _udid {{quote(name)}})"
     xcodebuild -scheme Hobwork -destination "id=$udid" -derivedDataPath {{derived}} \
         -only-testing:HobworkTests test
 
@@ -123,7 +123,7 @@ test name="": generate
 test-host host cookie name="": generate
     #!/usr/bin/env bash
     set -euo pipefail
-    udid="$(just _udid '{{name}}')"
+    udid="$(just _udid {{quote(name)}})"
     TEST_RUNNER_HOBWORK_TEST_HOST='{{host}}' TEST_RUNNER_HOBWORK_TEST_COOKIE='{{cookie}}' \
         xcodebuild -scheme Hobwork -destination "id=$udid" -derivedDataPath {{derived}} \
         -only-testing:HobworkTests/HostIntegrationTests test
@@ -133,7 +133,7 @@ test-host host cookie name="": generate
 smoke host name="": generate
     #!/usr/bin/env bash
     set -euo pipefail
-    udid="$(just _udid '{{name}}')"
+    udid="$(just _udid {{quote(name)}})"
     xcrun simctl boot "$udid" 2>/dev/null || true
     xcrun simctl bootstatus "$udid" -b
     xcrun simctl uninstall "$udid" {{bundle_id}}
@@ -200,7 +200,7 @@ test-host-mac host cookie sign="team": generate
 reset-app name="":
     #!/usr/bin/env bash
     set -euo pipefail
-    udid="$(just _udid '{{name}}')"
+    udid="$(just _udid {{quote(name)}})"
     xcrun simctl bootstatus "$udid" -b
     xcrun simctl uninstall "$udid" {{bundle_id}}
 

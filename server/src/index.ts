@@ -27,6 +27,7 @@ import { createHomeAssistantSettings } from './homeassistant/settings.ts'
 import { createTriggerRegistry } from './homeassistant/triggers.ts'
 import { repoPath, type Host } from './host.ts'
 import { startHousekeeping } from './housekeeping.ts'
+import { failInterruptedMerges } from './merge-queue.ts'
 import { failInterruptedRuns } from './pipeline/runner.ts'
 import { installHooks, listProjects } from './projects.ts'
 import { homeAssistantClientLogger, triggerRegistryLogger } from './runtime/homeassistant.ts'
@@ -105,7 +106,8 @@ checkIsolation()
 const image = imageDir()
 const vmScheduler = createVmScheduler({
   ...config.vmBudget,
-  reclaim: async ({ project, branch }) => (branch === undefined ? false : workspaces.stopIfIdle(project, branch)),
+  reclaim: async ({ kind, project, branch }) =>
+    kind === 'workspace' ? branch !== undefined && (await workspaces.stopIfIdle(project, branch)) : runtime.retireIfIdle(project),
 })
 const memoryHeadroomMb = loadOomHeadroom()
 const oomKiller = createOomKiller({
@@ -169,6 +171,7 @@ const workspaces: WorkspaceManager<InteractiveWorkspaceVm> = createWorkspaceMana
 })
 workspaces.resetStatuses()
 failInterruptedRuns(host)
+failInterruptedMerges(host)
 
 const triggers = createTriggerRegistry({
   ha: homeAssistant,
@@ -201,6 +204,7 @@ await backfillHaServices(host)
 await backfillHaEvents(host)
 homeAssistant.start()
 await runtime.start()
+delivery.resume()
 const housekeeping = startHousekeeping(host, { runtime, branches: { workspaces, delivery, runtime, data } })
 const storage = createStorageUsage(host)
 void storage.measureAll(listProjects(host))

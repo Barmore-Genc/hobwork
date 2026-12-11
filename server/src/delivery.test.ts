@@ -6,10 +6,12 @@ import { createAgentToken, type Agent } from './agents.ts'
 import { createDelivery, type Deployment } from './delivery.ts'
 import { git, GitError } from './git.ts'
 import { repoPath } from './host.ts'
+import { activeMergeOf } from './merge-queue.ts'
 import { startHostPipelineVm } from './pipeline/host-backend.ts'
 import type { StartPipelineVm } from './pipeline/runner.ts'
 import { createProject, DEFAULT_BRANCH } from './projects.ts'
 import { createBranch } from './repo.ts'
+import { HostBusyError } from './sandbox/scheduler.ts'
 import { createTestHost } from './test-host.ts'
 import { fakePackageJson, seedMain, type Files } from './test-project.ts'
 import { listVersions } from './versions.ts'
@@ -57,6 +59,16 @@ async function changeBranch(branch: string, files: Files, message = `Change ${br
 async function branchWith(branch: string, files: Files): Promise<void> {
   await createBranch(host, project, branch)
   await changeBranch(branch, files)
+}
+
+async function branchIn(name: string, branch: string, files: Files): Promise<void> {
+  await createBranch(host, name, branch)
+  const { dir } = await workspaces.open(name, branch)
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(dir, path)), { recursive: true })
+    writeFileSync(join(dir, path), content)
+  }
+  await workspaces.commit(name, branch, `Change ${branch}`, agent)
 }
 
 beforeEach(async () => {
@@ -265,6 +277,86 @@ test('merges of one project run one at a time and each lands on the previous one
   const files = await inRepo(['ls-tree', '-r', '--name-only', DEFAULT_BRANCH])
   expect(files).toContain('src/one.ts')
   expect(files).toContain('src/two.ts')
+})
+
+test('a merge of another hob waits for the one running, so one merge runs at a time', async () => {
+  const other = 'spoolman'
+  await createProject(host, other)
+  await seedMain(host, other)
+  await branchWith('spools', { 'src/spools.ts': '1\n' })
+  await branchIn(other, 'filaments', { 'src/filaments.ts': '1\n' })
+
+  let active = 0
+  let maxActive = 0
+  const startVm: StartPipelineVm = async (options) => {
+    active++
+    maxActive = Math.max(maxActive, active)
+    // Holds the slot long enough that a merge which does not wait overlaps.
+    await new Promise((resolve) => setTimeout(resolve, 50))
+    const vm = await startHostPipelineVm(options)
+    return {
+      ...vm,
+      async stop() {
+        active--
+        await vm.stop()
+      },
+    }
+  }
+
+  const shared = delivery(startVm)
+  const results = await Promise.all([
+    shared.merge({ project, branch: 'spools', summary: 'Spools', agent }),
+    shared.merge({ project: other, branch: 'filaments', summary: 'Filaments', agent }),
+  ])
+  expect(results.map((result) => result.status)).toEqual(['merged', 'merged'])
+  expect(maxActive).toBe(1)
+  const queued = host.db.prepare('SELECT branch, status FROM merge_queue ORDER BY id').all()
+  expect(queued.map((row) => [row.branch, row.status])).toEqual([
+    ['spools', 'merged'],
+    ['filaments', 'merged'],
+  ])
+})
+
+test('a branch that is already queued is not merged twice', async () => {
+  await branchWith('spools', { 'src/spools.ts': '1\n' })
+  const held = Promise.withResolvers<void>()
+  const startVm: StartPipelineVm = async (options) => {
+    await held.promise
+    return startHostPipelineVm(options)
+  }
+
+  const shared = delivery(startVm)
+  const first = shared.merge({ project, branch: 'spools', summary: 'Spools', agent })
+  await vi.waitFor(() => expect(activeMergeOf(host, project)).toMatchObject({ branch: 'spools', status: 'running' }))
+  await expect(shared.merge({ project, branch: 'spools', summary: 'Spools again', agent })).rejects.toThrow(
+    'spools is merging now',
+  )
+  held.resolve()
+  expect((await first).status).toBe('merged')
+})
+
+test('a merge waits when the host has no room for a VM instead of failing', async () => {
+  await branchWith('spools', { 'src/spools.ts': '1\n' })
+  let starts = 0
+  const startVm: StartPipelineVm = async (options) => {
+    starts++
+    if (starts === 1) throw new HostBusyError('Hobwork is busy: there was no room to start a pipeline VM for filament')
+    return startHostPipelineVm(options)
+  }
+
+  const shared = createDelivery(host, {
+    workspaces,
+    pipeline: { startVm },
+    deploy: async () => {},
+    mergeRetryMs: 10,
+  })
+  expect((await shared.merge({ project, branch: 'spools', summary: 'Spools', agent })).status).toBe('merged')
+  expect(starts).toBe(2)
+  const entry = host.db.prepare('SELECT status, attempts, version_number FROM merge_queue').get()
+  expect(entry).toMatchObject({ status: 'merged', attempts: 1, version_number: 2 })
+  // The attempt that found no room stays in the pipeline history, with what happened.
+  const busyRun = host.db.prepare("SELECT status, failed_step FROM pipeline_runs WHERE status = 'failed'").get()
+  expect(busyRun).toMatchObject({ failed_step: 'typecheck' })
 })
 
 test('refuses uncommitted changes, empty branches and hosts without a pipeline backend', async () => {

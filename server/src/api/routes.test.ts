@@ -4,10 +4,11 @@ import { verifyAgentToken } from '../agents.ts'
 import { createDelivery, type Deployment } from '../delivery.ts'
 import { git } from '../git.ts'
 import { repoPath } from '../host.ts'
+import { enqueueMerge, finishMerge, takeNextMerge } from '../merge-queue.ts'
 import { createProject, DEFAULT_BRANCH } from '../projects.ts'
 import { generateEd25519KeyPair } from '../ssh/keys.ts'
 import { createTestHost } from '../test-host.ts'
-import { seedMain } from '../test-project.ts'
+import { FAKE_PROJECT, seedMain } from '../test-project.ts'
 import { signedIn, startTestApp, writeHeaders } from '../test-web.ts'
 import { recordVersion } from '../versions.ts'
 import { createWorkspaceManager, type ExecWorkspaceVm } from '../workspaces.ts'
@@ -85,6 +86,7 @@ test('projects overview shows status and the current version', async () => {
     {
       name: 'filament',
       defaultBranch: 'main',
+      description: null,
       starred: false,
       tags: [],
       status: 'ready',
@@ -92,6 +94,15 @@ test('projects overview shows status and the current version', async () => {
       iconUrl: '/api/projects/filament/icon',
     },
   ])
+})
+
+test('the projects overview shows the description the hob declares', async () => {
+  const project = await createProject(host, 'filament')
+  const files = { ...FAKE_PROJECT, 'hobwork.json': '{ "description": "  Tracks spools on the shelf  " }' }
+  const commit = await seedMain(host, 'filament', files)
+  recordVersion(host, { projectId: project.id, commit, summary: 'Track spools' })
+
+  expect(await jsonOf(await get('/api/projects'))).toMatchObject([{ description: 'Tracks spools on the shelf' }])
 })
 
 function put(path: string, body: unknown) {
@@ -122,6 +133,35 @@ test('hobs can be starred, tagged, moved and searched', async () => {
     { tag: 'weekly', hobs: 1 },
   ])
   expect(await jsonOf(await get('/api/projects/bins'))).toMatchObject({ starred: false, tags: ['outside', 'weekly'] })
+})
+
+test('the merge queue lists the merge running, the ones waiting and the ones that ended', async () => {
+  await projectWithTwoVersions()
+  const spools = enqueueMerge(host, { project: 'filament', branch: 'spools', summary: 'Add spools' })
+  enqueueMerge(host, { project: 'filament', branch: 'reels', summary: 'Add reels' })
+
+  expect(await jsonOf(await get('/api/merge-queue'))).toMatchObject({
+    running: null,
+    waiting: [
+      { project: 'filament', branch: 'spools', summary: 'Add spools', status: 'queued', agent: null },
+      { project: 'filament', branch: 'reels', status: 'queued' },
+    ],
+    recent: [],
+  })
+
+  takeNextMerge(host)
+  expect(await jsonOf(await get('/api/merge-queue'))).toMatchObject({
+    running: { branch: 'spools', status: 'running' },
+    waiting: [{ branch: 'reels' }],
+  })
+
+  finishMerge(host, spools.entry.id, { status: 'merged', message: 'Version 2 on main', versionNumber: 2 })
+  expect(await jsonOf(await get('/api/merge-queue'))).toMatchObject({
+    running: null,
+    waiting: [{ branch: 'reels' }],
+    recent: [{ branch: 'spools', status: 'merged', versionNumber: 2 }],
+  })
+  expect((await get('/api/merge-queue', {})).status).toBe(401)
 })
 
 test('bad stars, tags, moves and searches are refused', async () => {

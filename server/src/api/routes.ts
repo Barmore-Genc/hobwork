@@ -12,12 +12,13 @@ import type { User } from '../auth/users.ts'
 import type { Delivery } from '../delivery.ts'
 import type { Host } from '../host.ts'
 import { HttpError, json, readJson } from '../http.ts'
+import { activeMergeOf, finishedMerges, queuedMerges, runningMerge, type MergeQueueEntry } from '../merge-queue.ts'
 import { listConnections, revokeGrant } from '../oauth/grants.ts'
 import { latestRun } from '../pipeline/runner.ts'
 import { allTags, hobTags, isStarred, listHobs, moveHob, setStarred, setTags } from '../project-list.ts'
 import { getProject, getProjectOrRenamed, ProjectError, renamedProject, type Project } from '../projects.ts'
 import type { ProjectData } from '../data/project-data.ts'
-import { readProjectConfig, type ProjectConfig } from '../runtime/config.ts'
+import { deployedConfig as deployedConfigOf, type ProjectConfig } from '../runtime/config.ts'
 import { nextRun, parseCron } from '../runtime/cron.ts'
 import { PERSON_TIME_ZONE } from '../runtime/scheduler.ts'
 import {
@@ -51,7 +52,8 @@ import { getVersion, listVersions, type Version } from '../versions.ts'
 import type { ExecWorkspaceVm, WorkspaceManager } from '../workspaces.ts'
 
 // ready: deployed, and the runtime starts when something calls it.
-export type ProjectStatus = 'ready' | 'running' | 'updating'
+// queued: a merge of this hob waits for the one running now.
+export type ProjectStatus = 'ready' | 'running' | 'updating' | 'queued'
 
 const VERSION_PAGE = 20
 const MAX_VERSION_PAGE = 100
@@ -94,6 +96,23 @@ function versionView(version: Version) {
 
 function userActor(user: User): Actor {
   return { kind: 'user', id: user.id, name: user.name }
+}
+
+function mergeEntryView(entry: MergeQueueEntry) {
+  return {
+    id: entry.id,
+    project: entry.project,
+    branch: entry.branch,
+    summary: entry.summary,
+    agent: entry.agent,
+    status: entry.status,
+    message: entry.message,
+    pipelineRunId: entry.pipelineRunId,
+    versionNumber: entry.versionNumber,
+    createdAt: entry.createdAt,
+    startedAt: entry.startedAt,
+    finishedAt: entry.finishedAt,
+  }
 }
 
 function requireProjectByName(host: Host, name: string): Project {
@@ -180,10 +199,18 @@ export function createApiRoutes(options: {
   const { host, auth, delivery, runtime } = options
 
   // What the deployed version declares. Without a runtime (tests), the newest version's.
-  async function deployedConfig(project: string): Promise<ProjectConfig | undefined> {
-    if (runtime) return (await runtime.config(project)).config
-    const [latest] = listVersions(host, project, 1)
-    return latest && readProjectConfig(host, project, latest.commit)
+  function deployedConfig(project: string): Promise<ProjectConfig | undefined> {
+    return deployedConfigOf(host, project, runtime)
+  }
+
+  // The hob's own one line, for the lists that show it under the name. A hob
+  // without a version, or with a hobwork.json that does not read, has none.
+  async function descriptionOf(project: string): Promise<string | null> {
+    try {
+      return (await deployedConfig(project))?.description ?? null
+    } catch {
+      return null
+    }
   }
 
   // True when the deployed version has a UI, or has not been built yet.
@@ -237,6 +264,7 @@ export function createApiRoutes(options: {
     const secretHosts = options.secrets?.hosts(project.name) ?? []
     return {
       entryPoints: entryPoints ?? null,
+      description: config?.description ?? null,
       ...(configError ? { configError } : {}),
       egress: [...new Set([...(config?.egress ?? []), ...secretHosts])].sort().map((entry) => describeEgress(entry, options.privateEgress ?? [])),
       browser: {
@@ -308,8 +336,15 @@ export function createApiRoutes(options: {
     const current =
       (deployed !== null && deployed !== undefined ? getVersion(host, project.name, deployed) : undefined) ??
       listVersions(host, project.name, 1)[0]
+    const merge = activeMergeOf(host, project.name)
     const status: ProjectStatus =
-      latestRun(host, project.name)?.status === 'running' ? 'updating' : runtimeStatus?.running ? 'running' : 'ready'
+      merge?.status === 'running' || latestRun(host, project.name)?.status === 'running'
+        ? 'updating'
+        : merge?.status === 'queued'
+          ? 'queued'
+          : runtimeStatus?.running
+            ? 'running'
+            : 'ready'
     return { status, current }
   }
 
@@ -345,24 +380,29 @@ export function createApiRoutes(options: {
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,
-      handle: ({ res, query }) =>
+      handle: async ({ res, query }) => {
+        const projects = projectCall(() => listHobs(host, query.get('q') ?? ''))
         json(
           res,
           200,
-          projectCall(() => listHobs(host, query.get('q') ?? '')).map((project) => {
-            const { status, current } = projectState(project)
-            return {
-              name: project.name,
-              defaultBranch: project.defaultBranch,
-              starred: project.starred,
-              tags: project.tags,
-              status,
-              currentVersion: current ? versionView(current) : null,
-              iconUrl: iconUrl(project.name),
-              ...(options.storage ? { storage: options.storage.get(project) } : {}),
-            }
-          }),
-        ),
+          await Promise.all(
+            projects.map(async (project) => {
+              const { status, current } = projectState(project)
+              return {
+                name: project.name,
+                defaultBranch: project.defaultBranch,
+                description: await descriptionOf(project.name),
+                starred: project.starred,
+                tags: project.tags,
+                status,
+                currentVersion: current ? versionView(current) : null,
+                iconUrl: iconUrl(project.name),
+                ...(options.storage ? { storage: options.storage.get(project) } : {}),
+              }
+            }),
+          ),
+        )
+      },
     },
     {
       method: 'PUT',
@@ -408,6 +448,18 @@ export function createApiRoutes(options: {
       method: 'GET',
       pattern: /^\/api\/tags$/,
       handle: ({ res }) => json(res, 200, allTags(host)),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/merge-queue$/,
+      handle: ({ res }) => {
+        const running = runningMerge(host)
+        json(res, 200, {
+          running: running ? mergeEntryView(running) : null,
+          waiting: queuedMerges(host).map(mergeEntryView),
+          recent: finishedMerges(host).map(mergeEntryView),
+        })
+      },
     },
     {
       method: 'GET',

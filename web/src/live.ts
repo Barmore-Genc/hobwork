@@ -8,6 +8,7 @@ export type Change =
   | { kind: 'invocations'; project: string; id: number }
   | { kind: 'logs'; project: string }
   | { kind: 'branches'; project: string }
+  | { kind: 'merges' }
   | { kind: 'browser'; project: string }
   | { kind: 'secrets' }
   | { kind: 'agents' }
@@ -152,6 +153,9 @@ export function browserChanged(project: string): LiveFilter {
 export function branchesChanged(project: string): LiveFilter {
   return (change) => (change.kind === 'branches' || change.kind === 'invocations') && change.project === project
 }
+
+// The merge queue, and versions, which a merge adds to.
+export const mergesChanged: LiveFilter = (change) => change.kind === 'merges' || change.kind === 'projects'
 
 // Restoring needs another name while a project has the old one.
 export const trashChanged: LiveFilter = (change) => change.kind === 'trash' || change.kind === 'projects'

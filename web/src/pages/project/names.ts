@@ -24,6 +24,7 @@ export const EVENT_LABELS: Record<string, string> = {
   'egress-blocked': 'Blocked',
   trigger: 'Home Assistant',
   pipeline: 'Check',
+  merge: 'Merge',
   migration: 'Data change',
   db: 'Data',
   secret: 'Secret',

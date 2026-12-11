@@ -15,6 +15,7 @@ import { createFileTools } from '../files.ts'
 import type { HomeAssistant } from '../homeassistant/client.ts'
 import { getHaServices, haServicesNote } from '../homeassistant/services.ts'
 import type { Host } from '../host.ts'
+import { deployedConfig } from '../runtime/config.ts'
 import type { Runtime } from '../runtime/runtime.ts'
 import type { SecretStore } from '../secrets.ts'
 import type { StorageUsage } from '../storage.ts'
@@ -168,29 +169,41 @@ export function createMcpServer({
     }
   }
 
+  // hobwork.json's one line about a hob. A hob without a version, or with a
+  // hobwork.json that does not read, has none.
+  async function descriptionOf(project: string): Promise<string | null> {
+    try {
+      return (await deployedConfig(host, project, runtime))?.description ?? null
+    } catch {
+      return null
+    }
+  }
+
   server.registerTool(
     'list_hobs',
     {
       description:
-        'List the hobs you have access to, starred ones first, in the order the user arranged them. Each has its tags and the disk space it uses in bytes (storage), measured every few minutes. storage is null until the first measurement.',
+        'List the hobs you have access to, starred ones first, in the order the user arranged them. Each has the one line it declares about itself (description, null when hobwork.json has none), its tags and the disk space it uses in bytes (storage), measured every few minutes. storage is null until the first measurement.',
       inputSchema: {
         query: z.string().optional().describe(`Only list hobs that match. ${QUERY_HELP} Example: "tag:kitchen -is:starred name:sleep-*"`),
       },
       annotations: { readOnlyHint: true },
     },
-    ({ query }) =>
-      json(
-        listHobs(host, query)
-          .filter(({ name }) => allowsProject(agent.access, name))
-          .map((p) => ({
-            name: p.name,
-            starred: p.starred,
-            tags: p.tags,
-            defaultBranch: p.defaultBranch,
-            createdAt: p.createdAt,
-            ...(storage ? { storage: storage.get(p) } : {}),
-          })),
-      ),
+    async ({ query }) => {
+      const hobs = listHobs(host, query).filter(({ name }) => allowsProject(agent.access, name))
+      const descriptions = await Promise.all(hobs.map(({ name }) => descriptionOf(name)))
+      return json(
+        hobs.map((p, i) => ({
+          name: p.name,
+          description: descriptions[i] ?? null,
+          starred: p.starred,
+          tags: p.tags,
+          defaultBranch: p.defaultBranch,
+          createdAt: p.createdAt,
+          ...(storage ? { storage: storage.get(p) } : {}),
+        })),
+      )
+    },
   )
 
   server.registerTool(

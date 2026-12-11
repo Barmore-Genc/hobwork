@@ -7,6 +7,7 @@ import { DeletedProjectsPage } from './pages/DeletedProjects.tsx'
 import { DeviceConnectPage } from './pages/DeviceConnect.tsx'
 import { HostRequestPage } from './pages/HostRequest.tsx'
 import { LoginPage } from './pages/Login.tsx'
+import { MergeQueuePage } from './pages/MergeQueue.tsx'
 import { ProjectPage } from './pages/Project.tsx'
 import { ActivityPage } from './pages/project/Activity.tsx'
 import { ProjectAiPage } from './pages/project/Ai.tsx'
@@ -25,6 +26,7 @@ import { Notice } from './ui.tsx'
 function Page({ pathname }: { pathname: string }) {
   if (pathname === '/') return <ProjectsPage />
   if (pathname === '/activity') return <AllActivityPage />
+  if (pathname === '/queue') return <MergeQueuePage />
   if (pathname === '/agents') return <AgentsPage />
   if (pathname === '/settings') return <SettingsPage />
   if (pathname === '/secrets') return <SecretsPage />

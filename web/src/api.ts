@@ -12,7 +12,7 @@ export type Session = {
   signIn: { oidc: { name: string } | null; passkey: boolean }
 }
 
-export type ProjectStatus = 'ready' | 'running' | 'updating'
+export type ProjectStatus = 'ready' | 'running' | 'updating' | 'queued'
 
 // timeZone is null until a browser or app reports one, and hobs use host's
 // until then. manual: chosen in Settings, so reports leave it alone.
@@ -30,6 +30,8 @@ export type Version = {
 export type ProjectSummary = {
   name: string
   defaultBranch: string
+  // What the hob does, from hobwork.json. Null when it declares nothing.
+  description: string | null
   starred: boolean
   tags: string[]
   status: ProjectStatus
@@ -89,6 +91,8 @@ export type ProjectDetail = {
   // The version that runs now. It can differ from the newest while a deploy runs or after one failed.
   currentVersion: number | null
   iconUrl: string
+  // What the hob does, from hobwork.json. Null when it declares nothing.
+  description: string | null
   entryPoints: EntryPoints | null
   configError?: string
   egress: EgressTarget[]
@@ -425,6 +429,28 @@ export type HomeAssistantSettings = {
 
 export type HomeAssistantTest = { ok: true; version: string | null } | { ok: false; error: string }
 
+export type MergeQueueStatus = 'queued' | 'running' | 'merged' | 'conflict' | 'failed'
+
+export type MergeQueueEntry = {
+  id: number
+  project: string
+  branch: string
+  summary: string
+  agent: string | null
+  status: MergeQueueStatus
+  // What the merge waits for, or why it ended.
+  message: string
+  pipelineRunId: number | null
+  versionNumber: number | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+// running: the merge going on now, waiting: the merges in the order they run,
+// recent: the merges that ended, newest first.
+export type MergeQueue = { running: MergeQueueEntry | null; waiting: MergeQueueEntry[]; recent: MergeQueueEntry[] }
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -489,6 +515,7 @@ export const api = {
   homeScreenHobs: () => request<{ hobs: string[] }>('GET', '/api/home-screen'),
   homeScreenLink: (choice: { hobs: string[]; opens: 'hobwork' | 'own' }) => request<{ url: string }>('POST', '/api/home-screen', choice),
   tags: () => request<{ tag: string; hobs: number }[]>('GET', '/api/tags'),
+  mergeQueue: () => request<MergeQueue>('GET', '/api/merge-queue'),
   project: (name: string) => request<ProjectDetail>('GET', `/api/projects/${encodeURIComponent(name)}`),
   deleteProject: (project: string, confirm: string) =>
     request<{ deleted: string; recoverableUntil: string; trashDays: number }>(

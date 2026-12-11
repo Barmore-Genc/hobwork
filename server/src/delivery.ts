@@ -1,15 +1,27 @@
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Agent } from './agents.ts'
+import { getAgent, type Agent } from './agents.ts'
 import type { User } from './auth/users.ts'
 import { recordBranchMerge } from './branch-merges.ts'
 import { git, GitError, HOBWORK_IDENTITY } from './git.ts'
 import { repoPath, type Host } from './host.ts'
+import {
+  activeMergeOf,
+  enqueueMerge,
+  finishMerge,
+  mergesAhead,
+  queuedMerges,
+  requeueMerge,
+  takeNextMerge,
+  type MergeQueueEntry,
+} from './merge-queue.ts'
 import { allowedBuildsChange } from './pipeline/pnpm-settings.ts'
 import { readBlob, runPipeline, type PipelineOptions, type PipelineRun } from './pipeline/runner.ts'
 import { ALLOW_MAIN_ENV, DEFAULT_BRANCH, ProjectError, requireProject } from './projects.ts'
 import { assertNotDefaultBranch, branchExists, validateBranchName } from './repo.ts'
+import { appendLog } from './runtime/logs.ts'
+import { HostBusyError } from './sandbox/scheduler.ts'
 import { getVersion, recordVersion, type Version } from './versions.ts'
 import type { ExecWorkspaceVm, WorkspaceManager } from './workspaces.ts'
 
@@ -45,6 +57,22 @@ export type DeliveryOptions = {
   // Without a pipeline VM backend, merge refuses. Restore does not run the pipeline.
   pipeline?: PipelineOptions
   deploy?: Deploy
+  // How long a merge that found no room for a VM waits before it asks again.
+  mergeRetryMs?: number
+  // How often it may find no room before it gives up.
+  mergeAttempts?: number
+}
+
+export type MergeRequest = { project: string; branch: string; summary: string; agent: Agent }
+
+const DEFAULT_MERGE_RETRY_MS = 30_000
+const DEFAULT_MERGE_ATTEMPTS = 10
+
+type Waiter = { resolve: (result: MergeResult) => void; reject: (err: unknown) => void }
+
+function queuedMessage(entry: MergeQueueEntry): string {
+  const state = entry.status === 'running' ? 'is merging now' : 'is waiting in the merge queue'
+  return `${entry.project}/${entry.branch} ${state} (merge ${entry.id}). Wait for it to finish instead of merging it twice: the versions list says how it went.`
 }
 
 function authorEnv(agent: Agent): Record<string, string> {
@@ -78,6 +106,13 @@ async function installScriptChange(gitDir: string, before: string, after: string
 export function createDelivery(host: Host, options: DeliveryOptions) {
   const deploy = options.deploy ?? (async () => {})
   const queues = new Map<string, Promise<unknown>>()
+  const retryDelayMs = options.mergeRetryMs ?? DEFAULT_MERGE_RETRY_MS
+  const maxAttempts = options.mergeAttempts ?? DEFAULT_MERGE_ATTEMPTS
+  // Callers waiting for a queued merge, by queue entry.
+  const waiting = new Map<number, Waiter>()
+  let working = false
+  let asked = false
+  let retryTimer: NodeJS.Timeout | undefined
 
   // Everything that moves main runs one at a time per project, so each merge is
   // tested against the main it lands on.
@@ -90,6 +125,10 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
         if (queues.get(project) === run) queues.delete(project)
       })
     return run
+  }
+
+  function mergeLog(entry: { project: string; branch: string }, level: 'info' | 'warn' | 'error', message: string) {
+    appendLog(host, { project: entry.project, branch: entry.branch, source: 'pipeline', level, event: 'merge', message })
   }
 
   async function deployVersion(deployment: Deployment): Promise<string | undefined> {
@@ -109,14 +148,14 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
     work: string,
     branch: string,
     summary: string,
-    agent: Agent,
+    agent: Agent | undefined,
   ): Promise<{ commit: string; branchHead: string } | { conflict: string[]; output: string }> {
     const inWork = (args: string[], env?: Record<string, string>, input?: string) =>
       git(args, { cwd: work, env, input })
     const main = (await inWork(['rev-parse', `origin/${DEFAULT_BRANCH}`])).trim()
     const branchHead = (await inWork(['rev-parse', 'HEAD'])).trim()
     const base = (await inWork(['merge-base', main, branchHead])).trim()
-    const env = authorEnv(agent)
+    const env = agent ? authorEnv(agent) : HOBWORK_IDENTITY
     await inWork(['reset', '--quiet', '--soft', base])
     await inWork(['commit', '--quiet', '--allow-empty', '--no-verify', '--file', '-'], env, summary)
     try {
@@ -135,17 +174,47 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
     return { commit, branchHead }
   }
 
-  async function merge(request: { project: string; branch: string; summary: string; agent: Agent }): Promise<MergeResult> {
+  // Queues the merge and waits for its turn. A merge is the biggest thing the
+  // host runs, so only one goes at a time: another hob's merge, or a second
+  // branch of the same hob, waits in `merge_queue` until this one finished.
+  async function merge(request: MergeRequest): Promise<MergeResult> {
     const { project, branch, agent } = request
     const summary = request.summary.trim()
     validateBranchName(branch)
     assertNotDefaultBranch(branch)
+    requireProject(host, project)
+    if (!options.pipeline) throw new ProjectError('This Hobwork host cannot merge: no pipeline VM backend is configured')
+    if (!summary) throw new ProjectError('Merge summary must not be empty')
+    const active = activeMergeOf(host, project)
+    if (active?.branch === branch) throw new ProjectError(queuedMessage(active))
+
+    // Nothing may be awaited before this: merges of one hob keep the order they
+    // were asked in.
+    const queued = enqueueMerge(host, { project, branch, summary, agentId: agent.id })
+    if (queued.existing) throw new ProjectError(queuedMessage(queued.entry))
+    const entry = queued.entry
+    const ahead = mergesAhead(host, entry)
+    mergeLog(
+      entry,
+      'info',
+      ahead === 0 ? `Merge of ${branch} queued` : `Merge of ${branch} queued behind ${ahead === 1 ? 'another merge' : `${ahead} other merges`}`,
+    )
+    const deferred = Promise.withResolvers<MergeResult>()
+    waiting.set(entry.id, { resolve: deferred.resolve, reject: deferred.reject })
+    pump()
+    return deferred.promise
+  }
+
+  async function runMerge(entry: MergeQueueEntry): Promise<MergeResult> {
+    const { project, branch } = entry
+    const summary = entry.summary
+    const agent = entry.agentId === null ? undefined : getAgent(host.db, entry.agentId)
     const { id: projectId } = requireProject(host, project)
     const pipeline = options.pipeline
     if (!pipeline) throw new ProjectError('This Hobwork host cannot merge: no pipeline VM backend is configured')
-    if (!summary) throw new ProjectError('Merge summary must not be empty')
 
     return serialized(project, async () => {
+      // The branch and its workspace may have changed while the merge waited.
       if (!(await branchExists(host, project, branch))) {
         throw new ProjectError(`Branch "${branch}" does not exist in ${project}`)
       }
@@ -168,7 +237,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
           gitDir: join(work, '.git'),
           commit: candidate.commit,
           branch,
-          agentId: agent.id,
+          agentId: agent?.id,
         })
         if (run.status !== 'passed') return { status: 'failed', run }
 
@@ -180,7 +249,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
           projectId,
           commit: candidate.commit,
           summary,
-          agentId: agent.id,
+          agentId: agent?.id,
           pipelineRunId: run.id,
           installScripts: await installScriptChange(join(work, '.git'), `${candidate.commit}^`, candidate.commit),
         })
@@ -202,6 +271,96 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
         rmSync(tmp, { recursive: true, force: true })
       }
     })
+  }
+
+  function outcomeOf(result: MergeResult): {
+    status: 'merged' | 'conflict' | 'failed'
+    message: string
+    pipelineRunId?: number
+    versionNumber?: number
+  } {
+    if (result.status === 'merged') {
+      const deploy = result.deployError ? `. Deploying it failed: ${result.deployError}` : ''
+      return {
+        status: 'merged',
+        message: `Version ${result.version.number} on ${DEFAULT_BRANCH}${deploy}`,
+        pipelineRunId: result.run.id,
+        versionNumber: result.version.number,
+      }
+    }
+    if (result.status === 'conflict') {
+      return {
+        status: 'conflict',
+        message: `Does not apply on top of ${DEFAULT_BRANCH}. Conflicting files: ${result.files.join(', ')}`,
+      }
+    }
+    return {
+      status: 'failed',
+      message: `The ${result.run.failedStep ?? 'pipeline'} step failed in pipeline run ${result.run.id}`,
+      pipelineRunId: result.run.id,
+    }
+  }
+
+  function pump(): void {
+    if (working) {
+      // The worker is finishing; it looks again when it is done.
+      asked = true
+      return
+    }
+    working = true
+    asked = false
+    void runQueue()
+      .catch((err: unknown) => console.error('The merge queue stopped', err))
+      .finally(() => {
+        working = false
+        if (asked) pump()
+      })
+  }
+
+  async function runQueue(): Promise<void> {
+    for (;;) {
+      const entry = takeNextMerge(host)
+      if (!entry) return
+      const waiter = waiting.get(entry.id)
+      mergeLog(entry, 'info', `Merge of ${entry.branch} started`)
+      let result: MergeResult
+      try {
+        result = await runMerge(entry)
+      } catch (err) {
+        if (err instanceof HostBusyError && entry.attempts < maxAttempts) {
+          requeueMerge(host, entry.id, `Waiting for room on the host: ${err.message}`)
+          mergeLog(entry, 'warn', `Merge of ${entry.branch} waits for room on the host: ${err.message}`)
+          retryLater()
+          return
+        }
+        const failure =
+          err instanceof HostBusyError
+            ? new ProjectError(
+                `Hobwork had no room for a merge of ${entry.branch} in ${maxAttempts} tries: ${err.message}`,
+              )
+            : err
+        const message = errorMessage(failure)
+        finishMerge(host, entry.id, { status: 'failed', message })
+        mergeLog(entry, 'error', `Merge of ${entry.branch} failed: ${message}`)
+        waiting.delete(entry.id)
+        waiter?.reject(failure)
+        continue
+      }
+      const outcome = outcomeOf(result)
+      finishMerge(host, entry.id, outcome)
+      mergeLog(entry, outcome.status === 'merged' ? 'info' : 'warn', `Merge of ${entry.branch} ${outcome.status}: ${outcome.message}`)
+      waiting.delete(entry.id)
+      waiter?.resolve(result)
+    }
+  }
+
+  function retryLater(): void {
+    if (retryTimer) return
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined
+      pump()
+    }, retryDelayMs)
+    retryTimer.unref()
   }
 
   // Commits the version's tree as a new commit on main. History is never rewritten.
@@ -250,5 +409,9 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
     restore,
     // Runs fn while no merge or restore of the project runs, e.g. to delete it.
     exclusive: <T>(project: string, fn: () => Promise<T>): Promise<T> => serialized(project, fn),
+    // Picks up merges that were queued before a restart.
+    resume: (): void => {
+      if (queuedMerges(host).length) pump()
+    },
   }
 }

@@ -17,6 +17,7 @@ export type LifecycleEvent =
   | 'egress-blocked'
   | 'trigger'
   | 'pipeline'
+  | 'merge'
   | 'migration'
   | 'db'
   | 'secret'

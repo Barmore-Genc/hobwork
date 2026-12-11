@@ -9,6 +9,7 @@ import { createPipelineLog } from './output-log.ts'
 import { requireProject } from '../projects.ts'
 import { saveBuild } from '../runtime/builds.ts'
 import { appendLog } from '../runtime/logs.ts'
+import { HostBusyError } from '../sandbox/scheduler.ts'
 import type { ExecWorkspaceVm } from '../workspaces.ts'
 import { extraDependencies } from '../platform.ts'
 import { checkInstallConfig, type InstallConfig, describeAllowedBuildsChange, explainFrozenInstallFailure } from './pnpm-settings.ts'
@@ -261,9 +262,10 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
   }
 
   let failedStep: PipelineStepName | undefined
+  let busy: HostBusyError | undefined
   try {
     for (const name of PIPELINE_STEPS) {
-      if (failedStep) {
+      if (failedStep || busy) {
         updateStep.run('skipped', '', null, runId, name)
         continue
       }
@@ -275,6 +277,12 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
       try {
         outcome = await steps[name]()
       } catch (err) {
+        // No room on the host says nothing about the candidate, so the merge that
+        // asked for this run gets the run back in its queue instead of a verdict.
+        if (err instanceof HostBusyError) {
+          busy = err
+          stepLog.text(`The host had no room for a VM: ${err.message}`)
+        }
         outcome = { status: 'failed', output: `Step could not run: ${(err as Error).message}` }
       }
       const durationMs = Math.round(performance.now() - started)
@@ -298,6 +306,7 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
     .prepare(`UPDATE pipeline_runs SET status = ?, failed_step = ?, finished_at = ${NOW} WHERE id = ?`)
     .run(failedStep ? 'failed' : 'passed', failedStep ?? null, runId)
   publishChange(host.db, { kind: 'project', project: candidate.project })
+  if (busy) throw busy
   const finished = getRun(host, runId)
   if (!finished) throw new Error(`Pipeline run ${runId} missing after it finished`)
   return finished

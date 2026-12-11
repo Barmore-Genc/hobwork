@@ -20,6 +20,7 @@ const PROBLEM_LABELS: Record<string, string> = {
   db: 'Data warning',
   migration: 'Data change failed',
   deploy: 'Update problem',
+  merge: 'Merge problem',
   trigger: 'Home Assistant trigger problem',
   'ai-limit': 'AI limit reached',
   'home-assistant': 'Home Assistant services',

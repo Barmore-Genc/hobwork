@@ -48,6 +48,7 @@ const STATUS: Record<ProjectStatus, { label: string; dot: string; title: string 
   ready: { label: 'Ready', dot: 'bg-success/45', title: 'Starts by itself when it is needed' },
   running: { label: 'Running', dot: 'bg-success', title: 'Running right now' },
   updating: { label: 'Updating', dot: 'bg-accent animate-glow', title: 'An agent is checking and installing a change' },
+  queued: { label: 'Queued', dot: 'bg-accent/55', title: 'A change waits for the one before it to finish' },
 }
 
 export function StatusBadge({ status }: { status: ProjectStatus }) {

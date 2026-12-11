@@ -6,7 +6,10 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createAgentToken } from '../agents.ts'
 import { createApp } from '../app.ts'
+import { requireProject } from '../projects.ts'
 import { createTestHost } from '../test-host.ts'
+import { FAKE_PROJECT, seedMain } from '../test-project.ts'
+import { recordVersion } from '../versions.ts'
 import { hostWorkspaceVm } from '../test-workspace-vm.ts'
 import {
   createWorkspaceManager,
@@ -167,6 +170,18 @@ test('stars, tags and searches hobs', async () => {
   expect(await fails('list_hobs', { query: 'color:red' })).toContain('Unknown filter')
   expect(await fails('tag_hob', { hob: 'alarms', add: ['two words'] })).toContain('Invalid tag')
   expect(await fails('star_hob', { hob: 'nope', starred: true })).toContain('does not exist')
+})
+
+test('list_hobs shows the one line each hob declares about itself', async () => {
+  await ok('create_hob', { name: 'filament' })
+  const project = requireProject(host, 'filament')
+  const files = { ...FAKE_PROJECT, 'hobwork.json': '{ "description": "Tracks the spools on the shelf" }' }
+  const commit = await seedMain(host, 'filament', files)
+  recordVersion(host, { projectId: project.id, commit, summary: 'Say what it does' })
+
+  expect(JSON.parse(await ok('list_hobs'))).toMatchObject([
+    { name: 'filament', description: 'Tracks the spools on the shelf' },
+  ])
 })
 
 test('creates a project, edits files on a branch and commits as the agent', async () => {

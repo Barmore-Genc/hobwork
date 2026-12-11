@@ -59,4 +59,17 @@ struct WebControllerTests {
         web.open(link: "/projects/spools")
         #expect(!web.fullScreen)
     }
+
+    /// Settings would otherwise stay over the hob a shortcut, notification or tag opens.
+    @Test func aLinkSaysSoBeforeItShows() {
+        connect()
+        var links = 0
+        web.onLink = { links += 1 }
+        web.goHome()
+        #expect(links == 0)
+        web.open(link: "/p/spools/")
+        #expect(links == 1)
+        web.enterFullScreen()
+        #expect(links == 2)
+    }
 }

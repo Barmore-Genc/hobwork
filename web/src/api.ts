@@ -91,6 +91,8 @@ export type ProjectDetail = {
   // The version that runs now. It can differ from the newest while a deploy runs or after one failed.
   currentVersion: number | null
   iconUrl: string
+  // What the hob does, from hobwork.json. Null when it declares nothing.
+  description: string | null
   entryPoints: EntryPoints | null
   configError?: string
   egress: EgressTarget[]

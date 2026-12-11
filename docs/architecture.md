@@ -217,7 +217,7 @@ All entry points are declared in `hobwork.json`. The host reads it directly and 
 - **Static files**: `static` maps paths of the hob's app to directories of its files (`ctx.files`), which the host serves without starting the VM. See [Files](#files).
 - **Triggers**: events from integrations (Home Assistant, devices). The trigger payload is passed to the handler. A trigger has either a `homeassistant` block or a `device` block; `{ "device": { "capability": "notifications", "event": "action" } }` runs when someone taps an action on a notification the hob sent (see [Notifications](#notifications)).
 
-`icon` is not an entry point: it is one emoji or the path of an image in the repo, for the hob's favicon, home screen icon and hob lists (see [Hob icons](#hob-icons)). Neither is `description`, one line about what the hob does, which the web UI shows under the hob's name in its list: it comes from the deployed version's `hobwork.json`, so it changes with a merge like `icon` does.
+`icon` is not an entry point: it is one emoji or the path of an image in the repo, for the hob's favicon, home screen icon and hob lists (see [Hob icons](#hob-icons)). Neither is `description`, one line about what the hob does that the web UI shows under the hob's name, in the list and on its page, and that `list_hobs` gives agents: it comes from the deployed version's `hobwork.json`, so it changes with a merge like `icon` does. Without one, the list shows the last version's summary instead.
 
 A handler file exports a default function that receives the invocation context:
 
@@ -344,7 +344,7 @@ Three ways in. All of them act on the same repos and workspaces.
 
 ### MCP tools
 
-Hobs: `list_hobs` (starred first in the user's order, with tags and each hob's storage use, filtered by an optional [search](#organizing-hobs)), `star_hob`, `tag_hob`, `create_hob` (from template), `get_hob` (entry points, current version, status, [storage use](#storage-use), the app URL, each branch's preview URL, and the hob's AI models, limits and spend; see [AI limits](#ai-limits)). `set_ai_model` sets the models of a hob, or the host-wide ones for connections with access to all hobs.
+Hobs: `list_hobs` (starred first in the user's order, with each hob's own one-line `description`, its tags and its storage use, filtered by an optional [search](#organizing-hobs)), `star_hob`, `tag_hob`, `create_hob` (from template), `get_hob` (entry points, current version, status, [storage use](#storage-use), the app URL, each branch's preview URL, and the hob's AI models, limits and spend; see [AI limits](#ai-limits)). `set_ai_model` sets the models of a hob, or the host-wide ones for connections with access to all hobs.
 
 Workspaces and files: `create_branch`, `delete_branch`, `list_branches` (with each branch's app URL), `set_branch_home_assistant` (see [Hobwork to HA](#hobwork-to-ha-actions)), `read_file`, `write_file`, `edit_file`, `delete_file`, `list_files`, `search`, `bash` (runs in the branch workspace VM), `commit`, `diff`, `log`.
 

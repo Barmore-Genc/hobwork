@@ -10,6 +10,7 @@ import type { CspSources } from './csp.ts'
 import type { CronEntry } from './scheduler.ts'
 import type { StaticMount } from './files.ts'
 import type { InvocationKind } from './logs.ts'
+import { listVersions } from '../versions.ts'
 
 export type Entry = { handler: string }
 
@@ -190,6 +191,19 @@ export function parseProjectConfig(raw: string): ProjectConfig {
     share: shareEntries(json.share),
     appLinks: appLinks(json.appLinks),
   }
+}
+
+// What the deployed version declares: the runtime keeps the config of what runs
+// in memory, and without a runtime (tests) the newest version's is read from git.
+export async function deployedConfig(
+  host: Host,
+  project: string,
+  runtime?: { config(project: string): Promise<{ config: ProjectConfig }> },
+): Promise<ProjectConfig | undefined> {
+  if (runtime) return (await runtime.config(project)).config
+  const [latest] = listVersions(host, project, 1)
+  if (!latest) return undefined
+  return readProjectConfig(host, project, latest.commit)
 }
 
 export async function readProjectConfig(host: Host, project: string, commit: string): Promise<ProjectConfig> {

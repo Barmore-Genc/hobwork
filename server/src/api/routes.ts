@@ -18,7 +18,7 @@ import { latestRun } from '../pipeline/runner.ts'
 import { allTags, hobTags, isStarred, listHobs, moveHob, setStarred, setTags } from '../project-list.ts'
 import { getProject, getProjectOrRenamed, ProjectError, renamedProject, type Project } from '../projects.ts'
 import type { ProjectData } from '../data/project-data.ts'
-import { readProjectConfig, type ProjectConfig } from '../runtime/config.ts'
+import { deployedConfig as deployedConfigOf, type ProjectConfig } from '../runtime/config.ts'
 import { nextRun, parseCron } from '../runtime/cron.ts'
 import { PERSON_TIME_ZONE } from '../runtime/scheduler.ts'
 import {
@@ -199,10 +199,8 @@ export function createApiRoutes(options: {
   const { host, auth, delivery, runtime } = options
 
   // What the deployed version declares. Without a runtime (tests), the newest version's.
-  async function deployedConfig(project: string): Promise<ProjectConfig | undefined> {
-    if (runtime) return (await runtime.config(project)).config
-    const [latest] = listVersions(host, project, 1)
-    return latest && readProjectConfig(host, project, latest.commit)
+  function deployedConfig(project: string): Promise<ProjectConfig | undefined> {
+    return deployedConfigOf(host, project, runtime)
   }
 
   // The hob's own one line, for the lists that show it under the name. A hob
@@ -266,6 +264,7 @@ export function createApiRoutes(options: {
     const secretHosts = options.secrets?.hosts(project.name) ?? []
     return {
       entryPoints: entryPoints ?? null,
+      description: config?.description ?? null,
       ...(configError ? { configError } : {}),
       egress: [...new Set([...(config?.egress ?? []), ...secretHosts])].sort().map((entry) => describeEgress(entry, options.privateEgress ?? [])),
       browser: {

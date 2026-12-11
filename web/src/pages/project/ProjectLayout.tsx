@@ -72,6 +72,7 @@ export function ProjectLayout({
             {project && <StarButton project={project.name} starred={project.starred} onChanged={reload} />}
           </span>
         </PageHeading>
+        {project?.description && <p className="mt-3 max-w-prose text-muted">{project.description}</p>}
         {project && tab === 'overview' && <ProjectTags project={project.name} tags={project.tags} onChanged={reload} />}
       </div>
       <nav aria-label={`${name} sections`} className="mt-6 overflow-x-auto border-b border-border">

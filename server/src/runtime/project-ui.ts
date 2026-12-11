@@ -5,6 +5,7 @@ import { FAVICON_SIZE, ICONS_DIR, iconFile } from '../../../packages/sdk/src/ico
 import { contentSecurityPolicy, type CspSources } from './csp.ts'
 import { fileStats, sendFile, within } from '../static.ts'
 import { ADD_PAGE_PATH, addPage } from './add-page.ts'
+import { PUSH_SCRIPT_TAG } from '../apps/push-page.ts'
 
 export function uiHeaders(frameAncestors: string, csp?: CspSources): Record<string, string> {
   return {
@@ -39,17 +40,20 @@ const ICON_LINKS =
 // The page is served for every client-side route, so relative URLs
 // (./assets/..., api/...) must resolve against the app's root rather than the
 // current path. Icon links go first, so the page's own links win.
-function withHead(html: string, options: { base: string; icons: boolean }): string {
+function withHead(html: string, options: { base: string; icons: boolean; push: boolean }): string {
   const tags = (/<base[\s>]/i.test(html) ? '' : `<base href="${options.base}">`) + (options.icons ? ICON_LINKS : '')
   const head = /<head(\s[^>]*)?>/i.exec(html)
-  return head ? html.slice(0, head.index + head[0].length) + tags + html.slice(head.index + head[0].length) : tags + html
+  const page = head ? html.slice(0, head.index + head[0].length) + tags + html.slice(head.index + head[0].length) : tags + html
+  if (!options.push) return page
+  const end = page.search(/<\/head>/i)
+  return end === -1 ? page + PUSH_SCRIPT_TAG : page.slice(0, end) + PUSH_SCRIPT_TAG + page.slice(end)
 }
 
 function sendIndex(req: IncomingMessage, res: ServerResponse, options: UiOptions) {
   const { build, project, frameAncestors, csp } = options
   const path = join(build, 'index.html')
   if (!fileStats(path)) return sendUiText(res, frameAncestors, 404, `${project} has no app to show.`, csp)
-  const html = Buffer.from(withHead(readFileSync(path, 'utf8'), { base: '/', icons: hasIcons(build) }))
+  const html = Buffer.from(withHead(readFileSync(path, 'utf8'), { base: '/', icons: hasIcons(build), push: options.push ?? false }))
   res.writeHead(200, {
     ...uiHeaders(frameAncestors, csp),
     'content-type': 'text/html; charset=utf-8',
@@ -111,7 +115,8 @@ export function serveAppIcons(
   sendFile(req, res, path, stats, 'no-cache', uiHeaders(frameAncestors))
 }
 
-type UiOptions = { project: string; build: string; frameAncestors: string; csp?: CspSources }
+// push: the page can turn on notifications, when it is a home screen icon.
+type UiOptions = { project: string; build: string; frameAncestors: string; csp?: CspSources; push?: boolean }
 
 // Serves a build's UI at the root of its app origin. `rest` is the still
 // encoded path without the leading slash.

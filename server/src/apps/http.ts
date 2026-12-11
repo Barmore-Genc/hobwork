@@ -16,6 +16,10 @@ import { parseLabel, type AppOrigins, type AppTarget } from './origins.ts'
 import { HOOKS_PREFIX, verifyBranchWebhookToken, verifyWebhookToken } from '../runtime/webhooks.ts'
 import { createAppCode, findAppSession, redeemAppCode, type AppScope, type AppSession } from './sessions.ts'
 import type { Caller } from '../../../packages/sdk/src/people.ts'
+import type { Devices } from '../devices/devices.ts'
+import { DeviceError } from '../devices/registry.ts'
+import { ALERT_PREFIX, parseTarget, PUSH_PATH, PUSH_SCRIPT_PATH } from '../devices/web-notifications.ts'
+import { alertPage, PUSH_SCRIPT } from './push-page.ts'
 import { getDevice, markDeviceActive } from '../devices/store.ts'
 import { personOf } from '../people.ts'
 import { findShareLink, isShareToken } from './share-links.ts'
@@ -79,6 +83,7 @@ export function createAppHttp(options: {
   origins: AppOrigins
   publicUrl: string
   runtime?: Runtime
+  devices?: Devices
   appleAppId?: string
   // Serves /theme/theme.css and its fonts, which project UIs load from their own origin.
   serveTheme: (req: IncomingMessage, res: ServerResponse, pathname: string) => boolean
@@ -292,7 +297,7 @@ export function createAppHttp(options: {
       console.error(`Building the UI of ${app.target.project} failed`, err)
       return sendUiText(res, frameAncestors, 503, `${app.target.project} could not be prepared. Try again in a moment.`)
     }
-    serveProjectUi(req, res, { project: app.target.project, build, rest: pathname.slice(1), frameAncestors, csp: await cspOf(app) })
+    serveProjectUi(req, res, { project: app.target.project, build, rest: pathname.slice(1), frameAncestors, csp: await cspOf(app), push: options.devices?.icons !== undefined && app.target.branch === undefined })
   }
 
   // A version whose hobwork.json cannot be read serves no files.
@@ -303,6 +308,55 @@ export function createAppHttp(options: {
 
   function serveStatic(req: IncomingMessage, res: ServerResponse, app: Resolved, mount: StaticMount, pathname: string) {
     return serveStaticFile(req, res, { files: projectFilesDir(host, app.target.project), mount, pathname })
+  }
+
+  function sendBody(req: IncomingMessage, res: ServerResponse, type: string, body: string) {
+    if (!['GET', 'HEAD'].includes(req.method ?? 'GET')) return sendText(res, 405, 'Method not allowed', { ...frameHeaders, allow: 'GET, HEAD' })
+    res.writeHead(200, { ...frameHeaders, 'content-type': `${type}; charset=utf-8`, 'cache-control': 'no-cache' })
+    res.end(req.method === 'HEAD' ? undefined : body)
+  }
+
+  // Notifications of the hob's home screen icon: whether to offer them (GET)
+  // and turning them on (POST).
+  async function iconPush(req: IncomingMessage, res: ServerResponse, app: Resolved, session: AppSession) {
+    const icons = options.devices!.icons!
+    const hob = app.target.project
+    if (req.method === 'GET') return sendJson(res, 200, { hob, key: icons.publicKey, ask: icons.sends(hob) }, frameHeaders)
+    if (req.method !== 'POST') return sendText(res, 405, 'Method not allowed', { ...frameHeaders, allow: 'GET, POST' })
+    const error = csrfError(req, app)
+    if (error) return sendJson(res, 403, { error }, frameHeaders)
+    try {
+      const { subscription, device } = ((await readJson(req)) ?? {}) as { subscription?: unknown; device?: unknown }
+      const target = parseTarget(subscription)
+      if (!target || (device !== undefined && typeof device !== 'string')) return sendJson(res, 400, { error: 'Not a push subscription' }, frameHeaders)
+      const result = await icons.subscribe({ project: hob, userId: session.user.id, sessionId: session.sessionId, target, ...(device === undefined ? {} : { device }) })
+      return sendJson(res, 'choose' in result ? 409 : 200, result, frameHeaders)
+    } catch (err) {
+      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message }, frameHeaders)
+      if (err instanceof DeviceError) return sendJson(res, 409, { error: err.message }, frameHeaders)
+      throw err
+    }
+  }
+
+  // A notification's buttons, which iOS leaves off the ones of home screen icons.
+  async function iconAlert(req: IncomingMessage, res: ServerResponse, app: Resolved, session: AppSession, id: string) {
+    const devices = options.devices!
+    const alert = devices.icons!.alert(app.target.project, session.user.id, id)
+    if (!alert) return redirect(res, '/', frameHeaders)
+    if (req.method !== 'POST') {
+      return sendBody(req, res, 'text/html', alertPage({ hob: app.target.project, origin: app.origin, content: alert.content, done: alert.done }))
+    }
+    const error = csrfError(req, app)
+    if (error) return sendJson(res, 403, { error }, frameHeaders)
+    try {
+      const { action } = ((await readJson(req)) ?? {}) as { action?: unknown }
+      if (!alert.content.actions.some((a) => a.id === action)) return sendJson(res, 400, { error: 'The notification has no such button' }, frameHeaders)
+      await devices.handleEvent(alert.deviceId, { capability: 'notifications', name: 'action', data: { id, action } })
+      return sendJson(res, 200, { ok: true }, frameHeaders)
+    } catch (err) {
+      if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message }, frameHeaders)
+      throw err
+    }
   }
 
   // Only a build that is already stored: these answer without a session, and
@@ -436,6 +490,8 @@ export function createAppHttp(options: {
     // A branch preview is not for the home screen.
     const addPage = pathname === ADD_PAGE_PATH && app.target.branch === undefined
     if (addPage || pathname === MANIFEST_PATH || pathname.startsWith(ICONS_PREFIX)) return serveIcons(req, res, app, pathname)
+    const icon = options.devices?.icons !== undefined && app.target.branch === undefined
+    if (icon && pathname === PUSH_SCRIPT_PATH) return sendBody(req, res, 'text/javascript', PUSH_SCRIPT)
     const mount = pathname.startsWith(API_PREFIX) || pathname.startsWith(RESERVED_PREFIX) ? undefined : await staticMountOf(app, pathname)
     // Public files are for anyone with the link, from any site.
     if (mount?.public) return serveStatic(req, res, app, mount, pathname)
@@ -472,6 +528,8 @@ export function createAppHttp(options: {
         caller: viewer.shared ? undefined : callerOf(viewer.session),
       })
     }
+    if (icon && !viewer.shared && pathname === PUSH_PATH) return iconPush(req, res, app, viewer.session)
+    if (icon && !viewer.shared && pathname.startsWith(ALERT_PREFIX)) return iconAlert(req, res, app, viewer.session, pathname.slice(ALERT_PREFIX.length))
     if (pathname.startsWith(RESERVED_PREFIX)) return sendText(res, 404, 'Not found', headers)
     if (mount) return serveStatic(req, res, app, mount, pathname)
     await serveUi(req, res, app, pathname, frameAncestors)

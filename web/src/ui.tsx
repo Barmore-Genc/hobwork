@@ -25,14 +25,21 @@ export function Button({
   )
 }
 
+// The same drawing as public/favicon.svg: a house and a hob's ring in one neon
+// line. Its colors are fixed, since the tile brings its own dark background.
 export function Logo({ className = '' }: { className?: string }) {
   return (
-    <svg viewBox="0 0 32 32" aria-hidden="true" className={className}>
+    <svg viewBox="14 14 996 996" aria-hidden="true" className={className}>
+      <rect x="44" y="44" width="936" height="936" rx="206" fill="#0A1020" stroke="#FFB938" strokeWidth="60" />
       <path
-        d="M16 3.2 3.6 13.1a2 2 0 0 0-.8 1.6V27a2 2 0 0 0 2 2h22.4a2 2 0 0 0 2-2V14.7a2 2 0 0 0-.8-1.6z"
-        fill="var(--hw-fg)"
+        transform="translate(512 512) scale(1.06) translate(-512 -508)"
+        d="M512 790H292Q232 790 232 730V494Q232 466 254 447L478 254Q512 226 546 254L770 447Q792 466 792 494V730Q792 790 732 790Q640 790 640 690V590A128 128 0 1 0 448 701"
+        fill="none"
+        stroke="#FFB938"
+        strokeWidth="60"
+        strokeLinecap="round"
+        strokeLinejoin="round"
       />
-      <circle cx="16" cy="19.5" r="5" fill="var(--hw-accent)" />
     </svg>
   )
 }

@@ -38,13 +38,17 @@ export type SchedulerOptions = {
   cpus: number
   // How long a request waits before it fails with HostBusyError.
   waitMs: number
-  // How often a blocked request looks again for workspace VMs that went idle.
+  // How often a blocked request looks again for idle VMs.
   retryMs?: number
-  // Stops the workspace VM of the lease if nothing is running in it. Resolves
-  // to whether it did; a stopped VM gives its lease back by itself.
+  // Stops the VM of the lease if nothing is running in it, a workspace when no
+  // command does and a runtime when no invocation does. Resolves to whether it
+  // did; a stopped VM gives its lease back by itself.
   reclaim?: (lease: Readonly<VmRequest>) => Promise<boolean>
   clock?: Clock
 }
+
+// Kinds whose VM can go away and come back when someone uses it again.
+const RECLAIMABLE = new Set<VmKind>(['workspace', 'runtime', 'preview'])
 
 export const systemClock: Clock = {
   now: () => Date.now(),
@@ -70,9 +74,11 @@ type Waiter = {
 // hobs: idle capacity can be borrowed. When the budget is full, requests wait in
 // one queue per hob. The next one to run is the one with the best priority, and
 // among equals the hob using the least memory, so every active hob gets an equal
-// share over time. For the request that is next, idle workspace VMs are stopped
-// to make room: any of them for a runtime, build or preview, and only those of
-// other hobs that are over their equal share for a workspace.
+// share over time. For the request that is next, idle VMs are stopped to make
+// room, a workspace when no command runs in it and a runtime when no invocation
+// does: any of them for a runtime, build or preview, and only those of other
+// hobs that are over their equal share for a workspace. A hob that loses one
+// pays a cold start the next time it is used.
 export function createVmScheduler(options: SchedulerOptions) {
   const clock = options.clock ?? systemClock
   const retryMs = options.retryMs ?? 5_000
@@ -154,7 +160,7 @@ export function createVmScheduler(options: SchedulerOptions) {
     return [...held]
       .filter((entry) => {
         const { request } = entry
-        if (request.kind !== 'workspace' || entry.reclaiming || now - entry.reclaimFailedAt < retryMs) return false
+        if (!RECLAIMABLE.has(request.kind) || entry.reclaiming || now - entry.reclaimFailedAt < retryMs) return false
         if (waiter.priority < 2) return true
         return request.project !== waiter.request.project && usageOf(request.project) > share
       })

@@ -136,6 +136,46 @@ test('stops idle workspaces for a runtime, the hob furthest over its share first
   expect(granted).toContain('runtime')
 })
 
+test('stops an idle runtime for another hob', async () => {
+  const stopped: string[] = []
+  const leases = new Map<string, Lease>()
+  const { scheduler, granted, acquire } = setup({
+    memoryMb: 1000,
+    reclaim: async (request) => {
+      const key = `${request.project}/${request.branch}`
+      stopped.push(key)
+      leases.get(key)?.release()
+      return true
+    },
+  })
+  leases.set('hob/undefined', await scheduler.acquire(vm('runtime', 'hob', 1000)))
+  void acquire(vm('workspace', 'agent', 1000, { branch: 'main' }), 'workspace')
+  await settle()
+  expect(stopped).toEqual(['hob/undefined'])
+  expect(granted).toEqual(['workspace'])
+})
+
+test('leaves a runtime VM that is not idle alone', async () => {
+  let idle = false
+  let lease: Lease | undefined
+  const { scheduler, granted, acquire, advance } = setup({
+    memoryMb: 1000,
+    reclaim: async () => {
+      if (!idle) return false
+      lease?.release()
+      return true
+    },
+  })
+  lease = await scheduler.acquire(vm('runtime', 'hob', 1000))
+  void acquire(vm('workspace', 'agent', 1000, { branch: 'main' }), 'workspace')
+  await settle()
+  expect(granted).toEqual([])
+  idle = true
+  await advance(5_000)
+  await settle()
+  expect(granted).toEqual(['workspace'])
+})
+
 test('a workspace only takes room from hobs over their share', async () => {
   const stopped: string[] = []
   const leases = new Map<string, Lease>()

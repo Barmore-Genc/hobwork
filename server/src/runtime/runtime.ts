@@ -683,6 +683,17 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     if (inst.deployed.branch !== undefined && !removing.has(project)) await removeOldBuilds(project)
   }
 
+  // Stops the project's runtime VMs that serve nothing, so the VM budget can use
+  // their room. One that is running an invocation stays and gives its share back
+  // when it stops. The hob pays a cold start the next time it is invoked.
+  async function retireIfIdle(project: string): Promise<boolean> {
+    const idle = statesOf(project)
+      .map(([, s]) => s.instance)
+      .filter((inst): inst is Instance => inst !== undefined && !inst.stopping && !inst.inflight.size)
+    await Promise.all(idle.map((inst) => retire(project, inst, 'the VM budget needed the room')))
+    return idle.length > 0
+  }
+
   function armIdle(project: string, inst: Instance) {
     clearTimeout(inst.idleTimer)
     if (inst.stopping || inst.inflight.size) return
@@ -968,6 +979,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     load,
     remove,
     removePreview,
+    retireIfIdle,
     // Called once the project is gone, so its name can be used again.
     forget(project: string): void {
       for (const [key] of statesOf(project)) projects.delete(key)

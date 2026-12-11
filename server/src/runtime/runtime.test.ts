@@ -386,6 +386,34 @@ test('a cron leaves a VM that another invocation used while it ran', async () =>
   expect(sandboxes.running.size).toBe(1)
 })
 
+test('stops an idle runtime VM when the VM budget asks for its room', async () => {
+  await release(projectFiles())
+  start()
+  await runtime.start()
+  expect((await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true })).ok).toBe(true)
+  expect(sandboxes.running.size).toBe(1)
+  expect(await runtime.retireIfIdle('filament')).toBe(true)
+  expect(sandboxes.running.size).toBe(0)
+  expect(queryLogs(host, { project: 'filament', source: 'runtime', limit: 50 }).map((l) => l.message)).toContainEqual(
+    expect.stringContaining('the VM budget needed the room'),
+  )
+})
+
+test('leaves a runtime VM that is serving an invocation for the VM budget', async () => {
+  const handlers = {
+    ...HANDLERS,
+    'handlers/slow.js': `export default async (ctx) => { ctx.log.info('started'); await new Promise((resolve) => setTimeout(resolve, 500)) }`,
+  }
+  const hobwork = { ...HOBWORK_JSON, routes: { ...HOBWORK_JSON.routes, 'GET /slow': { handler: 'src/slow.js' } } }
+  start()
+  await deploy(projectFiles({ hobwork, handlers }))
+  const running = runtime.invoke('filament', slow(0))
+  await until(() => queryLogs(host, { project: 'filament', limit: 50 }).some((l) => l.message === 'started'))
+  expect(await runtime.retireIfIdle('filament')).toBe(false)
+  expect(sandboxes.running.size).toBe(1)
+  expect((await running).ok).toBe(true)
+})
+
 test('tells open pages when the runtime starts and stops and when invocations run', async () => {
   const changes: Change[] = []
   onChange(host.db, (change) => changes.push(change))

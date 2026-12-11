@@ -101,7 +101,8 @@ checkIsolation()
 const image = imageDir()
 const vmScheduler = createVmScheduler({
   ...config.vmBudget,
-  reclaim: async ({ project, branch }) => (branch === undefined ? false : workspaces.stopIfIdle(project, branch)),
+  reclaim: async ({ kind, project, branch }) =>
+    kind === 'workspace' ? branch !== undefined && (await workspaces.stopIfIdle(project, branch)) : runtime.retireIfIdle(project),
 })
 const memoryHeadroomMb = loadOomHeadroom()
 const oomKiller = createOomKiller({

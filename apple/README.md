@@ -41,13 +41,15 @@ State shared with the extensions lives in the app group `group.dev.bgenc.hobwork
 
 The App Attest entitlement says `development`; TestFlight and App Store builds use the production environment whatever it says. The macOS targets use the `-macOS` files (`CODE_SIGN_ENTITLEMENTS[sdk=macosx*]`) and the hardened runtime.
 
-Two build settings fill in Associated Domains:
+Three build settings fill in Associated Domains:
 
 - `HOBWORK_APPLINKS_HOST` (default empty): a host name such as `hobwork.example.com` adds `applinks:<host>` and `webcredentials:<host>` (the `-AppLinks` files), so NFC tags with `https://<host>/nfc/<tag>` open the app and pairing with that host finishes on the universal link `https://<host>/devices/paired`, which only this app can claim. Pairing with any other host falls back to `hobwork://paired`. The host serves the matching `apple-app-site-association`.
 
 - `HOBWORK_APPS_HOST` (default `apps.<HOBWORK_APPLINKS_HOST>`): with `HOBWORK_APPLINKS_HOST` set, adds `applinks:*.<apps host>`, so links to hob pages (`https://filament.apps.hobwork.example.com/spool/78`) open the app. Set it when hob apps live elsewhere, such as `apps.example.com` next to `hobwork.example.com`. The host serves the association file on the apps host and every hob origin; the app applies each hob's `appLinks` rules itself (see Links to hob pages in `docs/architecture.md`).
 
-For example `xcodebuild ... HOBWORK_APPLINKS_HOST=hobwork.example.com`.
+- `HOBWORK_HOB_LINKS_HOST` (default empty): without `HOBWORK_APPLINKS_HOST`, the host of one hob, such as `filament.apps.hobwork.example.com`, adds `applinks:<host>` only (`Hobwork-HobLinks.entitlements`). Links to that hob, such as its NFC tags, open the app, and other hobs' links and pairing stay as they are. It does not need the apps host to have DNS.
+
+For example `xcodebuild ... HOBWORK_APPLINKS_HOST=hobwork.example.com`, or `just upload HOBWORK_HOB_LINKS_HOST=filament.apps.hobwork.example.com`. A build without the setting drops the links.
 
 ## Build and run
 

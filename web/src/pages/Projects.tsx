@@ -6,7 +6,7 @@ import { Link } from '../router.tsx'
 import { Notice, PageHeading, ProjectIcon, StatusBadge } from '../ui.tsx'
 import { useLoad } from '../useLoad.ts'
 import { kindChanged, projectsChanged } from '../live.ts'
-import { MakeShortcuts } from './MakeShortcuts.tsx'
+import { MakeApps } from './MakeApps.tsx'
 import { HobList } from './HobList.tsx'
 
 const SEARCH_DELAY_MS = 200
@@ -41,7 +41,7 @@ export function ProjectsPage() {
 
   return (
     <div>
-      <PageHeading aside={(projects?.length || searching) && <MakeShortcuts />}>Hobs</PageHeading>
+      <PageHeading aside={(projects?.length || searching) && <MakeApps />}>Hobs</PageHeading>
       <p className="mt-3 max-w-prose text-muted">Everything your agents have built for the house, and the version each one is running.</p>
 
       <div className="mt-10 space-y-6">

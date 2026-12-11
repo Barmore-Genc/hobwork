@@ -453,7 +453,19 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   expect(values(some.body, 'URL')).toEqual(['hobwork://open?hob=sleep'])
   expect(some.body).toContain('<key>FullScreen</key><true/>')
   for (const id of ids(some.body)) expect(ids(profile.body)).toContain(id)
-  for (const bad of [{ hobs: [] }, { hobs: [1] }, { hobs: 'sleep' }, { opens: 'safari' }]) expect((await choose(bad)).status).toBe(400)
+
+  // One hob, in its own profile, which leaves the icons of the other one alone.
+  const one = JSON.parse((await choose({ hob: 'sleep' })).body).url
+  expect((await send(one)).body).toContain('<h1>Put sleep on your home screen</h1>')
+  const only = await send(await fileOf(one))
+  expect(values(only.body, 'Label')).toEqual(['sleep'])
+  expect(values(only.body, 'URL')).toEqual([`${SLEEP}/`])
+  for (const id of ids(only.body)) expect(ids(profile.body)).not.toContain(id)
+  expect(new Set(ids(only.body)).size).toBe(4)
+  for (const hob of ['headless', 'gone']) expect((await choose({ hob })).status).toBe(404)
+  // An empty profile would remove every icon.
+  expect((await send(`${JSON.parse((await choose({ hobs: ['gone'] })).body).url}.mobileconfig`)).status).toBe(404)
+  for (const bad of [{ hob: 1 }, { hob: 'sleep', hobs: ['sleep'] }, { hob: 'sleep', opens: 'hobwork' }, { hobs: [] }, { hobs: [1] }, { hobs: 'sleep' }, { opens: 'safari' }]) expect((await choose(bad)).status).toBe(400)
 
   expect((await send(`${endpoint}/${'a'.repeat(43)}.mobileconfig`)).status).toBe(404)
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + LINK_TTL_MS)

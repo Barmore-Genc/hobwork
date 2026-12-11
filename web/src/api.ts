@@ -513,7 +513,7 @@ export const api = {
   moveProject: (project: string, to: { starred: boolean; before?: string; after?: string }) =>
     request<void>('POST', `/api/projects/${encodeURIComponent(project)}/move`, to),
   homeScreenHobs: () => request<{ hobs: { hob: string; addUrl: string }[] }>('GET', '/api/home-screen'),
-  homeScreenLink: (choice: { hobs: string[]; opens: 'hobwork' | 'own' }) => request<{ url: string }>('POST', '/api/home-screen', choice),
+  homeScreenLink: (choice: { hobs: string[]; opens: 'hobwork' | 'own' } | { hob: string }) => request<{ url: string }>('POST', '/api/home-screen', choice),
   tags: () => request<{ tag: string; hobs: number }[]>('GET', '/api/tags'),
   mergeQueue: () => request<MergeQueue>('GET', '/api/merge-queue'),
   project: (name: string) => request<ProjectDetail>('GET', `/api/projects/${encodeURIComponent(name)}`),

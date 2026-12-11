@@ -416,11 +416,16 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
     send(endpoint, { method: 'POST', headers: { ...writeHeaders(cookie), 'content-type': 'application/json' }, body: JSON.stringify(choice) })
   const link = async () => JSON.parse((await choose({})).body).url as string
   const url = await link()
-  expect(url).toMatch(/^https?:\/\/[^/]+\/api\/home-screen\/[\w-]{43}\.mobileconfig$/)
+  expect(url).toMatch(/^https?:\/\/[^/]+\/api\/home-screen\/[\w-]{43}$/)
   expect(await link()).not.toBe(url)
 
-  // Safari has no session, and may load the link twice.
-  const profile = await send(url)
+  // Safari has no session, and may load the link twice. The page says what to do and has the profile.
+  const steps = await send(url)
+  expect(steps.status).toBe(200)
+  expect(steps.headers['content-type']).toBe('text/html; charset=utf-8')
+  for (const button of ['Allow', 'Close', 'Settings', 'Profile Downloaded', 'Install', 'Done']) expect(steps.body).toContain(`<b>${button}</b>`)
+  const fileOf = async (link: string) => new URL(/<a class="download[^>]* href="([^"]+)"/.exec((await send(link)).body)![1]!, link).href
+  const profile = await send(await fileOf(url))
   expect(profile.status).toBe(200)
   expect(profile.headers['content-type']).toBe('application/x-apple-aspen-config')
   const values = (body: string, key: string) => [...body.matchAll(new RegExp(`<key>${key}</key><string>([^<]+)`, 'g'))].map((match) => match[1])
@@ -432,8 +437,8 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   // The same identifiers each time, so installing it again updates the icons.
   const ids = (body: string) => [...values(body, 'PayloadUUID'), ...values(body, 'PayloadIdentifier')]
   expect(new Set(ids(profile.body)).size).toBe(6)
-  expect(ids((await send(await link())).body)).toEqual(ids(profile.body))
-  expect((await send(url)).body).toBe(profile.body)
+  expect(ids((await send(await fileOf(await link()))).body)).toEqual(ids(profile.body))
+  expect((await send(await fileOf(url))).body).toBe(profile.body)
 
   // Only some hobs, opened in the Hobwork app. The same profile, so it replaces the other icons.
   expect((await send(endpoint)).status).toBe(401)
@@ -443,7 +448,7 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
       { hob: 'sleep', addUrl: `${SLEEP}/_hobwork/add` },
     ],
   })
-  const some = await send(JSON.parse((await choose({ hobs: ['sleep', 'headless', 'gone'], opens: 'hobwork' })).body).url)
+  const some = await send(await fileOf(JSON.parse((await choose({ hobs: ['sleep', 'headless', 'gone'], opens: 'hobwork' })).body).url))
   expect(values(some.body, 'Label')).toEqual(['sleep'])
   expect(values(some.body, 'URL')).toEqual(['hobwork://open?hob=sleep'])
   expect(some.body).toContain('<key>FullScreen</key><true/>')
@@ -453,9 +458,11 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   expect((await send(`${endpoint}/${'a'.repeat(43)}.mobileconfig`)).status).toBe(404)
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + LINK_TTL_MS)
   try {
-    const expired = await send(url)
-    expect(expired.status).toBe(404)
-    expect(expired.body).not.toContain('filament')
+    for (const path of [url, `${url}.mobileconfig`]) {
+      const expired = await send(path)
+      expect(expired.status).toBe(404)
+      expect(expired.body).not.toContain('filament')
+    }
   } finally {
     vi.restoreAllMocks()
   }

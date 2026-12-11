@@ -29,7 +29,9 @@ struct MainView: View {
         #else
             NavigationStack {
                 content
+                    .ignoresSafeArea(.container, edges: fullScreen ? .all : [])
                     .toolbar(.hidden, for: .navigationBar)
+                    .toolbar(fullScreen ? .hidden : .automatic, for: .bottomBar)
                     .toolbar {
                         ToolbarItemGroup(placement: .bottomBar) {
                             Button("Back", systemImage: "chevron.backward") { model.web.goBack() }
@@ -87,6 +89,10 @@ struct MainView: View {
     }
 
     #if os(iOS)
+        private var fullScreen: Bool {
+            model.web.fullScreen && model.web.loadError == nil
+        }
+
         private var sheet: Binding<AppModel.Sheet?> {
             Binding(get: { model.sheet }, set: { model.sheet = $0 })
         }

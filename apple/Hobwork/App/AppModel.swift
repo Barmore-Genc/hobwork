@@ -136,6 +136,7 @@ final class AppModel {
     }
 
     func sceneEnteredBackground() {
+        web.leaveFullScreen()
         connection?.stop()
     }
 
@@ -271,8 +272,12 @@ final class AppModel {
             let rules = await linkRules.rules(for: origin.hob, host: host, fetch: hobsForLinks)
             let router = web.bridge.router
             switch HobLinkRouter.action(for: url, origin: origin, rules: rules, listens: { router.listens($0, origin: origin) }) {
-            case let .deliver(origin, data): router.emit("link.opened", data: data, to: origin)
-            case .scanned: await scanned(url, records: nil)
+            case let .deliver(origin, data):
+                web.enterFullScreen()
+                router.emit("link.opened", data: data, to: origin)
+            case .scanned:
+                web.enterFullScreen()
+                await scanned(url, records: nil)
             case let .load(url): web.open(link: url.absoluteString)
             case let .browser(url): web.openInSafari(url)
             }

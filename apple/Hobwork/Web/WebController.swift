@@ -15,6 +15,9 @@ final class WebController: NSObject {
     private(set) var loadError: String?
     private(set) var canGoBack = false
     private(set) var title: String?
+    /// A hob opened by a notification, a Live Activity or a link fills the screen, without
+    /// Hobwork's bar, until the person leaves the app or goes to a Hobwork page.
+    private(set) var fullScreen = false
 
     @ObservationIgnored let webView: WKWebView
     /// `window.hobworkNative` for hob pages.
@@ -70,10 +73,20 @@ final class WebController: NSObject {
         if policy.opensInApp(url) {
             opening?.cancel()
             loadError = nil
+            fullScreen = policy.hobOrigin(of: url) != nil || url.path().hasPrefix("/p/")
             webView.load(URLRequest(url: url))
         } else {
             Self.openOutside(url)
         }
+    }
+
+    /// For a link that goes to the hob page already open.
+    func enterFullScreen() {
+        fullScreen = true
+    }
+
+    func leaveFullScreen() {
+        fullScreen = false
     }
 
     var linkPolicy: LinkPolicy? {
@@ -129,6 +142,7 @@ final class WebController: NSObject {
     }
 
     private func startOpening(_ path: String) {
+        fullScreen = false
         opening?.cancel()
         opening = Task { await open(path: path) }
     }
@@ -243,6 +257,7 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         bridge.router.reset()
+        if let url = webView.url, url.host == policy?.host.host { fullScreen = false }
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

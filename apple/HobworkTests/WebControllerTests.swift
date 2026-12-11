@@ -39,4 +39,24 @@ struct WebControllerTests {
         try await Task.sleep(for: .seconds(2))
         #expect(sessions.paths.isEmpty)
     }
+
+    @Test func aLinkToAHobFillsTheScreenUntilThePersonLeaves() {
+        connect()
+        #expect(!web.fullScreen)
+        web.open(link: "/p/spools/buy/3")
+        #expect(web.fullScreen)
+        web.leaveFullScreen()
+        #expect(!web.fullScreen)
+
+        web.open(link: "/p/spools/")
+        web.goHome()
+        #expect(!web.fullScreen)
+    }
+
+    @Test func aLinkToAHobworkPageKeepsTheBar() {
+        connect()
+        web.open(link: "/p/spools/")
+        web.open(link: "/projects/spools")
+        #expect(!web.fullScreen)
+    }
 }

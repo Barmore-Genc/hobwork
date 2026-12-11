@@ -23,13 +23,14 @@ let clock: number
 let routed: Routed[]
 let userId: number
 
-function create() {
+function create(options: { hasApp?: (project: string) => Promise<boolean> } = {}) {
   const now = () => clock
   return createDevices({
     host,
     relay: createRelayPush({ url: relay.url, keys, now }),
     now,
     withdrawWaitMs: 200,
+    ...options,
     triggers: async () => ({}),
     invokeRoute: async (project, request, caller) => {
       routed.push({ project, request, caller })
@@ -414,4 +415,15 @@ test('the host sends a scheduled notification on its own when the time comes', a
   const deadline = Date.now() + 3000
   while (!relay.received.length && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20))
   expect(relay.received[0]?.plaintext.aps.alert).toEqual({ title: 'Morning' })
+})
+
+test('a tap opens the app of the hob when the notification names no page', async () => {
+  devices.close()
+  devices = create({ hasApp: async (project) => project === 'filament' })
+  await createProject(host, 'headless')
+  const calls = connect(pair('kaan-iphone'))
+  await devices.notifyPerson('filament', userId, { title: 'Done' })
+  await devices.notifyPerson('filament', userId, { title: 'Done', open: '/print' })
+  await devices.notifyPerson('headless', userId, { title: 'Done' })
+  expect(calls.map((call) => (call.args as { open?: string }).open)).toEqual(['/', '/print', undefined])
 })

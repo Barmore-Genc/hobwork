@@ -4,9 +4,9 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
 import { ICONS_DIR, iconFile } from '../../../packages/sdk/src/icons/icon.ts'
 import type { Host } from '../host.ts'
-import { json } from '../http.ts'
+import { HttpError, json, readJson } from '../http.ts'
 import { listHobs } from '../project-list.ts'
-import { allHobsProfile, type HomeScreenHob } from '../runtime/home-screen.ts'
+import { allHobsProfile, SHORTCUT_OPENS, type HomeScreenHob, type ShortcutOpens } from '../runtime/home-screen.ts'
 import type { Runtime } from '../runtime/runtime.ts'
 import type { ApiRoute } from './router.ts'
 
@@ -15,7 +15,19 @@ export const LINK_TTL_MS = 10 * 60 * 1000
 
 const PROFILE_PATH = /^\/api\/home-screen\/([\w-]+)\.mobileconfig$/
 
-// One profile with the home screen icons of every hob that has an app. Hob
+// Which icons a link's profile has: every hob with an app when hobs is not set.
+type Choice = { hobs?: string[]; opens: ShortcutOpens }
+
+function parseChoice(body: unknown): Choice {
+  const { hobs, opens = 'own' } = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+  if (hobs !== undefined && !(Array.isArray(hobs) && hobs.length > 0 && hobs.every((hob) => typeof hob === 'string'))) {
+    throw new HttpError(400, 'Choose at least one hob')
+  }
+  if (!SHORTCUT_OPENS.includes(opens as ShortcutOpens)) throw new HttpError(400, `opens must be one of ${SHORTCUT_OPENS.join(', ')}`)
+  return { ...(hobs !== undefined ? { hobs: hobs as string[] } : {}), opens: opens as ShortcutOpens }
+}
+
+// One profile with the home screen icons of the hobs someone chose. Hob
 // names are for signed-in people, but the Hobwork app hands the profile to
 // Safari, which may not be signed in, so a signed-in page first makes a link
 // that works for a few minutes. Links are kept in memory: after a restart,
@@ -29,11 +41,12 @@ export function createHomeScreen(options: {
 }) {
   const { host, publicUrl, runtime } = options
   const now = options.now ?? (() => Date.now())
-  const links = new Map<string, number>()
+  const links = new Map<string, Choice & { expires: number }>()
 
-  async function hobs(): Promise<HomeScreenHob[]> {
+  async function hobs(only?: string[]): Promise<HomeScreenHob[]> {
     const found: HomeScreenHob[] = []
     for (const { name } of listHobs(host)) {
+      if (only && !only.includes(name)) continue
       const origin = options.appOrigin({ project: name })
       if (!origin || !runtime) continue
       let build: string | undefined
@@ -53,12 +66,18 @@ export function createHomeScreen(options: {
 
   const routes: ApiRoute[] = [
     {
+      method: 'GET',
+      pattern: /^\/api\/home-screen$/,
+      handle: async ({ res }) => json(res, 200, { hobs: (await hobs()).map((hob) => hob.project) }),
+    },
+    {
       method: 'POST',
       pattern: /^\/api\/home-screen$/,
-      handle: ({ res }) => {
-        for (const [token, expires] of links) if (expires <= now()) links.delete(token)
+      handle: async ({ req, res }) => {
+        const choice = parseChoice(await readJson(req))
+        for (const [token, { expires }] of links) if (expires <= now()) links.delete(token)
         const token = randomBytes(32).toString('base64url')
-        links.set(token, now() + LINK_TTL_MS)
+        links.set(token, { ...choice, expires: now() + LINK_TTL_MS })
         json(res, 200, { url: `${publicUrl}/api/home-screen/${token}.mobileconfig` })
       },
     },
@@ -70,12 +89,13 @@ export function createHomeScreen(options: {
     async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
       const token = PROFILE_PATH.exec(pathname)?.[1]
       if (token === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false
-      if ((links.get(token) ?? 0) <= now()) {
+      const link = links.get(token)
+      if (!link || link.expires <= now()) {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-        res.end('This link has expired. Tap Make all shortcuts in Hobwork again.\n')
+        res.end('This link has expired. Tap Make shortcuts in Hobwork again.\n')
         return true
       }
-      const profile = Buffer.from(allHobsProfile({ publicUrl, hobs: await hobs() }))
+      const profile = Buffer.from(allHobsProfile({ publicUrl, hobs: await hobs(link.hobs), opens: link.opens }))
       res.writeHead(200, {
         'content-type': 'application/x-apple-aspen-config',
         'content-length': profile.length,

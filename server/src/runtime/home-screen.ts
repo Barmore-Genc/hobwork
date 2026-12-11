@@ -21,15 +21,22 @@ function stableUuid(text: string): string {
 
 export type HomeScreenHob = { project: string; origin: string; icon?: Buffer }
 
+// Where the icons open: in the Hobwork app, or each as an app of its own.
+export const SHORTCUT_OPENS = ['hobwork', 'own'] as const
+export type ShortcutOpens = (typeof SHORTCUT_OPENS)[number]
+
 function identifier(origin: string): string {
   return `hobwork.home-screen.${escapeXml(new URL(origin).host.split('.').reverse().join('.'))}`
 }
 
 // iOS replaces a web clip only when the same profile brings it again, so the
 // clip's identifiers are its profile's own.
-function webClip(ids: { id: string; uuid: string }, { project, origin, icon }: HomeScreenHob): string {
+function webClip(ids: { id: string; uuid: string }, { project, origin, icon }: HomeScreenHob, opens: ShortcutOpens = 'own'): string {
   const name = escapeXml(project)
   const iconKey = icon ? `\n      <key>Icon</key><data>${icon.toString('base64')}</data>` : ''
+  // The same link as HobLink in the Hobwork app. Only a full-screen web clip
+  // opens it directly: otherwise Safari first asks whether to open the app.
+  const url = opens === 'hobwork' ? `hobwork://open?hob=${encodeURIComponent(project)}` : `${origin}/`
   // IgnoreManifestScope keeps the sign-in pages, which are on another origin, in the full-screen app.
   return `    <dict>
       <key>PayloadType</key><string>com.apple.webClip.managed</string>
@@ -38,7 +45,7 @@ function webClip(ids: { id: string; uuid: string }, { project, origin, icon }: H
       <key>PayloadUUID</key><string>${ids.uuid}</string>
       <key>PayloadDisplayName</key><string>${name}</string>
       <key>Label</key><string>${name}</string>
-      <key>URL</key><string>${escapeXml(origin)}/</string>
+      <key>URL</key><string>${escapeXml(url)}</string>
       <key>FullScreen</key><true/>
       <key>IgnoreManifestScope</key><true/>
       <key>IsRemovable</key><true/>
@@ -81,15 +88,15 @@ export function homeScreenProfile(hob: HomeScreenHob): string {
   })
 }
 
-// The web clips of every hob in one profile. Installing it again takes the
-// hobs and their icons as they are now. A hob's own profile adds a second icon.
-export function allHobsProfile(options: { publicUrl: string; hobs: HomeScreenHob[] }): string {
+// The web clips of several hobs in one profile. Installing it again takes the
+// hobs and their icons as they are now, and removes the icons of other hobs. A hob's own profile adds a second icon.
+export function allHobsProfile(options: { publicUrl: string; hobs: HomeScreenHob[]; opens?: ShortcutOpens }): string {
   const id = `${identifier(options.publicUrl)}.all-hobs`
   return profile({
     id,
     uuid: stableUuid(`all hobs ${options.publicUrl}`),
     name: 'Hobwork',
-    description: 'Puts all your hobs on your home screen.',
-    clips: options.hobs.map((hob) => webClip({ id: `${id}.${escapeXml(hob.project)}`, uuid: stableUuid(`all hobs clip ${hob.origin}`) }, hob)),
+    description: 'Puts your hobs on your home screen.',
+    clips: options.hobs.map((hob) => webClip({ id: `${id}.${escapeXml(hob.project)}`, uuid: stableUuid(`all hobs clip ${hob.origin}`) }, hob, options.opens)),
   })
 }

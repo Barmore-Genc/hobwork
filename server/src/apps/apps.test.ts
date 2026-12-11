@@ -415,7 +415,9 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   const endpoint = `${TEST_PUBLIC_URL}/api/home-screen`
   expect((await send(endpoint, { method: 'POST' })).status).toBe(401)
   expect((await send(endpoint, { method: 'POST', headers: { cookie } })).status).toBe(403)
-  const link = async () => JSON.parse((await send(endpoint, { method: 'POST', headers: writeHeaders(cookie) })).body).url as string
+  const choose = (choice: unknown) =>
+    send(endpoint, { method: 'POST', headers: { ...writeHeaders(cookie), 'content-type': 'application/json' }, body: JSON.stringify(choice) })
+  const link = async () => JSON.parse((await choose({})).body).url as string
   const url = await link()
   expect(url).toMatch(/^https?:\/\/[^/]+\/api\/home-screen\/[\w-]{43}\.mobileconfig$/)
   expect(await link()).not.toBe(url)
@@ -435,6 +437,16 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   expect(new Set(ids(profile.body)).size).toBe(6)
   expect(ids((await send(await link())).body)).toEqual(ids(profile.body))
   expect((await send(url)).body).toBe(profile.body)
+
+  // Only some hobs, opened in the Hobwork app. The same profile, so it replaces the other icons.
+  expect((await send(endpoint)).status).toBe(401)
+  expect(JSON.parse((await send(endpoint, { headers: { cookie } })).body)).toEqual({ hobs: ['filament', 'sleep'] })
+  const some = await send(JSON.parse((await choose({ hobs: ['sleep', 'headless', 'gone'], opens: 'hobwork' })).body).url)
+  expect(values(some.body, 'Label')).toEqual(['sleep'])
+  expect(values(some.body, 'URL')).toEqual(['hobwork://open?hob=sleep'])
+  expect(some.body).toContain('<key>FullScreen</key><true/>')
+  for (const id of ids(some.body)) expect(ids(profile.body)).toContain(id)
+  for (const bad of [{ hobs: [] }, { hobs: [1] }, { hobs: 'sleep' }, { opens: 'safari' }]) expect((await choose(bad)).status).toBe(400)
 
   expect((await send(`${endpoint}/${'a'.repeat(43)}.mobileconfig`)).status).toBe(404)
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + LINK_TTL_MS)

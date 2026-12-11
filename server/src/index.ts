@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { openRouterCatalog } from './ai/catalog.ts'
 import { createAiGateway } from './ai/gateway.ts'
@@ -79,6 +80,10 @@ const devices = createDevices({
     const outcome = await callRoute(runtime, project, { ...request, url: `${origin}/api${request.path}`, caller })
     if (!outcome.ok) throw new Error(`${outcome.error.name}: ${outcome.error.message} (invocation ${outcome.invocationId})`)
     return outcome.response.status
+  },
+  hasApp: async (project) => {
+    const build = await runtime.storedBuild(project)
+    return build !== undefined && existsSync(join(build, 'index.html'))
   },
   callRoute: async (project, request, caller) => {
     const origin = appOrigins.origin({ project }) ?? config.publicUrl

@@ -486,7 +486,8 @@ export const api = {
   // Puts the project among the starred or other projects, before or after another one there, or else at the end.
   moveProject: (project: string, to: { starred: boolean; before?: string; after?: string }) =>
     request<void>('POST', `/api/projects/${encodeURIComponent(project)}/move`, to),
-  homeScreenLink: () => request<{ url: string }>('POST', '/api/home-screen'),
+  homeScreenHobs: () => request<{ hobs: string[] }>('GET', '/api/home-screen'),
+  homeScreenLink: (choice: { hobs: string[]; opens: 'hobwork' | 'own' }) => request<{ url: string }>('POST', '/api/home-screen', choice),
   tags: () => request<{ tag: string; hobs: number }[]>('GET', '/api/tags'),
   project: (name: string) => request<ProjectDetail>('GET', `/api/projects/${encodeURIComponent(name)}`),
   deleteProject: (project: string, confirm: string) =>

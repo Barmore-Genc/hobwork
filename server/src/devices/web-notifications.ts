@@ -130,7 +130,7 @@ export function createWebNotifications(deps: {
           ? devices.find((d) => d.name === name)
           : (devices.find((d) => d.id === Number(known?.device_id)) ?? (devices.length === 1 ? devices[0] : undefined))
       if (!device) {
-        if (devices.length > 1) return { choose: devices.map((d) => d.name) }
+        if (devices.length > 1) return { choose: devices.map((d) => d.name).sort() }
         throw new DeviceError('unreachable', 'Open the Hobwork app on this iPhone once and allow its notifications, then try again.')
       }
       markDeviceActive(db, device.id)

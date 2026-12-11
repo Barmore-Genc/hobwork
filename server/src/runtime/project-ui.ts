@@ -4,7 +4,7 @@ import { extname, join, sep } from 'node:path'
 import { FAVICON_SIZE, ICONS_DIR, iconFile } from '../../../packages/sdk/src/icons/icon.ts'
 import { contentSecurityPolicy, type CspSources } from './csp.ts'
 import { fileStats, sendFile, within } from '../static.ts'
-import { HOME_SCREEN_PATH, homeScreenProfile } from './home-screen.ts'
+import { ADD_PAGE_PATH, addPage } from './add-page.ts'
 
 export function uiHeaders(frameAncestors: string, csp?: CspSources): Record<string, string> {
   return {
@@ -59,14 +59,14 @@ function sendIndex(req: IncomingMessage, res: ServerResponse, options: UiOptions
   res.end(req.method === 'HEAD' ? undefined : html)
 }
 
-// Serves the icons, web manifest and home screen profile of a stored build.
-// Browsers fetch the manifest without cookies, and the Hobwork app hands the
-// profile to Safari, which may not be signed in, so these need no app session. They show nothing
+// Serves the icons, web manifest and home screen instructions of a stored build.
+// Browsers fetch the manifest without cookies, and the Hobwork app opens the
+// instructions in Safari, which may not be signed in, so these need no app session. They show nothing
 // but the project's name and icon.
 export function serveAppIcons(
   req: IncomingMessage,
   res: ServerResponse,
-  options: { project: string; origin: string; build: string | undefined; pathname: string; frameAncestors: string },
+  options: { project: string; build: string | undefined; pathname: string; frameAncestors: string },
 ) {
   const { build, pathname, frameAncestors } = options
   if (req.method !== 'GET' && req.method !== 'HEAD') {
@@ -94,16 +94,15 @@ export function serveAppIcons(
     res.end(req.method === 'HEAD' ? undefined : manifest)
     return
   }
-  if (pathname === HOME_SCREEN_PATH) {
-    const icon = build && hasIcons(build) ? readFileSync(join(build, ICONS_DIR, iconFile(180))) : undefined
-    const profile = Buffer.from(homeScreenProfile({ project: options.project, origin: options.origin, icon }))
+  if (pathname === ADD_PAGE_PATH) {
+    const html = Buffer.from(addPage(options.project, build !== undefined && hasIcons(build)))
     res.writeHead(200, {
       ...uiHeaders(frameAncestors),
-      'content-type': 'application/x-apple-aspen-config',
-      'content-length': profile.length,
+      'content-type': 'text/html; charset=utf-8',
+      'content-length': html.length,
       'cache-control': 'no-cache',
     })
-    res.end(req.method === 'HEAD' ? undefined : profile)
+    res.end(req.method === 'HEAD' ? undefined : html)
     return
   }
   const path = build && within(join(build, ICONS_DIR), `/${pathname.slice(ICONS_PREFIX.length)}`)

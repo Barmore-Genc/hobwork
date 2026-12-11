@@ -172,16 +172,18 @@ final class AppModel {
 
     private func sendGrant(_ grant: HostPushGrant?, to host: URL) async {
         guard let api, pairing?.host == host else { return }
-        #if os(iOS)
-            await liveActivityTokens.reportStartToken()
-        #endif
         do {
             try await api.updatePush(grant)
         } catch HostError.unauthorized {
             await revoked()
+            return
         } catch {
             // The next hello carries the grant.
         }
+        // After the grant: a host that gets a new grant forgets the tokens of the old one.
+        #if os(iOS)
+            await liveActivityTokens.reportStartToken()
+        #endif
     }
 
     /// Over the socket when connected, otherwise straight to the host, queued when that fails.
@@ -369,6 +371,9 @@ final class AppModel {
             runner: runner
         )
         connection.onUnauthorized = { [weak self] in Task { await self?.revoked() } }
+        #if os(iOS)
+            connection.onConnected = { [weak self] in Task { await self?.liveActivityTokens.reportStartToken(again: true) } }
+        #endif
         connection.onPush = { [weak self] keys in self?.push.hostKeysChanged(host: pairing.host, keys: keys) }
         self.connection = connection
         web.configure(

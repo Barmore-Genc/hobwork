@@ -235,6 +235,17 @@ struct LiveActivityTokenTests {
         #expect(events.events.count == 2)
     }
 
+    @Test func tellsTheHostAgainOnEveryConnect() async throws {
+        await tokens().startTokenArrived(Data([0xAB, 0xCD]))
+        // A later launch, where ActivityKit doesn't repeat the token.
+        let relaunched = tokens()
+        await relaunched.reportStartToken(again: true)
+        await relaunched.reportStartToken(again: true)
+        #expect(transport.requests.count == 2)
+        #expect(events.events.count == 3)
+        #expect(events.events.last?.data == json(#"{"token":"tok-1"}"#))
+    }
+
     @Test func tellsTheHostWhenPushIsOff() async throws {
         let tokens = tokens()
         await tokens.startTokenArrived(Data([0xAB, 0xCD]))

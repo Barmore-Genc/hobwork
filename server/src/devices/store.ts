@@ -251,7 +251,10 @@ export function setPush(db: DatabaseSync, id: number, push: Push | null) {
     db.prepare('UPDATE devices SET push_grant = NULL, push_key = NULL WHERE push_grant = ? AND id != ?').run(push.grant, id)
   }
   const current = db.prepare('SELECT push_grant FROM devices WHERE id = ?').get(id)
-  if ((current?.push_grant ?? null) !== (push?.grant ?? null)) clearActivityTokens(db, id)
+  // Without a grant there is nothing to clear, and the app reports its start token for a new
+  // grant before it sends the grant, so clearing here would drop the token for good.
+  const previous = current?.push_grant ?? null
+  if (previous !== null && previous !== (push?.grant ?? null)) clearActivityTokens(db, id)
   db.prepare('UPDATE devices SET push_grant = ?, push_key = ? WHERE id = ?').run(push?.grant ?? null, push?.key ?? null, id)
 }
 

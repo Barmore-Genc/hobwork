@@ -29,6 +29,8 @@ final class DeviceConnection {
     private(set) var state: State = .stopped
 
     @ObservationIgnored var onUnauthorized: (() -> Void)?
+    /// After each connect, once `hello` is on its way.
+    @ObservationIgnored var onConnected: (() -> Void)?
     /// The host's push keys, sent after every `hello`.
     @ObservationIgnored var onPush: ((HostPushKeys?) -> Void)?
 
@@ -113,6 +115,7 @@ final class DeviceConnection {
                 attempt = 0
                 unansweredPings = 0
                 state = .connected
+                onConnected?()
                 try await serve(socket)
             } catch DeviceSocketError.unauthorized {
                 socket.cancel()

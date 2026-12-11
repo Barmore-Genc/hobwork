@@ -138,6 +138,7 @@ final class LiveActivityTokens {
     private let host: () -> URL?
     private let send: (DeviceEvent) async -> Void
     private var startToken: String?
+    private var registeredStartToken = false
     /// By ActivityKit's ID.
     private var activityTokens: [String: (grant: String, id: String)] = [:]
 
@@ -167,9 +168,13 @@ final class LiveActivityTokens {
         await reportStartToken()
     }
 
-    /// Registers the push-to-start token again when the grant or host changed.
-    func reportStartToken() async {
-        guard let token = startToken else { return }
+    /// Registers the push-to-start token again when the grant or host changed. `again` tells
+    /// the host even when nothing changed: it can lose the token (a grant change, a push APNs
+    /// refused) without the app hearing of it, and then can't start anything while the app is
+    /// closed. ActivityKit doesn't repeat the token on every launch, so the last one counts.
+    func reportStartToken(again: Bool = false) async {
+        let last = memory.read()
+        guard let token = startToken ?? last?.token else { return }
         guard let context else {
             if let record = memory.read(), record.host == host() {
                 memory.update { $0 = nil }
@@ -177,8 +182,16 @@ final class LiveActivityTokens {
             }
             return
         }
-        if let record = memory.read(), record.host == context.host, record.grant == context.grant, record.token == token { return }
+        if let last, last.host == context.host, last.grant == context.grant, last.token == token {
+            if !again { return }
+            // The first time in a launch registers afresh, in case the relay dropped it.
+            if registeredStartToken {
+                await send(event("startToken", ["token": .string(last.id)]))
+                return
+            }
+        }
         guard let id = try? await relay.createActivityToken(context.auth, grant: context.grant, kind: .start, token: token) else { return }
+        registeredStartToken = true
         memory.update { $0 = StartTokenRecord(host: context.host, grant: context.grant, token: token, id: id) }
         await send(event("startToken", ["token": .string(id)]))
     }

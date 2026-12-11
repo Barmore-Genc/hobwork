@@ -425,6 +425,28 @@ export type HomeAssistantSettings = {
 
 export type HomeAssistantTest = { ok: true; version: string | null } | { ok: false; error: string }
 
+export type MergeQueueStatus = 'queued' | 'running' | 'merged' | 'conflict' | 'failed'
+
+export type MergeQueueEntry = {
+  id: number
+  project: string
+  branch: string
+  summary: string
+  agent: string | null
+  status: MergeQueueStatus
+  // What the merge waits for, or why it ended.
+  message: string
+  pipelineRunId: number | null
+  versionNumber: number | null
+  createdAt: string
+  startedAt: string | null
+  finishedAt: string | null
+}
+
+// running: the merge going on now, waiting: the merges in the order they run,
+// recent: the merges that ended, newest first.
+export type MergeQueue = { running: MergeQueueEntry | null; waiting: MergeQueueEntry[]; recent: MergeQueueEntry[] }
+
 export class ApiError extends Error {
   status: number
   constructor(status: number, message: string) {
@@ -487,6 +509,7 @@ export const api = {
   moveProject: (project: string, to: { starred: boolean; before?: string; after?: string }) =>
     request<void>('POST', `/api/projects/${encodeURIComponent(project)}/move`, to),
   tags: () => request<{ tag: string; hobs: number }[]>('GET', '/api/tags'),
+  mergeQueue: () => request<MergeQueue>('GET', '/api/merge-queue'),
   project: (name: string) => request<ProjectDetail>('GET', `/api/projects/${encodeURIComponent(name)}`),
   deleteProject: (project: string, confirm: string) =>
     request<{ deleted: string; recoverableUntil: string; trashDays: number }>(

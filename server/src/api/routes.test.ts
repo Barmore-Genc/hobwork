@@ -4,6 +4,7 @@ import { verifyAgentToken } from '../agents.ts'
 import { createDelivery, type Deployment } from '../delivery.ts'
 import { git } from '../git.ts'
 import { repoPath } from '../host.ts'
+import { enqueueMerge, finishMerge, takeNextMerge } from '../merge-queue.ts'
 import { createProject, DEFAULT_BRANCH } from '../projects.ts'
 import { generateEd25519KeyPair } from '../ssh/keys.ts'
 import { createTestHost } from '../test-host.ts'
@@ -122,6 +123,35 @@ test('hobs can be starred, tagged, moved and searched', async () => {
     { tag: 'weekly', hobs: 1 },
   ])
   expect(await jsonOf(await get('/api/projects/bins'))).toMatchObject({ starred: false, tags: ['outside', 'weekly'] })
+})
+
+test('the merge queue lists the merge running, the ones waiting and the ones that ended', async () => {
+  await projectWithTwoVersions()
+  const spools = enqueueMerge(host, { project: 'filament', branch: 'spools', summary: 'Add spools' })
+  enqueueMerge(host, { project: 'filament', branch: 'reels', summary: 'Add reels' })
+
+  expect(await jsonOf(await get('/api/merge-queue'))).toMatchObject({
+    running: null,
+    waiting: [
+      { project: 'filament', branch: 'spools', summary: 'Add spools', status: 'queued', agent: null },
+      { project: 'filament', branch: 'reels', status: 'queued' },
+    ],
+    recent: [],
+  })
+
+  takeNextMerge(host)
+  expect(await jsonOf(await get('/api/merge-queue'))).toMatchObject({
+    running: { branch: 'spools', status: 'running' },
+    waiting: [{ branch: 'reels' }],
+  })
+
+  finishMerge(host, spools.entry.id, { status: 'merged', message: 'Version 2 on main', versionNumber: 2 })
+  expect(await jsonOf(await get('/api/merge-queue'))).toMatchObject({
+    running: null,
+    waiting: [{ branch: 'reels' }],
+    recent: [{ branch: 'spools', status: 'merged', versionNumber: 2 }],
+  })
+  expect((await get('/api/merge-queue', {})).status).toBe(401)
 })
 
 test('bad stars, tags, moves and searches are refused', async () => {

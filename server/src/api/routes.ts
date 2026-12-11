@@ -12,7 +12,7 @@ import type { User } from '../auth/users.ts'
 import type { Delivery } from '../delivery.ts'
 import type { Host } from '../host.ts'
 import { HttpError, json, readJson } from '../http.ts'
-import { activeMergeOf } from '../merge-queue.ts'
+import { activeMergeOf, finishedMerges, queuedMerges, runningMerge, type MergeQueueEntry } from '../merge-queue.ts'
 import { listConnections, revokeGrant } from '../oauth/grants.ts'
 import { latestRun } from '../pipeline/runner.ts'
 import { allTags, hobTags, isStarred, listHobs, moveHob, setStarred, setTags } from '../project-list.ts'
@@ -96,6 +96,23 @@ function versionView(version: Version) {
 
 function userActor(user: User): Actor {
   return { kind: 'user', id: user.id, name: user.name }
+}
+
+function mergeEntryView(entry: MergeQueueEntry) {
+  return {
+    id: entry.id,
+    project: entry.project,
+    branch: entry.branch,
+    summary: entry.summary,
+    agent: entry.agent,
+    status: entry.status,
+    message: entry.message,
+    pipelineRunId: entry.pipelineRunId,
+    versionNumber: entry.versionNumber,
+    createdAt: entry.createdAt,
+    startedAt: entry.startedAt,
+    finishedAt: entry.finishedAt,
+  }
 }
 
 function requireProjectByName(host: Host, name: string): Project {
@@ -417,6 +434,18 @@ export function createApiRoutes(options: {
       method: 'GET',
       pattern: /^\/api\/tags$/,
       handle: ({ res }) => json(res, 200, allTags(host)),
+    },
+    {
+      method: 'GET',
+      pattern: /^\/api\/merge-queue$/,
+      handle: ({ res }) => {
+        const running = runningMerge(host)
+        json(res, 200, {
+          running: running ? mergeEntryView(running) : null,
+          waiting: queuedMerges(host).map(mergeEntryView),
+          recent: finishedMerges(host).map(mergeEntryView),
+        })
+      },
     },
     {
       method: 'GET',

@@ -8,13 +8,14 @@ import { createPairingCode, exchangePairingCode, getDevice } from '../devices/st
 import { pkce } from '../devices/test-devices.ts'
 import { hostTimeZone, reportTimeZone } from '../people.ts'
 import { startHostPipelineVm } from '../pipeline/host-backend.ts'
+import { LINK_TTL_MS } from '../api/home-screen.ts'
 import { createProject, requireProject } from '../projects.ts'
 import { projectFilesDir } from '../runtime/files.ts'
 import { createRuntime, type Runtime } from '../runtime/runtime.ts'
 import { fakeRuntimeSandboxes } from '../runtime/test-sandbox.ts'
 import { createTestHost } from '../test-host.ts'
 import { fakePackageJson, seedMain, type Files } from '../test-project.ts'
-import { appSessionCookie, sendTo, signedIn, startTestApp, TEST_PUBLIC_URL, type RawResponse } from '../test-web.ts'
+import { appSessionCookie, sendTo, signedIn, startTestApp, TEST_PUBLIC_URL, writeHeaders, type RawResponse } from '../test-web.ts'
 import { recordVersion } from '../versions.ts'
 import { appReturnPath, CALLBACK_PATH } from './http.ts'
 import { createAppCode, CODE_TTL_MS } from './sessions.ts'
@@ -399,6 +400,51 @@ test('a hob gives an iPhone a home screen profile with its name, icon and addres
   // Cookieless POSTs and branch previews get none.
   expect((await send(`${SLEEP}${path}`, { method: 'POST' })).status).toBe(405)
   expect((await send(`http://next--sleep.apps.hobwork.test${path}`)).status).toBe(404)
+})
+
+test('one link gives an iPhone the home screen icons of every hob with an app', async () => {
+  const icons = 'mkdir -p dist/_hobwork/icons && for s in 32 180 192 512; do printf png$s > dist/_hobwork/icons/icon-$s.png; done'
+  await release('sleep', { 'package.json': fakePackageJson({ build: `${BUILD} && ${icons}` }), 'hobwork.json': JSON.stringify(HOBWORK_JSON) })
+  // Has no app: no page in the build.
+  await createProject(host, 'headless')
+  await release('headless', { 'package.json': fakePackageJson({ build: 'mkdir -p dist' }), 'hobwork.json': '{}' })
+  const { cookie } = signedIn(host)
+  for (const name of ['filament', 'sleep', 'headless']) await runtime.build(name)
+
+  // Only a signed-in page makes a link.
+  const endpoint = `${TEST_PUBLIC_URL}/api/home-screen`
+  expect((await send(endpoint, { method: 'POST' })).status).toBe(401)
+  expect((await send(endpoint, { method: 'POST', headers: { cookie } })).status).toBe(403)
+  const link = async () => JSON.parse((await send(endpoint, { method: 'POST', headers: writeHeaders(cookie) })).body).url as string
+  const url = await link()
+  expect(url).toMatch(/^https?:\/\/[^/]+\/api\/home-screen\/[\w-]{43}\.mobileconfig$/)
+  expect(await link()).not.toBe(url)
+
+  // Safari has no session, and may load the link twice.
+  const profile = await send(url)
+  expect(profile.status).toBe(200)
+  expect(profile.headers['content-type']).toBe('application/x-apple-aspen-config')
+  const values = (body: string, key: string) => [...body.matchAll(new RegExp(`<key>${key}</key><string>([^<]+)`, 'g'))].map((match) => match[1])
+  expect(values(profile.body, 'Label')).toEqual(['filament', 'sleep'])
+  expect(values(profile.body, 'URL')).toEqual([`${FILAMENT}/`, `${SLEEP}/`])
+  expect(profile.body.match(/<key>Icon<\/key>/g)).toHaveLength(1)
+  expect(profile.body).toContain(`<key>Icon</key><data>${Buffer.from('png180').toString('base64')}</data>`)
+
+  // The same identifiers each time, so installing it again updates the icons.
+  const ids = (body: string) => [...values(body, 'PayloadUUID'), ...values(body, 'PayloadIdentifier')]
+  expect(new Set(ids(profile.body)).size).toBe(6)
+  expect(ids((await send(await link())).body)).toEqual(ids(profile.body))
+  expect((await send(url)).body).toBe(profile.body)
+
+  expect((await send(`${endpoint}/${'a'.repeat(43)}.mobileconfig`)).status).toBe(404)
+  vi.spyOn(Date, 'now').mockReturnValue(Date.now() + LINK_TTL_MS)
+  try {
+    const expired = await send(url)
+    expect(expired.status).toBe(404)
+    expect(expired.body).not.toContain('filament')
+  } finally {
+    vi.restoreAllMocks()
+  }
 })
 
 test('agents call routes on Hobwork with a token; old UI links move to the app origin', async () => {

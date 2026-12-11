@@ -6,6 +6,7 @@ import type { AiConfig } from './ai/settings.ts'
 import { aiSettingsRoutes } from './api/ai-settings.ts'
 import { haServicesRoutes } from './api/ha-services.ts'
 import { allActivityRoutes } from './api/all-activity.ts'
+import { createHomeScreen } from './api/home-screen.ts'
 import { homeAssistantSettingsRoutes } from './api/homeassistant-settings.ts'
 import { projectDeletionRoutes } from './api/project-deletion.ts'
 import { peopleRoutes } from './api/people.ts'
@@ -166,7 +167,9 @@ export function createApp(
   })
   const deviceSockets = createDeviceSockets({ db: host.db, allowlist: web.allowlist, devices })
   const liveSockets = createLiveSockets({ db: host.db, auth, publicUrl: web.publicUrl })
+  const homeScreen = createHomeScreen({ host, publicUrl: web.publicUrl, appOrigin: origins.origin, runtime: options.runtime, now: web.now })
   const handleUserApi = userRoutes(auth, [
+    ...homeScreen.routes,
     ...allActivityRoutes(host),
     ...aiSettingsRoutes({ host, ai: options.ai, secrets: options.secrets }),
     ...haServicesRoutes({ host }),
@@ -259,6 +262,7 @@ export function createApp(
       if (await handleDevices(req, res, pathname, new URLSearchParams(search))) return
       if (await handleAuth(req, res, pathname, new URLSearchParams(search))) return
       if (await handleBackups(req, res, pathname)) return
+      if (await homeScreen.handle(req, res, pathname)) return
       if (await handleUserApi(req, res, pathname, new URLSearchParams(search))) return
       if (await handleApi(req, res, pathname, new URLSearchParams(search))) return
       if (!pathname.startsWith('/api/') && handleStatic(req, res, pathname)) return

@@ -19,6 +19,8 @@ final class WebController: NSObject {
     /// Hobwork's bar, until the person leaves the app or goes to a Hobwork page.
     private(set) var fullScreen = false
 
+    /// A link is about to show in the web view, which nothing may cover.
+    @ObservationIgnored var onLink: (() -> Void)?
     @ObservationIgnored let webView: WKWebView
     /// `window.hobworkNative` for hob pages.
     @ObservationIgnored let bridge: NativeBridge
@@ -71,6 +73,7 @@ final class WebController: NSObject {
     func open(link: String) {
         guard let policy, let url = policy.url(forPath: link) else { return }
         if policy.opensInApp(url) {
+            onLink?()
             opening?.cancel()
             loadError = nil
             fullScreen = policy.hobOrigin(of: url) != nil || url.path().hasPrefix("/p/")
@@ -82,6 +85,7 @@ final class WebController: NSObject {
 
     /// For a link that goes to the hob page already open.
     func enterFullScreen() {
+        onLink?()
         fullScreen = true
     }
 

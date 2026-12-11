@@ -83,6 +83,7 @@ final class AppModel {
             health.start()
             watchAlarms()
             LiveActivityEvents.send = { [weak self] event in await self?.send(event) }
+            web.onLink = { [weak self] in self?.sheet = nil }
             HobPageOpener.setHandler { [weak self] link in self?.open(link.url) }
             liveActivitySystem.watch(liveActivityTokens)
         #endif

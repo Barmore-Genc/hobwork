@@ -25,11 +25,18 @@ settings:
     # open the app too. Set it when the apps host is not apps.<HOBWORK_APPLINKS_HOST>,
     # such as apps.example.com next to hobwork.example.com.
     HOBWORK_APPS_HOST: apps.$(HOBWORK_APPLINKS_HOST)
-    # The app's entitlements file is picked by name from HOBWORK_APPLINKS_HOST.
+    # Without HOBWORK_APPLINKS_HOST: one hob's host, such as filament.apps.hobwork.example.com,
+    # whose links open the app.
+    HOBWORK_HOB_LINKS_HOST: ""
+    HOBWORK_HOB_LINKS_FOR_: NO
+    HOBWORK_HOB_LINKS: $(HOBWORK_HOB_LINKS_FOR_$(HOBWORK_HOB_LINKS_HOST:identifier):default=YES)
+    HOBWORK_HOB_LINKS_SUFFIX_YES: -HobLinks
+    HOBWORK_HOB_LINKS_SUFFIX_NO: ""
+    # The app's entitlements file is picked by name from the two hosts.
     HOBWORK_APPLINKS_FOR_: NO
     HOBWORK_APPLINKS: $(HOBWORK_APPLINKS_FOR_$(HOBWORK_APPLINKS_HOST:identifier):default=YES)
     HOBWORK_APPLINKS_SUFFIX_YES: -AppLinks
-    HOBWORK_APPLINKS_SUFFIX_NO: ""
+    HOBWORK_APPLINKS_SUFFIX_NO: $(HOBWORK_HOB_LINKS_SUFFIX_$(HOBWORK_HOB_LINKS))
     HOBWORK_APPLINKS_SUFFIX: $(HOBWORK_APPLINKS_SUFFIX_$(HOBWORK_APPLINKS))
 
 targets:

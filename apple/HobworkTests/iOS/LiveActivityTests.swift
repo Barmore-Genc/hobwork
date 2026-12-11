@@ -96,6 +96,23 @@ struct LiveLiveStateTests {
         #expect(plain == json(#"{"hob":"kitchen","id":"0b7c"}"#))
     }
 
+    @Test func opensSealedStateWithoutTheKeychain() throws {
+        let file = SharedFile<[String: PushOpeningKeys]>(
+            url: URL.temporaryDirectory.appending(path: "\(UUID().uuidString).json"), empty: [:]
+        )
+        var app = store
+        app.openingKeysFile = file
+        app.copyAllOpeningKeys()
+        // The widget extension's view while iOS keeps the Keychain from it.
+        let decoder = JSONDecoder()
+        decoder.userInfo[.pushStore] = PushStore(items: MemoryItems(), openingKeysFile: file)
+        let data = try sealed(#"{"hob":"kitchen","id":"0b7c","state":{"title":"Oven"}}"#)
+        #expect(try decoder.decode(LiveState.self, from: data) == LiveState(title: "Oven"))
+
+        app.removePairing(for: host)
+        #expect(try decoder.decode(LiveState.self, from: data) == .placeholder)
+    }
+
     @Test func showsThePlaceholderWhenTheStateDoesNotOpen() throws {
         let otherGrant = try sealed(#"{"hob":"kitchen","id":"0b7c","state":{"title":"Oven"}}"#, grant: "grant-2")
         #expect(try decoder().decode(LiveState.self, from: otherGrant) == .placeholder)

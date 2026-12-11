@@ -83,6 +83,7 @@ final class PushCoordinator {
     @discardableResult
     func refresh() -> Task<Void, Never> {
         enqueue {
+            self.store.copyAllOpeningKeys()
             if self.store.registration()?.status != .active {
                 guard await self.register() else { return }
             }

@@ -92,6 +92,30 @@ struct PushPairing: Codable, Equatable, Sendable {
     }
 }
 
+/// What opens the sealed pushes of one pairing.
+struct PushOpeningKeys: Codable, Equatable, Sendable {
+    var grant: String
+    /// The app's X25519 private key, raw.
+    var privateKey: Data
+    /// The host's encryption keys in standard base64, by key ID.
+    var hostKeys: [String: String]
+
+    init?(_ pairing: PushPairing) {
+        guard let grant = pairing.grant?.id else { return nil }
+        self.grant = grant
+        privateKey = pairing.privateKey
+        hostKeys = pairing.previousKeys.merging([pairing.keys.keyId: pairing.keys.encryptionKey]) { _, current in current }
+    }
+
+    var agreementKey: Curve25519.KeyAgreement.PrivateKey? {
+        try? Curve25519.KeyAgreement.PrivateKey(rawRepresentation: privateKey)
+    }
+
+    func encryptionKey(for keyId: String) -> Data? {
+        hostKeys[keyId].flatMap { Data(base64Encoded: $0) }
+    }
+}
+
 /// Keychain items of one service, behind a protocol so tests keep them in memory.
 protocol SecretItems: Sendable {
     func load(_ account: String) -> Data?
@@ -171,7 +195,22 @@ struct PushStore: Sendable {
     private static let registrationAccount = "registration"
     private static let pairingPrefix = "pairing:"
 
-    var items: any SecretItems = KeychainItems(service: "dev.bgenc.hobwork.push")
+    var items: any SecretItems
+    /// A copy of each pairing's opening keys, by host, in the app group. iOS sandboxes the
+    /// widget extension away from the Keychain while it decodes a Live Activity.
+    var openingKeysFile: SharedFile<[String: PushOpeningKeys]>?
+
+    init() {
+        self.init(
+            items: KeychainItems(service: "dev.bgenc.hobwork.push"),
+            openingKeysFile: SharedFile(name: "push-opening-keys.json", empty: [:])
+        )
+    }
+
+    init(items: any SecretItems, openingKeysFile: SharedFile<[String: PushOpeningKeys]>? = nil) {
+        self.items = items
+        self.openingKeysFile = openingKeysFile
+    }
 
     func registration() -> StoredRelayRegistration? {
         items.load(Self.registrationAccount).flatMap { try? JSONDecoder().decode(StoredRelayRegistration.self, from: $0) }
@@ -202,10 +241,35 @@ struct PushStore: Sendable {
 
     func save(_ pairing: PushPairing) throws {
         try items.save(JSONEncoder().encode(pairing), account: Self.pairingPrefix + pairing.host.absoluteString)
+        copyOpeningKeys(PushOpeningKeys(pairing), for: pairing.host)
     }
 
     func removePairing(for host: URL) {
         items.delete(Self.pairingPrefix + host.absoluteString)
+        copyOpeningKeys(nil, for: host)
+    }
+
+    /// The keys for a grant, from the Keychain, else from the app group's copy.
+    func openingKeys(grant: String) -> PushOpeningKeys? {
+        pairing(grant: grant).flatMap(PushOpeningKeys.init)
+            ?? openingKeysFile?.read().values.first { $0.grant == grant }
+    }
+
+    /// Copies the keys of pairings stored before there was a copy. It removes none, since
+    /// a Keychain that can't be read looks like one without pairings.
+    func copyAllOpeningKeys() {
+        for pairing in pairings() {
+            copyOpeningKeys(PushOpeningKeys(pairing), for: pairing.host)
+        }
+    }
+
+    private func copyOpeningKeys(_ keys: PushOpeningKeys?, for host: URL) {
+        guard let file = openingKeysFile else { return }
+        file.update { $0[host.absoluteString] = keys }
+        var url = file.url
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 }
 

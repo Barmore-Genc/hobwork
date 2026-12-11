@@ -9,7 +9,7 @@ import { devicesResponse } from './internal.ts'
 import { PUSH_INTERVAL_MS, RESTART_AFTER_MS } from './live-activities.ts'
 import { createRelayPush, liveActivitySize } from './push/relay.ts'
 import type { HostMessage } from './registry.ts'
-import { createPairingCode, exchangePairingCode, getDevice, markDeviceActive, recordHello, type Device } from './store.ts'
+import { createPairingCode, exchangePairingCode, getDevice, markDeviceActive, recordHello, type Device, setPush } from './store.ts'
 import { pairDevice, pkce } from './test-devices.ts'
 import { startFakeRelay, testPushKeys } from './test-relay.ts'
 
@@ -125,6 +125,17 @@ const dryerState = {
   button: { title: '+2 h' },
   open: '/dry',
 }
+
+test('a start token reported before the new grant is kept', async () => {
+  const phone = pair('kaan-iphone', { startToken: null })
+  setPush(host.db, phone.id, null)
+  await devices.handleEvent(phone.id, { capability: 'liveActivities', name: 'startToken', data: { token: 'start-again' } })
+  setPush(host.db, phone.id, relay.appPush('grant-new'))
+  expect(getDevice(host.db, phone.id)!.liveActivityStartToken).toBe('start-again')
+  // A different grant after that does drop it: the relay keeps tokens per grant.
+  setPush(host.db, phone.id, relay.appPush('grant-newer'))
+  expect(getDevice(host.db, phone.id)!.liveActivityStartToken).toBeNull()
+})
 
 test('a person gets it on every device that allows it: started by the open app, or by push', async () => {
   const phone = pair('kaan-iphone', { activeAt: clock - 1000 })

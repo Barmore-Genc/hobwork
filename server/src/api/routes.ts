@@ -12,6 +12,7 @@ import type { User } from '../auth/users.ts'
 import type { Delivery } from '../delivery.ts'
 import type { Host } from '../host.ts'
 import { HttpError, json, readJson } from '../http.ts'
+import { activeMergeOf } from '../merge-queue.ts'
 import { listConnections, revokeGrant } from '../oauth/grants.ts'
 import { latestRun } from '../pipeline/runner.ts'
 import { allTags, hobTags, isStarred, listHobs, moveHob, setStarred, setTags } from '../project-list.ts'
@@ -51,7 +52,8 @@ import { getVersion, listVersions, type Version } from '../versions.ts'
 import type { ExecWorkspaceVm, WorkspaceManager } from '../workspaces.ts'
 
 // ready: deployed, and the runtime starts when something calls it.
-export type ProjectStatus = 'ready' | 'running' | 'updating'
+// queued: a merge of this hob waits for the one running now.
+export type ProjectStatus = 'ready' | 'running' | 'updating' | 'queued'
 
 const VERSION_PAGE = 20
 const MAX_VERSION_PAGE = 100
@@ -308,8 +310,15 @@ export function createApiRoutes(options: {
     const current =
       (deployed !== null && deployed !== undefined ? getVersion(host, project.name, deployed) : undefined) ??
       listVersions(host, project.name, 1)[0]
+    const merge = activeMergeOf(host, project.name)
     const status: ProjectStatus =
-      latestRun(host, project.name)?.status === 'running' ? 'updating' : runtimeStatus?.running ? 'running' : 'ready'
+      merge?.status === 'running' || latestRun(host, project.name)?.status === 'running'
+        ? 'updating'
+        : merge?.status === 'queued'
+          ? 'queued'
+          : runtimeStatus?.running
+            ? 'running'
+            : 'ready'
     return { status, current }
   }
 

@@ -12,7 +12,7 @@ export type Session = {
   signIn: { oidc: { name: string } | null; passkey: boolean }
 }
 
-export type ProjectStatus = 'ready' | 'running' | 'updating'
+export type ProjectStatus = 'ready' | 'running' | 'updating' | 'queued'
 
 // timeZone is null until a browser or app reports one, and hobs use host's
 // until then. manual: chosen in Settings, so reports leave it alone.

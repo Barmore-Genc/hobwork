@@ -205,6 +205,7 @@ export function createApp(
     origins,
     publicUrl: web.publicUrl,
     runtime: options.runtime,
+    devices,
     ...(web.appleAppId ? { appleAppId: web.appleAppId } : {}),
     serveTheme: createStaticRoutes({}),
   })

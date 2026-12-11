@@ -20,6 +20,8 @@ import { createUploads, type Completed } from '../runtime/uploads.ts'
 import { createHobSurfaces, WIDGETS_CAPABILITY, type Declarations, type RouteAnswer } from './hob-surfaces.ts'
 import { createLiveActivities, type Scope } from './live-activities.ts'
 import { createNotifications, nextDelivery } from './notifications.ts'
+import type { WebPush } from './push/web-push.ts'
+import { createWebNotifications } from './web-notifications.ts'
 import { MAX_PAYLOAD_BYTES, PayloadTooLarge, pushSize, type PushInfo, type PushMessage, type PushSender } from './push/relay.ts'
 import { commandSpec, fallbackBody, HEALTH_TYPES, knownMethods, promptAlert } from './commands.ts'
 import {
@@ -233,6 +235,9 @@ export type Devices = ReturnType<typeof createDevices>
 export function createDevices(options: {
   host: Host
   relay?: PushSender
+  // Notifications of home screen icons, which open at a hob's app origin.
+  webPush?: WebPush
+  appOrigin?: (project: string) => string | undefined
   // Devices of people no longer on it are hidden from projects.
   allowlist?: Allowlist
   registry?: DeviceRegistry
@@ -378,6 +383,16 @@ export function createDevices(options: {
       .sort((a, b) => (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '') || (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? ''))
   }
 
+  const icons = options.webPush
+    ? createWebNotifications({
+        host,
+        webPush: options.webPush,
+        appOrigin: (project) => options.appOrigin?.(project),
+        personDevices: (id) => (personDevices(id) ?? []).filter((d) => d.capabilities.includes('notifications')),
+        log: (project, message) => projectLog(project, 'warn', message),
+      })
+    : undefined
+
   const notifications = createNotifications({
     host,
     registry,
@@ -389,6 +404,7 @@ export function createDevices(options: {
     projectLog,
     ...(options.invokeRoute ? { invokeRoute: options.invokeRoute } : {}),
     ...(options.hasApp ? { hasApp: options.hasApp } : {}),
+    ...(icons ? { toIcon: icons.deliver } : {}),
     ...(options.withdrawWaitMs !== undefined ? { withdrawWaitMs: options.withdrawWaitMs } : {}),
     onScheduled: () => scheduleNext(),
   })
@@ -938,6 +954,7 @@ export function createDevices(options: {
       const listed = new Map(info().map((d) => [d.name, d]))
       return owned.map((d) => listed.get(d.name)!).filter(Boolean)
     },
+    icons,
     sendNotification: notifications.sendToDevice,
     notifyPerson: notifications.sendToPerson,
     updateNotification: notifications.update,

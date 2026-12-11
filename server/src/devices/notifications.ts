@@ -481,6 +481,9 @@ export type NotificationsDeps = {
   invokeRoute?: (project: string, request: { method: string; path: string; body?: unknown }, caller: Caller) => Promise<number>
   // Whether the project's deployed version has a UI.
   hasApp?: (project: string) => Promise<boolean>
+  // Shows it on the hob's home screen icon on the device, if the icon has
+  // notifications on. The Hobwork app shows the others.
+  toIcon?: (device: Device, row: NotificationRow, mode: 'send' | 'update') => Promise<boolean>
   withdrawWaitMs?: number
   // A notification now waits for deliverAt.
   onScheduled?: () => void
@@ -539,6 +542,7 @@ export function createNotifications(deps: NotificationsDeps) {
     const previous = deliveries(host.db, row.id).find((d) => d.deviceId === device.id)
     recordDelivery(host.db, row.id, device.id, row.revision, now())
     try {
+      if (await deps.toIcon?.(device, row, mode)) return 'push'
       let socketError: DeviceError | undefined
       if (registry.connected(device.id)) {
         try {

@@ -17,6 +17,7 @@ import { createWorkspaceEnvironment } from './data/workspace-environment.ts'
 import { createDelivery } from './delivery.ts'
 import { branchFileReader } from './files.ts'
 import { createDevices } from './devices/devices.ts'
+import { createWebPush, loadWebPushKey } from './devices/push/web-push.ts'
 import { loadPushKeys } from './devices/push/keys.ts'
 import { createRelayPush } from './devices/push/relay.ts'
 import { listPeople } from './people.ts'
@@ -72,6 +73,8 @@ const ai = createAiGateway(host, aiConfig)
 const devices = createDevices({
   host,
   ...(config.push ? { relay: createRelayPush({ url: config.push.relayUrl, keys: loadPushKeys(config.push.keyDir) }) } : {}),
+  ...(config.push ? { webPush: createWebPush({ key: loadWebPushKey(config.push.keyDir), subject: config.publicUrl }) } : {}),
+  appOrigin: (project) => appOrigins.origin({ project }),
   allowlist: config.allowlist,
   publicUrl: config.publicUrl,
   triggers: async (project) => (await runtime.config(project)).config.triggers,

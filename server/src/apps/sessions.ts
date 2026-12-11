@@ -54,7 +54,7 @@ export function redeemAppCode(
 }
 
 // `deviceId` is set when the Hobwork session is a paired app's web view.
-export type AppSession = { user: User; deviceId: number | null }
+export type AppSession = { user: User; deviceId: number | null; sessionId: number }
 
 // The user of an app session, only for the scope it was made for and only
 // while its Hobwork session lasts and the user is still allowed.
@@ -67,11 +67,11 @@ export function findAppSession(
 ): AppSession | undefined {
   const row = db
     .prepare(
-      `SELECT s.user_id, s.device_id FROM app_sessions a JOIN sessions s ON s.id = a.session_id
+      `SELECT s.id, s.user_id, s.device_id FROM app_sessions a JOIN sessions s ON s.id = a.session_id
        WHERE a.token_hash = ? AND a.project_id = ? AND a.branch IS ? AND s.expires_at > ?`,
     )
     .get(hash(token), scope.projectId, scope.branch, new Date(now).toISOString())
   const user = row && getUser(db, Number(row.user_id))
   if (!user || !isAllowed(db, allowlist, user)) return undefined
-  return { user, deviceId: row.device_id === null ? null : Number(row.device_id) }
+  return { user, deviceId: row.device_id === null ? null : Number(row.device_id), sessionId: Number(row.id) }
 }

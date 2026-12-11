@@ -40,5 +40,7 @@ export function findSession(db: DatabaseSync, token: string, now = Date.now()): 
 }
 
 export function deleteSession(db: DatabaseSync, token: string): void {
+  // A signed-out home screen icon shows no more notifications.
+  db.prepare('DELETE FROM web_push_subscriptions WHERE session_id = (SELECT id FROM sessions WHERE token_hash = ?)').run(hashToken(token))
   db.prepare('DELETE FROM sessions WHERE token_hash = ?').run(hashToken(token))
 }

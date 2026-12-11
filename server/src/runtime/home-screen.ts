@@ -73,14 +73,14 @@ ${options.clips.join('')}  </array>
 }
 
 // The same for one hob, in a profile of its own, so it leaves other icons alone.
-export function hobProfile(hob: HomeScreenHob): string {
+export function hobProfile(hob: HomeScreenHob, opens?: ShortcutOpens): string {
   const id = identifier(hob.origin)
   return profile({
     id,
     uuid: stableUuid(`hob ${hob.origin}`),
     name: escapeXml(hob.project),
     description: `Tap Install at the top right to put ${escapeXml(hob.project)} on your home screen. Not Signed is normal for this one.`,
-    clips: [webClip({ id: `${id}.clip`, uuid: stableUuid(`hob clip ${hob.origin}`) }, hob)],
+    clips: [webClip({ id: `${id}.clip`, uuid: stableUuid(`hob clip ${hob.origin}`) }, hob, opens)],
   })
 }
 

@@ -63,7 +63,7 @@ export function ProjectLayout({
                     Open app
                   </Link>
                 )}
-                {project.app && project.appUrl && tab !== 'app' && <MakeApp hob={project.name} />}
+                {project.app && project.appUrl && tab !== 'app' && <MakeApp hob={project.name} tags={project.entryPoints?.triggers.some(({ device }) => device?.capability === 'nfc')} />}
               </div>
             )
           }

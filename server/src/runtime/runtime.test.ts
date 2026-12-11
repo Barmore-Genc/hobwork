@@ -340,12 +340,50 @@ test('starts on demand after a host restart and stops when idle', async () => {
   start()
   await runtime.start()
   expect(sandboxes.running.size).toBe(0)
-  const outcome = await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: false })
+  const outcome = await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true })
   expect(outcome.ok).toBe(true)
   expect(sandboxes.running.size).toBe(1)
   await until(() => sandboxes.running.size === 0)
   const stop = queryLogs(host, { project: 'filament', source: 'runtime', limit: 50 }).find((l) => l.event === 'stop')
   expect(stop?.message).toContain('idle')
+})
+
+test('a cron that has to boot the VM stops it as soon as the tick ends', async () => {
+  await release(projectFiles())
+  start()
+  await runtime.start()
+  expect(sandboxes.running.size).toBe(0)
+  const outcome = await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: false })
+  expect(outcome.ok).toBe(true)
+  await until(() => sandboxes.running.size === 0)
+  const stop = () => queryLogs(host, { project: 'filament', source: 'runtime', limit: 50 }).find((l) => l.event === 'stop')
+  await until(() => stop() !== undefined)
+  expect(stop()?.message).toContain('a cron started it')
+})
+
+test('a cron leaves a VM that was already up for its idle timeout', async () => {
+  await release(projectFiles())
+  start()
+  await runtime.start()
+  expect((await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true })).ok).toBe(true)
+  expect(sandboxes.running.size).toBe(1)
+  expect((await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })).ok).toBe(true)
+  expect(sandboxes.running.size).toBe(1)
+})
+
+test('a cron leaves a VM that another invocation used while it ran', async () => {
+  const handlers = {
+    ...HANDLERS,
+    'handlers/tick.js': `export default async () => { await new Promise((resolve) => setTimeout(resolve, 500)) }`,
+  }
+  await release(projectFiles({ handlers }))
+  start()
+  await runtime.start()
+  const cron = runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })
+  await until(() => sandboxes.running.size === 1)
+  expect((await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true })).ok).toBe(true)
+  expect((await cron).ok).toBe(true)
+  expect(sandboxes.running.size).toBe(1)
 })
 
 test('tells open pages when the runtime starts and stops and when invocations run', async () => {
@@ -355,7 +393,7 @@ test('tells open pages when the runtime starts and stops and when invocations ru
   start()
   await runtime.start()
   changes.length = 0
-  const outcome = await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: false })
+  const outcome = await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true })
   await until(() => sandboxes.running.size === 0)
   const id = outcome.invocationId
   expect(changes.filter((c) => c.kind !== 'logs')).toEqual([
@@ -918,8 +956,7 @@ test('replaces a runtime VM once it reaches its maximum lifetime, letting runnin
   expect(sandboxes.created).toHaveLength(2)
   expect((await running).ok).toBe(true)
   const stops = () => queryLogs(host, { project: 'filament', source: 'runtime', limit: 50 }).filter((l) => l.event === 'stop')
-  await until(() => stops().length > 0)
-  expect(stops()[0]?.message).toContain('maximum lifetime')
+  await until(() => stops().some((l) => l.message.includes('maximum lifetime')))
   expect(sandboxes.running.has(first)).toBe(false)
 })
 

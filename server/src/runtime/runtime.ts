@@ -165,6 +165,9 @@ type Instance = {
   url: string
   token: string
   inflight: Set<number>
+  // Invocations the VM took. A VM that served only the cron that started it has
+  // nothing to stay up for.
+  served: number
   lines: Map<number, number>
   idleLog: LogLimiter
   stopping: boolean
@@ -586,6 +589,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         url,
         token,
         inflight: new Set(),
+        served: 0,
         lines: new Map(),
         idleLog: createLogLimiter(),
         stopping: false,
@@ -763,11 +767,16 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       manual: input.manual,
     })
     const started = performance.now()
+    const running = state(project, deployed.branch).instance
+    // Nothing was serving the hob when this call arrived, so a cron starts the
+    // VM for itself alone.
+    const startedByThis = running === undefined || running.stopping
     let inst: Instance | undefined
     let result: InvokeResult
     let timedOut = false
     try {
       inst = await ensureInstance(project, deployed)
+      inst.served++
       inst.inflight.add(invocationId)
       clearTimeout(inst.idleTimer)
       result = await callRunner(inst, {
@@ -794,10 +803,17 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         inst.inflight.delete(invocationId)
         inst.lines.delete(invocationId)
         if (!inst.inflight.size) inst.onIdle.splice(0).forEach((resolve) => resolve())
-        armIdle(project, inst)
-        // The handler may still be running, and code that outlives its
-        // invocation must not serve later ones.
-        if (timedOut) void retire(project, inst, 'an invocation timed out')
+        if (timedOut) {
+          // The handler may still be running, and code that outlives its
+          // invocation must not serve later ones.
+          void retire(project, inst, 'an invocation timed out')
+        } else if (input.kind === 'cron' && startedByThis && inst.served === 1) {
+          // A tick that had to boot a VM leaves nothing behind it: the next one
+          // boots one just as well, and the host needs the room meanwhile.
+          void retire(project, inst, 'a cron started it and nothing else used it')
+        } else {
+          armIdle(project, inst)
+        }
       }
     }
     const durationMs = performance.now() - started

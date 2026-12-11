@@ -1,7 +1,5 @@
 import { createHash } from 'node:crypto'
 
-export const HOME_SCREEN_PATH = '/_hobwork/home-screen.mobileconfig'
-
 const XML: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }
 
 function escapeXml(text: string): string {
@@ -74,22 +72,9 @@ ${options.clips.join('')}  </array>
 `
 }
 
-// An Apple configuration profile with one web clip: the hob's app on the home
-// screen, opened full screen. A web page cannot add itself to an iPhone's home
-// screen, and this takes the hob's name and icon as they are now.
-export function homeScreenProfile(hob: HomeScreenHob): string {
-  const name = escapeXml(hob.project)
-  return profile({
-    id: identifier(hob.origin),
-    uuid: stableUuid(`profile ${hob.origin}`),
-    name,
-    description: `Puts ${name} on your home screen.`,
-    clips: [webClip({ id: `${identifier(hob.origin)}.clip`, uuid: stableUuid(`clip ${hob.origin}`) }, hob)],
-  })
-}
-
-// The web clips of several hobs in one profile. Installing it again takes the
-// hobs and their icons as they are now, and removes the icons of other hobs. A hob's own profile adds a second icon.
+// An Apple configuration profile with the web clips of several hobs: each on the home screen
+// with its name and icon as they are now, opened full screen. Installing it again takes the
+// hobs and their icons as they are now, and removes the icons of other hobs.
 export function allHobsProfile(options: { publicUrl: string; hobs: HomeScreenHob[]; opens?: ShortcutOpens }): string {
   const id = `${identifier(options.publicUrl)}.all-hobs`
   return profile({

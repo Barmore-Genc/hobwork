@@ -7,7 +7,7 @@ import { getProject, renamedProject, type Project } from '../projects.ts'
 import { BuildError } from '../runtime/builds.ts'
 import { sendJson, sendRuntimeError, serveRoute, serveWebhook } from '../runtime/http.ts'
 import { ICONS_PREFIX, MANIFEST_PATH, sendUiText, serveAppIcons, serveProjectUi, uiHeaders } from '../runtime/project-ui.ts'
-import { HOME_SCREEN_PATH } from '../runtime/home-screen.ts'
+import { ADD_PAGE_PATH } from '../runtime/add-page.ts'
 import type { CspSources } from '../runtime/csp.ts'
 import { findStaticMount, projectFilesDir, serveStaticFile, type StaticMount } from '../runtime/files.ts'
 import type { Runtime } from '../runtime/runtime.ts'
@@ -309,7 +309,7 @@ export function createAppHttp(options: {
   // must not start one.
   async function serveIcons(req: IncomingMessage, res: ServerResponse, app: Resolved, pathname: string) {
     const build = await runtime?.storedBuild(app.target.project, app.target.branch).catch(() => undefined)
-    serveAppIcons(req, res, { project: app.target.project, origin: app.origin, build, pathname, frameAncestors: publicUrl })
+    serveAppIcons(req, res, { project: app.target.project, build, pathname, frameAncestors: publicUrl })
   }
 
   // Bookmarks and home screen icons of a renamed project's app lead to its new origin.
@@ -434,8 +434,8 @@ export function createAppHttp(options: {
     }
     if (pathname.startsWith(THEME_PREFIX) && options.serveTheme(req, res, pathname)) return
     // A branch preview is not for the home screen.
-    const homeScreen = pathname === HOME_SCREEN_PATH && app.target.branch === undefined
-    if (homeScreen || pathname === MANIFEST_PATH || pathname.startsWith(ICONS_PREFIX)) return serveIcons(req, res, app, pathname)
+    const addPage = pathname === ADD_PAGE_PATH && app.target.branch === undefined
+    if (addPage || pathname === MANIFEST_PATH || pathname.startsWith(ICONS_PREFIX)) return serveIcons(req, res, app, pathname)
     const mount = pathname.startsWith(API_PREFIX) || pathname.startsWith(RESERVED_PREFIX) ? undefined : await staticMountOf(app, pathname)
     // Public files are for anyone with the link, from any site.
     if (mount?.public) return serveStatic(req, res, app, mount, pathname)

@@ -7,6 +7,7 @@ import type { Host } from '../host.ts'
 import { HttpError, json, readJson } from '../http.ts'
 import { listHobs } from '../project-list.ts'
 import { allHobsProfile, SHORTCUT_OPENS, type HomeScreenHob, type ShortcutOpens } from '../runtime/home-screen.ts'
+import { ADD_PAGE_PATH } from '../runtime/add-page.ts'
 import type { Runtime } from '../runtime/runtime.ts'
 import type { ApiRoute } from './router.ts'
 
@@ -68,7 +69,7 @@ export function createHomeScreen(options: {
     {
       method: 'GET',
       pattern: /^\/api\/home-screen$/,
-      handle: async ({ res }) => json(res, 200, { hobs: (await hobs()).map((hob) => hob.project) }),
+      handle: async ({ res }) => json(res, 200, { hobs: (await hobs()).map(({ project, origin }) => ({ hob: project, addUrl: `${origin}${ADD_PAGE_PATH}` })) }),
     },
     {
       method: 'POST',

@@ -17,6 +17,7 @@ import { createTestHost } from '../test-host.ts'
 import { fakePackageJson, seedMain, type Files } from '../test-project.ts'
 import { appSessionCookie, sendTo, signedIn, startTestApp, TEST_PUBLIC_URL, writeHeaders, type RawResponse } from '../test-web.ts'
 import { recordVersion } from '../versions.ts'
+import { createBranch } from '../repo.ts'
 import { appReturnPath, CALLBACK_PATH } from './http.ts'
 import { createAppCode, CODE_TTL_MS } from './sessions.ts'
 import { createShareLink } from './share-links.ts'
@@ -372,34 +373,30 @@ test('app origins serve the icons the build rendered, and a manifest, without a 
   expect(JSON.parse((await send(`${FILAMENT}/_hobwork/manifest.webmanifest`)).body).icons).toEqual([])
 })
 
-test('a hob gives an iPhone a home screen profile with its name, icon and address, without a session', async () => {
+test('a hob shows how to put it on a home screen, without a session', async () => {
   const icons = 'mkdir -p dist/_hobwork/icons && for s in 32 180 192 512; do printf png$s > dist/_hobwork/icons/icon-$s.png; done'
   await release('sleep', { 'package.json': fakePackageJson({ build: `${BUILD} && ${icons}` }), 'hobwork.json': JSON.stringify(HOBWORK_JSON) })
-  const path = '/_hobwork/home-screen.mobileconfig'
+  const path = '/_hobwork/add'
   // Not built yet: no icon, and nothing is built for a request without a session.
-  expect((await send(`${SLEEP}${path}`)).body).not.toContain('<key>Icon</key>')
+  const bare = await send(`${SLEEP}${path}`)
+  expect(bare.status).toBe(200)
+  expect(bare.body).not.toContain('icon-180.png')
 
   const { cookie } = signedIn(host)
   await send(`${SLEEP}/`, { headers: { ...page, cookie: appSessionCookie(host, cookie, 'sleep') } })
-  const profile = await send(`${SLEEP}${path}`)
-  expect(profile.status).toBe(200)
-  expect(profile.headers['content-type']).toBe('application/x-apple-aspen-config')
-  expect(profile.body).toContain('<key>PayloadType</key><string>com.apple.webClip.managed</string>')
-  expect(profile.body).toContain('<key>Label</key><string>sleep</string>')
-  expect(profile.body).toContain(`<key>URL</key><string>${SLEEP}/</string>`)
-  expect(profile.body).toContain('<key>FullScreen</key><true/>')
-  expect(profile.body).toContain(`<key>Icon</key><data>${Buffer.from('png180').toString('base64')}</data>`)
+  const add = await send(`${SLEEP}${path}`)
+  expect(add.headers['content-type']).toBe('text/html; charset=utf-8')
+  expect(add.body).toContain('<h1>Put sleep on your home screen</h1>')
+  // What Safari takes the icon's name, picture and address from.
+  expect(add.body).toContain('<title>sleep</title>')
+  expect(add.body).toContain('<link rel="apple-touch-icon" href="/_hobwork/icons/icon-180.png">')
+  expect(add.body).toContain('<link rel="manifest" href="/_hobwork/manifest.webmanifest">')
+  for (const button of ['Share', 'View More', 'Add to Home Screen', 'Add']) expect(add.body).toContain(`Tap <b>${button}</b>`)
 
-  // The same identifiers each time, so installing it again replaces the icon. Other hobs have their own.
-  const ids = (body: string) => [...body.matchAll(/<key>Payload(?:UUID|Identifier)<\/key><string>([^<]+)/g)].map((match) => match[1])
-  expect(new Set(ids(profile.body)).size).toBe(4)
-  expect(ids((await send(`${SLEEP}${path}`)).body)).toEqual(ids(profile.body))
-  const other = ids((await send(`${FILAMENT}${path}`)).body)
-  expect(other).toHaveLength(4)
-  expect(other.filter((id) => ids(profile.body).includes(id))).toEqual([])
-  // Cookieless POSTs and branch previews get none.
+  // POSTs and branch previews get none.
   expect((await send(`${SLEEP}${path}`, { method: 'POST' })).status).toBe(405)
-  expect((await send(`http://next--sleep.apps.hobwork.test${path}`)).status).toBe(404)
+  await createBranch(host, 'sleep', 'next')
+  expect((await send(`http://next--sleep.apps.hobwork.test${path}`)).status).toBe(401)
 })
 
 test('one link gives an iPhone the home screen icons of every hob with an app', async () => {
@@ -440,7 +437,12 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
 
   // Only some hobs, opened in the Hobwork app. The same profile, so it replaces the other icons.
   expect((await send(endpoint)).status).toBe(401)
-  expect(JSON.parse((await send(endpoint, { headers: { cookie } })).body)).toEqual({ hobs: ['filament', 'sleep'] })
+  expect(JSON.parse((await send(endpoint, { headers: { cookie } })).body)).toEqual({
+    hobs: [
+      { hob: 'filament', addUrl: `${FILAMENT}/_hobwork/add` },
+      { hob: 'sleep', addUrl: `${SLEEP}/_hobwork/add` },
+    ],
+  })
   const some = await send(JSON.parse((await choose({ hobs: ['sleep', 'headless', 'gone'], opens: 'hobwork' })).body).url)
   expect(values(some.body, 'Label')).toEqual(['sleep'])
   expect(values(some.body, 'URL')).toEqual(['hobwork://open?hob=sleep'])

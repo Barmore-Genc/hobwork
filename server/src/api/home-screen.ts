@@ -24,7 +24,7 @@ type Choice = { hob?: string; hobs?: string[]; opens: ShortcutOpens }
 
 function parseChoice(body: unknown): Choice {
   const { hob, hobs, opens = 'own' } = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
-  if (hob !== undefined && (typeof hob !== 'string' || hobs !== undefined || opens !== 'own')) throw new HttpError(400, 'hob must be the name of one hob')
+  if (hob !== undefined && (typeof hob !== 'string' || hobs !== undefined)) throw new HttpError(400, 'hob must be the name of one hob')
   if (hobs !== undefined && !(Array.isArray(hobs) && hobs.length > 0 && hobs.every((hob) => typeof hob === 'string'))) {
     throw new HttpError(400, 'Choose at least one hob')
   }
@@ -121,7 +121,7 @@ export function createHomeScreen(options: {
       const chosen = await hobs(link.hob === undefined ? link.hobs : [link.hob])
       // Deleted since: an empty profile would remove icons.
       if (chosen.length === 0) return expired(res)
-      const profile = Buffer.from(link.hob === undefined ? allHobsProfile({ publicUrl, hobs: chosen, opens: link.opens }) : hobProfile(chosen[0]!))
+      const profile = Buffer.from(link.hob === undefined ? allHobsProfile({ publicUrl, hobs: chosen, opens: link.opens }) : hobProfile(chosen[0]!, link.opens))
       res.writeHead(200, {
         'content-type': 'application/x-apple-aspen-config',
         'content-length': profile.length,

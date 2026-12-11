@@ -462,10 +462,14 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   expect(values(only.body, 'URL')).toEqual([`${SLEEP}/`])
   for (const id of ids(only.body)) expect(ids(profile.body)).not.toContain(id)
   expect(new Set(ids(only.body)).size).toBe(4)
+  // Opened in the Hobwork app, for NFC tags. The same profile, so it replaces that icon.
+  const tags = await send(await fileOf(JSON.parse((await choose({ hob: 'sleep', opens: 'hobwork' })).body).url))
+  expect(values(tags.body, 'URL')).toEqual(['hobwork://open?hob=sleep'])
+  expect(ids(tags.body)).toEqual(ids(only.body))
   for (const hob of ['headless', 'gone']) expect((await choose({ hob })).status).toBe(404)
   // An empty profile would remove every icon.
   expect((await send(`${JSON.parse((await choose({ hobs: ['gone'] })).body).url}.mobileconfig`)).status).toBe(404)
-  for (const bad of [{ hob: 1 }, { hob: 'sleep', hobs: ['sleep'] }, { hob: 'sleep', opens: 'hobwork' }, { hobs: [] }, { hobs: [1] }, { hobs: 'sleep' }, { opens: 'safari' }]) expect((await choose(bad)).status).toBe(400)
+  for (const bad of [{ hob: 1 }, { hob: 'sleep', hobs: ['sleep'] }, { hob: 'sleep', opens: 'safari' }, { hobs: [] }, { hobs: [1] }, { hobs: 'sleep' }, { opens: 'safari' }]) expect((await choose(bad)).status).toBe(400)
 
   expect((await send(`${endpoint}/${'a'.repeat(43)}.mobileconfig`)).status).toBe(404)
   vi.spyOn(Date, 'now').mockReturnValue(Date.now() + LINK_TTL_MS)

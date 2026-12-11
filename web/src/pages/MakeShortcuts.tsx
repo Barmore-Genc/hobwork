@@ -109,9 +109,9 @@ export function MakeShortcuts() {
             ))}
           </ul>
           <details className="mt-4 border-t border-border pt-2">
-            <summary className="min-h-10 cursor-pointer content-center text-sm text-muted">Make many at once (harder)</summary>
+            <summary className="min-h-10 cursor-pointer content-center text-sm text-muted">Make many at once (needs your passcode)</summary>
             <p className="mt-2 mb-4 text-sm text-muted">
-              This takes your passcode. After the last button: tap Allow, then Close. Leave Safari, open the gray Settings app, and tap Profile Downloaded near the top. Tap Install. It says Not Signed, which is fine for a file from your own Hobwork.
+              Safari opens and shows you each step. You need your iPhone's passcode.
             </p>
             <fieldset>
               <legend className="float-left font-semibold">Which hobs?</legend>
@@ -162,7 +162,7 @@ export function MakeShortcuts() {
       )}
       {state === 'started' && (
         <p role="status" className="basis-full text-sm text-muted">
-          In Safari, tap Allow. Then open Settings, tap Profile Downloaded, and tap Install. A hob that already had an icon shows up twice, so delete one.
+          Follow the steps in Safari.
         </p>
       )}
     </>

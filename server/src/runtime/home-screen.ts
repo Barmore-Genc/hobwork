@@ -81,7 +81,7 @@ export function allHobsProfile(options: { publicUrl: string; hobs: HomeScreenHob
     id,
     uuid: stableUuid(`all hobs ${options.publicUrl}`),
     name: 'Hobwork',
-    description: 'Puts your hobs on your home screen.',
+    description: 'Tap Install at the top right to put your apps on your home screen. Not Signed is normal for this one.',
     clips: options.hobs.map((hob) => webClip({ id: `${id}.${escapeXml(hob.project)}`, uuid: stableUuid(`all hobs clip ${hob.origin}`) }, hob, options.opens)),
   })
 }

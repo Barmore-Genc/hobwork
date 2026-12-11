@@ -8,13 +8,15 @@ import { HttpError, json, readJson } from '../http.ts'
 import { listHobs } from '../project-list.ts'
 import { allHobsProfile, SHORTCUT_OPENS, type HomeScreenHob, type ShortcutOpens } from '../runtime/home-screen.ts'
 import { ADD_PAGE_PATH } from '../runtime/add-page.ts'
+import { profilePage } from '../runtime/profile-page.ts'
 import type { Runtime } from '../runtime/runtime.ts'
 import type { ApiRoute } from './router.ts'
 
 // Long enough for Safari to ask whether to download the profile.
 export const LINK_TTL_MS = 10 * 60 * 1000
 
-const PROFILE_PATH = /^\/api\/home-screen\/([\w-]+)\.mobileconfig$/
+// The page that says what to do, and the profile it downloads.
+const LINK_PATH = /^\/api\/home-screen\/([\w-]+)(\.mobileconfig)?$/
 
 // Which icons a link's profile has: every hob with an app when hobs is not set.
 type Choice = { hobs?: string[]; opens: ShortcutOpens }
@@ -79,7 +81,7 @@ export function createHomeScreen(options: {
         for (const [token, { expires }] of links) if (expires <= now()) links.delete(token)
         const token = randomBytes(32).toString('base64url')
         links.set(token, { ...choice, expires: now() + LINK_TTL_MS })
-        json(res, 200, { url: `${publicUrl}/api/home-screen/${token}.mobileconfig` })
+        json(res, 200, { url: `${publicUrl}/api/home-screen/${token}` })
       },
     },
   ]
@@ -88,12 +90,25 @@ export function createHomeScreen(options: {
     routes,
     // GET of a link made above, without a session. iOS may load it more than once.
     async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
-      const token = PROFILE_PATH.exec(pathname)?.[1]
+      const [, token, file] = LINK_PATH.exec(pathname) ?? []
       if (token === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false
       const link = links.get(token)
       if (!link || link.expires <= now()) {
         res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
         res.end('This link has expired. Tap Make shortcuts in Hobwork again.\n')
+        return true
+      }
+      if (!file) {
+        const page = Buffer.from(profilePage(`/api/home-screen/${token}.mobileconfig`))
+        res.writeHead(200, {
+          'content-type': 'text/html; charset=utf-8',
+          'content-length': page.length,
+          'content-security-policy': "default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; frame-ancestors 'none'",
+          'cache-control': 'no-store',
+          'referrer-policy': 'no-referrer',
+          'x-content-type-options': 'nosniff',
+        })
+        res.end(req.method === 'HEAD' ? undefined : page)
         return true
       }
       const profile = Buffer.from(allHobsProfile({ publicUrl, hobs: await hobs(link.hobs), opens: link.opens }))

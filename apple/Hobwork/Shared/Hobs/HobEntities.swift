@@ -27,7 +27,8 @@ struct HobEntity: AppEntity {
     var id: String
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(id)")
+        let spoken = SiriPhrases.spoken(id)
+        return DisplayRepresentation(title: "\(id)", synonyms: spoken == id ? [] : ["\(spoken)"])
     }
 }
 

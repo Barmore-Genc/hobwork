@@ -23,6 +23,18 @@ struct SettingsView: View {
                     }
                 }
 
+                #if os(iOS)
+                    if model.pairing != nil {
+                        Section {
+                            NavigationLink {
+                                SiriShortcutsView()
+                            } label: {
+                                Label("Siri Shortcuts", systemImage: "mic")
+                            }
+                        }
+                    }
+                #endif
+
                 Section {
                     LabeledContent("Notifications", value: notificationsText)
                     if notifications == .denied {

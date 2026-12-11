@@ -5,6 +5,7 @@ import { Link } from '../../router.tsx'
 import { Notice, PageHeading, ProjectIcon, StarIcon, StatusBadge } from '../../ui.tsx'
 import { useLoad } from '../../useLoad.ts'
 import { projectChanged } from '../../live.ts'
+import { MakeShortcut } from './MakeShortcut.tsx'
 import { projectPath } from './names.ts'
 import { ProjectTags } from './ProjectTags.tsx'
 
@@ -52,7 +53,7 @@ export function ProjectLayout({
         <PageHeading
           aside={
             project && (
-              <div className="flex items-center gap-4">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
                 <StatusBadge status={project.status} />
                 {project.app && tab !== 'app' && (
                   <Link
@@ -62,6 +63,7 @@ export function ProjectLayout({
                     Open app
                   </Link>
                 )}
+                {project.app && project.appUrl && tab !== 'app' && <MakeShortcut appUrl={project.appUrl} />}
               </div>
             )
           }

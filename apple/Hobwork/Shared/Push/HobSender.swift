@@ -74,7 +74,10 @@ enum HobSender {
             sender: sender,
             attachments: nil
         )
-        intent.setImage(image, forParameterNamed: \.sender)
+        // Not available on macOS, which takes the sender's own image.
+        #if !os(macOS)
+            intent.setImage(image, forParameterNamed: \.sender)
+        #endif
         let interaction = INInteraction(intent: intent, response: nil)
         interaction.direction = .incoming
         interaction.donate(completion: nil)

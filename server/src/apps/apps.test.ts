@@ -371,6 +371,36 @@ test('app origins serve the icons the build rendered, and a manifest, without a 
   expect(JSON.parse((await send(`${FILAMENT}/_hobwork/manifest.webmanifest`)).body).icons).toEqual([])
 })
 
+test('a hob gives an iPhone a home screen profile with its name, icon and address, without a session', async () => {
+  const icons = 'mkdir -p dist/_hobwork/icons && for s in 32 180 192 512; do printf png$s > dist/_hobwork/icons/icon-$s.png; done'
+  await release('sleep', { 'package.json': fakePackageJson({ build: `${BUILD} && ${icons}` }), 'hobwork.json': JSON.stringify(HOBWORK_JSON) })
+  const path = '/_hobwork/home-screen.mobileconfig'
+  // Not built yet: no icon, and nothing is built for a request without a session.
+  expect((await send(`${SLEEP}${path}`)).body).not.toContain('<key>Icon</key>')
+
+  const { cookie } = signedIn(host)
+  await send(`${SLEEP}/`, { headers: { ...page, cookie: appSessionCookie(host, cookie, 'sleep') } })
+  const profile = await send(`${SLEEP}${path}`)
+  expect(profile.status).toBe(200)
+  expect(profile.headers['content-type']).toBe('application/x-apple-aspen-config')
+  expect(profile.body).toContain('<key>PayloadType</key><string>com.apple.webClip.managed</string>')
+  expect(profile.body).toContain('<key>Label</key><string>sleep</string>')
+  expect(profile.body).toContain(`<key>URL</key><string>${SLEEP}/</string>`)
+  expect(profile.body).toContain('<key>FullScreen</key><true/>')
+  expect(profile.body).toContain(`<key>Icon</key><data>${Buffer.from('png180').toString('base64')}</data>`)
+
+  // The same identifiers each time, so installing it again replaces the icon. Other hobs have their own.
+  const ids = (body: string) => [...body.matchAll(/<key>Payload(?:UUID|Identifier)<\/key><string>([^<]+)/g)].map((match) => match[1])
+  expect(new Set(ids(profile.body)).size).toBe(4)
+  expect(ids((await send(`${SLEEP}${path}`)).body)).toEqual(ids(profile.body))
+  const other = ids((await send(`${FILAMENT}${path}`)).body)
+  expect(other).toHaveLength(4)
+  expect(other.filter((id) => ids(profile.body).includes(id))).toEqual([])
+  // Cookieless POSTs and branch previews get none.
+  expect((await send(`${SLEEP}${path}`, { method: 'POST' })).status).toBe(405)
+  expect((await send(`http://next--sleep.apps.hobwork.test${path}`)).status).toBe(404)
+})
+
 test('agents call routes on Hobwork with a token; old UI links move to the app origin', async () => {
   const { token } = createAgentToken(host.db, 'claude')
   const { cookie } = signedIn(host)

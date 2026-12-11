@@ -25,6 +25,8 @@ final class WebController: NSObject {
     /// Sign-ins since the web view last had a session.
     @ObservationIgnored private var signInAttempts = 0
     @ObservationIgnored private var lastReturnTo = "/"
+    /// Opening a Hobwork page waits for cookies, and a link tapped meanwhile wins.
+    @ObservationIgnored private var opening: Task<Void, Never>?
     @ObservationIgnored private var observations: [NSKeyValueObservation] = []
 
     private static let sessionCookies: Set = ["hobwork_session", "__Host-hobwork_session"]
@@ -59,13 +61,15 @@ final class WebController: NSObject {
         self.requestWebSession = requestWebSession
         self.onUnauthorized = onUnauthorized
         signInAttempts = 0
-        Task { await open(path: "/") }
+        startOpening("/")
     }
 
     /// Opens a Hobwork path, a project app or an outside link from a notification.
     func open(link: String) {
         guard let policy, let url = policy.url(forPath: link) else { return }
         if policy.opensInApp(url) {
+            opening?.cancel()
+            loadError = nil
             webView.load(URLRequest(url: url))
         } else {
             Self.openOutside(url)
@@ -85,7 +89,7 @@ final class WebController: NSObject {
     #endif
 
     func goHome() {
-        Task { await open(path: "/") }
+        startOpening("/")
     }
 
     func goBack() {
@@ -95,7 +99,7 @@ final class WebController: NSObject {
     func refresh() {
         signInAttempts = 0
         if loadError != nil || webView.url == nil {
-            Task { await open(path: currentPath ?? "/") }
+            startOpening(currentPath ?? "/")
         } else {
             webView.reload()
         }
@@ -124,10 +128,17 @@ final class WebController: NSObject {
         return pathAndQuery(of: url)
     }
 
+    private func startOpening(_ path: String) {
+        opening?.cancel()
+        opening = Task { await open(path: path) }
+    }
+
     private func open(path: String) async {
         guard let policy, let url = policy.url(forPath: path) else { return }
         loadError = nil
-        if await hasSessionCookie() {
+        let signedIn = await hasSessionCookie()
+        if Task.isCancelled { return }
+        if signedIn {
             webView.load(URLRequest(url: url))
         } else {
             await signIn(returnTo: path)
@@ -145,11 +156,13 @@ final class WebController: NSObject {
         lastReturnTo = path
         do {
             let url = try await requestWebSession(path)
+            if Task.isCancelled { return }
             loadError = nil
             webView.load(URLRequest(url: url))
         } catch HostError.unauthorized {
             onUnauthorized?()
         } catch {
+            if Task.isCancelled { return }
             loadError = error.localizedDescription
         }
     }

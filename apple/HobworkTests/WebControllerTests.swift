@@ -1,0 +1,42 @@
+import Foundation
+import Testing
+@testable import Hobwork
+
+/// What the web view opens first. The host does not exist, so nothing loads: asking for a
+/// web session at a path is the start of opening that path.
+@MainActor
+struct WebControllerTests {
+    final class Sessions {
+        var paths: [String] = []
+    }
+
+    let web = WebController()
+    let sessions = Sessions()
+
+    func connect() {
+        web.configure(
+            host: URL(string: "https://hobwork.invalid")!,
+            requestWebSession: { [sessions] path in
+                sessions.paths.append(path)
+                throw URLError(.cannotFindHost)
+            },
+            onUnauthorized: {}
+        )
+    }
+
+    @Test func startsOnTheHobs() async throws {
+        connect()
+        for _ in 0 ..< 100 where sessions.paths.isEmpty {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(sessions.paths == ["/"])
+    }
+
+    /// A tapped notification, Live Activity or icon that starts the app.
+    @Test func aLinkThatStartsTheAppIsNotReplacedByTheHobs() async throws {
+        connect()
+        web.open(link: "/p/spools/")
+        try await Task.sleep(for: .seconds(2))
+        #expect(sessions.paths.isEmpty)
+    }
+}

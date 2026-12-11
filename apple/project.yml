@@ -57,6 +57,7 @@ targets:
           - Capabilities/Health
           - Capabilities/HomeKit
           - Capabilities/LiveActivities
+          - Views/SiriShortcutsView.swift
           - Views/HealthSettings.swift
       - path: Hobwork/Alarms
         destinationFilters: [iOS]
@@ -79,6 +80,8 @@ targets:
       - path: Hobwork/Capabilities/LiveActivities
         destinationFilters: [iOS]
       - path: Hobwork/Views/HealthSettings.swift
+        destinationFilters: [iOS]
+      - path: Hobwork/Views/SiriShortcutsView.swift
         destinationFilters: [iOS]
     info:
       path: Hobwork/Info.plist

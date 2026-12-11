@@ -67,7 +67,7 @@ struct HobworkShortcuts: AppShortcutsProvider {
         )
         AppShortcut(
             intent: RunHobIntent(),
-            phrases: ["Run \(\.$action) with \(.applicationName)", "Run a hob action with \(.applicationName)"],
+            phrases: ["\(\.$action) with \(.applicationName)", "Run \(\.$action) with \(.applicationName)", "Run a hob action with \(.applicationName)"],
             shortTitle: "Run Hob Action",
             systemImageName: "bolt"
         )

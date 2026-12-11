@@ -6,7 +6,7 @@ import { ICONS_DIR, iconFile } from '../../../packages/sdk/src/icons/icon.ts'
 import type { Host } from '../host.ts'
 import { HttpError, json, readJson } from '../http.ts'
 import { listHobs } from '../project-list.ts'
-import { allHobsProfile, SHORTCUT_OPENS, type HomeScreenHob, type ShortcutOpens } from '../runtime/home-screen.ts'
+import { allHobsProfile, hobProfile, SHORTCUT_OPENS, type HomeScreenHob, type ShortcutOpens } from '../runtime/home-screen.ts'
 import { ADD_PAGE_PATH } from '../runtime/add-page.ts'
 import { profilePage } from '../runtime/profile-page.ts'
 import type { Runtime } from '../runtime/runtime.ts'
@@ -19,15 +19,23 @@ export const LINK_TTL_MS = 10 * 60 * 1000
 const LINK_PATH = /^\/api\/home-screen\/([\w-]+)(\.mobileconfig)?$/
 
 // Which icons a link's profile has: every hob with an app when hobs is not set.
-type Choice = { hobs?: string[]; opens: ShortcutOpens }
+// With hob, only that one, in a profile of its own.
+type Choice = { hob?: string; hobs?: string[]; opens: ShortcutOpens }
 
 function parseChoice(body: unknown): Choice {
-  const { hobs, opens = 'own' } = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+  const { hob, hobs, opens = 'own' } = (typeof body === 'object' && body !== null ? body : {}) as Record<string, unknown>
+  if (hob !== undefined && (typeof hob !== 'string' || hobs !== undefined || opens !== 'own')) throw new HttpError(400, 'hob must be the name of one hob')
   if (hobs !== undefined && !(Array.isArray(hobs) && hobs.length > 0 && hobs.every((hob) => typeof hob === 'string'))) {
     throw new HttpError(400, 'Choose at least one hob')
   }
   if (!SHORTCUT_OPENS.includes(opens as ShortcutOpens)) throw new HttpError(400, `opens must be one of ${SHORTCUT_OPENS.join(', ')}`)
-  return { ...(hobs !== undefined ? { hobs: hobs as string[] } : {}), opens: opens as ShortcutOpens }
+  return { ...(hob !== undefined ? { hob } : {}), ...(hobs !== undefined ? { hobs: hobs as string[] } : {}), opens: opens as ShortcutOpens }
+}
+
+function expired(res: ServerResponse): true {
+  res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
+  res.end('This link has expired. Go back to Hobwork and tap Make app again.\n')
+  return true
 }
 
 // One profile with the home screen icons of the hobs someone chose. Hob
@@ -78,6 +86,7 @@ export function createHomeScreen(options: {
       pattern: /^\/api\/home-screen$/,
       handle: async ({ req, res }) => {
         const choice = parseChoice(await readJson(req))
+        if (choice.hob !== undefined && (await hobs([choice.hob])).length === 0) throw new HttpError(404, `${choice.hob} has no app`)
         for (const [token, { expires }] of links) if (expires <= now()) links.delete(token)
         const token = randomBytes(32).toString('base64url')
         links.set(token, { ...choice, expires: now() + LINK_TTL_MS })
@@ -94,12 +103,10 @@ export function createHomeScreen(options: {
       if (token === undefined || (req.method !== 'GET' && req.method !== 'HEAD')) return false
       const link = links.get(token)
       if (!link || link.expires <= now()) {
-        res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' })
-        res.end('This link has expired. Tap Make shortcuts in Hobwork again.\n')
-        return true
+        return expired(res)
       }
       if (!file) {
-        const page = Buffer.from(profilePage(`/api/home-screen/${token}.mobileconfig`))
+        const page = Buffer.from(profilePage(`/api/home-screen/${token}.mobileconfig`, link.hob))
         res.writeHead(200, {
           'content-type': 'text/html; charset=utf-8',
           'content-length': page.length,
@@ -111,7 +118,10 @@ export function createHomeScreen(options: {
         res.end(req.method === 'HEAD' ? undefined : page)
         return true
       }
-      const profile = Buffer.from(allHobsProfile({ publicUrl, hobs: await hobs(link.hobs), opens: link.opens }))
+      const chosen = await hobs(link.hob === undefined ? link.hobs : [link.hob])
+      // Deleted since: an empty profile would remove icons.
+      if (chosen.length === 0) return expired(res)
+      const profile = Buffer.from(link.hob === undefined ? allHobsProfile({ publicUrl, hobs: chosen, opens: link.opens }) : hobProfile(chosen[0]!))
       res.writeHead(200, {
         'content-type': 'application/x-apple-aspen-config',
         'content-length': profile.length,

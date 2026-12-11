@@ -72,6 +72,18 @@ ${options.clips.join('')}  </array>
 `
 }
 
+// The same for one hob, in a profile of its own, so it leaves other icons alone.
+export function hobProfile(hob: HomeScreenHob): string {
+  const id = identifier(hob.origin)
+  return profile({
+    id,
+    uuid: stableUuid(`hob ${hob.origin}`),
+    name: escapeXml(hob.project),
+    description: `Tap Install at the top right to put ${escapeXml(hob.project)} on your home screen. Not Signed is normal for this one.`,
+    clips: [webClip({ id: `${id}.clip`, uuid: stableUuid(`hob clip ${hob.origin}`) }, hob)],
+  })
+}
+
 // An Apple configuration profile with the web clips of several hobs: each on the home screen
 // with its name and icon as they are now, opened full screen. Installing it again takes the
 // hobs and their icons as they are now, and removes the icons of other hobs.

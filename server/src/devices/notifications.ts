@@ -479,6 +479,8 @@ export type NotificationsDeps = {
   // Runs a route of the project's deployed version for an action. Resolves
   // with the HTTP status the handler answered.
   invokeRoute?: (project: string, request: { method: string; path: string; body?: unknown }, caller: Caller) => Promise<number>
+  // Whether the project's deployed version has a UI.
+  hasApp?: (project: string) => Promise<boolean>
   withdrawWaitMs?: number
   // A notification now waits for deliverAt.
   onScheduled?: () => void
@@ -625,6 +627,8 @@ export function createNotifications(deps: NotificationsDeps) {
   // lose it, the targets get the new version under the same ID.
   async function store(project: string, parsed: ParsedNotification, target: Target, targets: Device[]) {
     const id = projectId(project)
+    // A tap without a path would open the hob's page in the Hobwork UI.
+    if (parsed.open === undefined && (await deps.hasApp?.(project).catch(() => false))) parsed.open = '/'
     checkPushSize(project, parsed, now())
     const { key, deliverAt, devices: _devices, ...content } = parsed
     const row = saveNotification(

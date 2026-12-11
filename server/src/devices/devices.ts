@@ -244,6 +244,8 @@ export function createDevices(options: {
   // Runs a route of the deployed version for a notification action. Resolves
   // with the status the handler answered.
   invokeRoute?: (project: string, request: { method: string; path: string; body?: unknown }, caller: Caller) => Promise<number>
+  // Whether the deployed version has a UI.
+  hasApp?: (project: string) => Promise<boolean>
   // Runs a route of the deployed version for a widget or an intent, with its answer.
   callRoute?: (project: string, request: { method: string; path: string; body?: unknown }, caller: Caller) => Promise<RouteAnswer>
   // The widget, intents, share targets, uploads and link rules the deployed
@@ -386,6 +388,7 @@ export function createDevices(options: {
     reachable,
     projectLog,
     ...(options.invokeRoute ? { invokeRoute: options.invokeRoute } : {}),
+    ...(options.hasApp ? { hasApp: options.hasApp } : {}),
     ...(options.withdrawWaitMs !== undefined ? { withdrawWaitMs: options.withdrawWaitMs } : {}),
     onScheduled: () => scheduleNext(),
   })

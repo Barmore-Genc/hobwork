@@ -9,7 +9,8 @@ function escapeXml(text: string): string {
 }
 
 // The same every time for the same text, so that installing a profile again
-// replaces the hob's icon instead of adding a second one.
+// replaces the hob's icon instead of adding a second one. iOS deletes the old
+// icon and makes a new one, so it leaves its folder and loses its sign-in.
 function stableUuid(text: string): string {
   const bytes = createHash('sha256').update(text).digest().subarray(0, 16)
   bytes[6] = (bytes[6]! & 0x0f) | 0x50
@@ -18,33 +19,23 @@ function stableUuid(text: string): string {
   return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-').toUpperCase()
 }
 
-// An Apple configuration profile with one web clip: the hob's app on the home
-// screen, opened full screen. A web page cannot add itself to an iPhone's home
-// screen, and this takes the hob's name and icon as they are now.
-export function homeScreenProfile(options: { project: string; origin: string; icon?: Buffer }): string {
-  const { project, origin, icon } = options
+export type HomeScreenHob = { project: string; origin: string; icon?: Buffer }
+
+function identifier(origin: string): string {
+  return `hobwork.home-screen.${escapeXml(new URL(origin).host.split('.').reverse().join('.'))}`
+}
+
+// iOS replaces a web clip only when the same profile brings it again, so the
+// clip's identifiers are its profile's own.
+function webClip(ids: { id: string; uuid: string }, { project, origin, icon }: HomeScreenHob): string {
   const name = escapeXml(project)
-  const id = `hobwork.home-screen.${escapeXml(new URL(origin).host.split('.').reverse().join('.'))}`
   const iconKey = icon ? `\n      <key>Icon</key><data>${icon.toString('base64')}</data>` : ''
   // IgnoreManifestScope keeps the sign-in pages, which are on another origin, in the full-screen app.
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>PayloadType</key><string>Configuration</string>
-  <key>PayloadVersion</key><integer>1</integer>
-  <key>PayloadIdentifier</key><string>${id}</string>
-  <key>PayloadUUID</key><string>${stableUuid(`profile ${origin}`)}</string>
-  <key>PayloadDisplayName</key><string>${name}</string>
-  <key>PayloadDescription</key><string>Puts ${name} on your home screen.</string>
-  <key>PayloadOrganization</key><string>Hobwork</string>
-  <key>PayloadContent</key>
-  <array>
-    <dict>
+  return `    <dict>
       <key>PayloadType</key><string>com.apple.webClip.managed</string>
       <key>PayloadVersion</key><integer>1</integer>
-      <key>PayloadIdentifier</key><string>${id}.clip</string>
-      <key>PayloadUUID</key><string>${stableUuid(`clip ${origin}`)}</string>
+      <key>PayloadIdentifier</key><string>${ids.id}</string>
+      <key>PayloadUUID</key><string>${ids.uuid}</string>
       <key>PayloadDisplayName</key><string>${name}</string>
       <key>Label</key><string>${name}</string>
       <key>URL</key><string>${escapeXml(origin)}/</string>
@@ -53,8 +44,52 @@ export function homeScreenProfile(options: { project: string; origin: string; ic
       <key>IsRemovable</key><true/>
       <key>Precomposed</key><true/>${iconKey}
     </dict>
-  </array>
+`
+}
+
+function profile(options: { id: string; uuid: string; name: string; description: string; clips: string[] }): string {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>PayloadType</key><string>Configuration</string>
+  <key>PayloadVersion</key><integer>1</integer>
+  <key>PayloadIdentifier</key><string>${options.id}</string>
+  <key>PayloadUUID</key><string>${options.uuid}</string>
+  <key>PayloadDisplayName</key><string>${options.name}</string>
+  <key>PayloadDescription</key><string>${options.description}</string>
+  <key>PayloadOrganization</key><string>Hobwork</string>
+  <key>PayloadContent</key>
+  <array>
+${options.clips.join('')}  </array>
 </dict>
 </plist>
 `
+}
+
+// An Apple configuration profile with one web clip: the hob's app on the home
+// screen, opened full screen. A web page cannot add itself to an iPhone's home
+// screen, and this takes the hob's name and icon as they are now.
+export function homeScreenProfile(hob: HomeScreenHob): string {
+  const name = escapeXml(hob.project)
+  return profile({
+    id: identifier(hob.origin),
+    uuid: stableUuid(`profile ${hob.origin}`),
+    name,
+    description: `Puts ${name} on your home screen.`,
+    clips: [webClip({ id: `${identifier(hob.origin)}.clip`, uuid: stableUuid(`clip ${hob.origin}`) }, hob)],
+  })
+}
+
+// The web clips of every hob in one profile. Installing it again takes the
+// hobs and their icons as they are now. A hob's own profile adds a second icon.
+export function allHobsProfile(options: { publicUrl: string; hobs: HomeScreenHob[] }): string {
+  const id = `${identifier(options.publicUrl)}.all-hobs`
+  return profile({
+    id,
+    uuid: stableUuid(`all hobs ${options.publicUrl}`),
+    name: 'Hobwork',
+    description: 'Puts all your hobs on your home screen.',
+    clips: options.hobs.map((hob) => webClip({ id: `${id}.${escapeXml(hob.project)}`, uuid: stableUuid(`all hobs clip ${hob.origin}`) }, hob)),
+  })
 }

@@ -55,6 +55,8 @@ export type ProjectConfig = {
   browser: BrowserConfig
   csp: CspSources
   crossAppRequests: string[]
+  // One line about the hob, shown under its name in hob lists.
+  description?: string
   // Longest prefix first.
   static: StaticMount[]
   uploads: Record<string, UploadEntry>
@@ -179,6 +181,7 @@ export function parseProjectConfig(raw: string): ProjectConfig {
     csp: json.csp ?? {},
     resources: json.resources ?? {},
     crossAppRequests: json.crossAppRequests ?? [],
+    ...(typeof json.description === 'string' && json.description.trim() ? { description: json.description.trim() } : {}),
     static: staticMounts(json.static),
     uploads: uploadEntries(json.uploads),
     idleTimeoutMs: json.idleTimeout ? Math.min(parseDuration(json.idleTimeout), MAX_IDLE_TIMEOUT_MS) : DEFAULT_IDLE_TIMEOUT_MS,

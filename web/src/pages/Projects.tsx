@@ -168,7 +168,9 @@ function HobSummary({ project }: { project: ProjectSummary }) {
           <h3 className="text-[1.45rem] leading-snug font-semibold tracking-[-0.01em] group-hover:text-accent-fg">
             {project.name}
           </h3>
-          <p className="mt-1 truncate text-muted">{project.currentVersion?.summary ?? 'No versions yet'}</p>
+          <p className="mt-1 truncate text-muted">
+            {project.description ?? project.currentVersion?.summary ?? 'No versions yet'}
+          </p>
           {project.tags.length > 0 && (
             <p className="mt-1.5 flex flex-wrap gap-1.5">
               {project.tags.map((tag) => (

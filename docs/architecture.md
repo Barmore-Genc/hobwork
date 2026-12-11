@@ -217,7 +217,7 @@ All entry points are declared in `hobwork.json`. The host reads it directly and 
 - **Static files**: `static` maps paths of the hob's app to directories of its files (`ctx.files`), which the host serves without starting the VM. See [Files](#files).
 - **Triggers**: events from integrations (Home Assistant, devices). The trigger payload is passed to the handler. A trigger has either a `homeassistant` block or a `device` block; `{ "device": { "capability": "notifications", "event": "action" } }` runs when someone taps an action on a notification the hob sent (see [Notifications](#notifications)).
 
-`icon` is not an entry point: it is one emoji or the path of an image in the repo, for the hob's favicon, home screen icon and hob lists (see [Hob icons](#hob-icons)).
+`icon` is not an entry point: it is one emoji or the path of an image in the repo, for the hob's favicon, home screen icon and hob lists (see [Hob icons](#hob-icons)). Neither is `description`, one line about what the hob does, which the web UI shows under the hob's name in its list: it comes from the deployed version's `hobwork.json`, so it changes with a merge like `icon` does.
 
 A handler file exports a default function that receives the invocation context:
 

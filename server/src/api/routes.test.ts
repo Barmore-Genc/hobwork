@@ -8,7 +8,7 @@ import { enqueueMerge, finishMerge, takeNextMerge } from '../merge-queue.ts'
 import { createProject, DEFAULT_BRANCH } from '../projects.ts'
 import { generateEd25519KeyPair } from '../ssh/keys.ts'
 import { createTestHost } from '../test-host.ts'
-import { seedMain } from '../test-project.ts'
+import { FAKE_PROJECT, seedMain } from '../test-project.ts'
 import { signedIn, startTestApp, writeHeaders } from '../test-web.ts'
 import { recordVersion } from '../versions.ts'
 import { createWorkspaceManager, type ExecWorkspaceVm } from '../workspaces.ts'
@@ -86,6 +86,7 @@ test('projects overview shows status and the current version', async () => {
     {
       name: 'filament',
       defaultBranch: 'main',
+      description: null,
       starred: false,
       tags: [],
       status: 'ready',
@@ -93,6 +94,15 @@ test('projects overview shows status and the current version', async () => {
       iconUrl: '/api/projects/filament/icon',
     },
   ])
+})
+
+test('the projects overview shows the description the hob declares', async () => {
+  const project = await createProject(host, 'filament')
+  const files = { ...FAKE_PROJECT, 'hobwork.json': '{ "description": "  Tracks spools on the shelf  " }' }
+  const commit = await seedMain(host, 'filament', files)
+  recordVersion(host, { projectId: project.id, commit, summary: 'Track spools' })
+
+  expect(await jsonOf(await get('/api/projects'))).toMatchObject([{ description: 'Tracks spools on the shelf' }])
 })
 
 function put(path: string, body: unknown) {

@@ -205,6 +205,16 @@ export function createApiRoutes(options: {
     return latest && readProjectConfig(host, project, latest.commit)
   }
 
+  // The hob's own one line, for the lists that show it under the name. A hob
+  // without a version, or with a hobwork.json that does not read, has none.
+  async function descriptionOf(project: string): Promise<string | null> {
+    try {
+      return (await deployedConfig(project))?.description ?? null
+    } catch {
+      return null
+    }
+  }
+
   // True when the deployed version has a UI, or has not been built yet.
   async function hasApp(project: string): Promise<boolean> {
     if (!runtime) return false
@@ -371,24 +381,29 @@ export function createApiRoutes(options: {
     {
       method: 'GET',
       pattern: /^\/api\/projects$/,
-      handle: ({ res, query }) =>
+      handle: async ({ res, query }) => {
+        const projects = projectCall(() => listHobs(host, query.get('q') ?? ''))
         json(
           res,
           200,
-          projectCall(() => listHobs(host, query.get('q') ?? '')).map((project) => {
-            const { status, current } = projectState(project)
-            return {
-              name: project.name,
-              defaultBranch: project.defaultBranch,
-              starred: project.starred,
-              tags: project.tags,
-              status,
-              currentVersion: current ? versionView(current) : null,
-              iconUrl: iconUrl(project.name),
-              ...(options.storage ? { storage: options.storage.get(project) } : {}),
-            }
-          }),
-        ),
+          await Promise.all(
+            projects.map(async (project) => {
+              const { status, current } = projectState(project)
+              return {
+                name: project.name,
+                defaultBranch: project.defaultBranch,
+                description: await descriptionOf(project.name),
+                starred: project.starred,
+                tags: project.tags,
+                status,
+                currentVersion: current ? versionView(current) : null,
+                iconUrl: iconUrl(project.name),
+                ...(options.storage ? { storage: options.storage.get(project) } : {}),
+              }
+            }),
+          ),
+        )
+      },
     },
     {
       method: 'PUT',

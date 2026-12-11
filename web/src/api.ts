@@ -30,6 +30,8 @@ export type Version = {
 export type ProjectSummary = {
   name: string
   defaultBranch: string
+  // What the hob does, from hobwork.json. Null when it declares nothing.
+  description: string | null
   starred: boolean
   tags: string[]
   status: ProjectStatus

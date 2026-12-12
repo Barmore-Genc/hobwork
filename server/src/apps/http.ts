@@ -374,13 +374,18 @@ export function createAppHttp(options: {
     return project && origins.origin({ project: project.name })
   }
 
-  // <app origin>/_hobwork/hooks/<name>/<token>. The token is the only credential:
-  // the app session cookie is not read and Cookie never reaches the handler.
+  // <app origin>/_hobwork/hooks/<name>/<token>, or <app origin>/_hobwork/hooks/<name>
+  // with the token as "Authorization: Bearer <token>". The header form lets a hob
+  // keep the token in a Hobwork secret, which is only ever sent in headers. The
+  // token is the only credential: the app session cookie is not read, and neither
+  // Cookie nor Authorization reaches the handler.
   async function webhook(req: IncomingMessage, res: ServerResponse, app: Resolved, pathname: string, search: string) {
-    const [name = '', token = '', ...rest] = pathname.slice(HOOKS_PREFIX.length).split('/')
+    const [name = '', pathToken, ...rest] = pathname.slice(HOOKS_PREFIX.length).split('/')
+    const header = req.headers.authorization
+    const token = pathToken || (header?.startsWith('Bearer ') ? header.slice('Bearer '.length).trim() : '')
     const { project, branch } = app.target
     // Unknown hob, webhook and token all look the same to the caller.
-    const valid = !rest.length && (branch === undefined ? verifyWebhookToken(host, project, name, token) : verifyBranchWebhookToken(host, project, branch, name, token))
+    const valid = !rest.length && token !== '' && (branch === undefined ? verifyWebhookToken(host, project, name, token) : verifyBranchWebhookToken(host, project, branch, name, token))
     if (!valid || !runtime) return sendJson(res, 404, { error: 'not found' })
     const url = `${app.origin}${HOOKS_PREFIX}${name}${search}`
     await serveWebhook(req, res, runtime, { project, branch, name, url })

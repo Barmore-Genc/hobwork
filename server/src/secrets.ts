@@ -630,6 +630,41 @@ export function createSecretStore(host: Host, key: Buffer) {
       return update(requireSecret(ref), change, actor)
     },
 
+    // Puts a token that Hobwork generates (a webhook token) into a secret that is
+    // only sent to `appHost`, the app address of the hob that checks it. Agents
+    // may do this: they never see the value, and the host is the token's own
+    // hob, so it cannot be sent anywhere else. An existing secret is only
+    // overwritten when it is already sent to exactly that host and no other
+    // header, so this cannot repoint or clobber a secret a person made for
+    // something else. `generate` runs inside the same transaction, after the checks.
+    storeGeneratedToken(input: { name: string; appHost: string; generate: () => string }, actor: Actor): SecretInfo {
+      const name = normalizeName(input.name)
+      const hosts = normalizeHosts([input.appHost])
+      const existing = find(name)
+      if (existing && (existing.hosts.join('\n') !== hosts.join('\n') || existing.headers.length > 0)) {
+        throw new SecretConflictError(
+          `The secret "${existing.name}" already exists and is not only sent to ${hosts[0]}. Pick another name, or ask the user to change it in Hobwork`,
+        )
+      }
+      const id = transaction(() => {
+        const value = input.generate()
+        validateValue(value)
+        if (!existing) return insertSecret(name, value, hosts, [], actor)
+        host.db
+          .prepare(`UPDATE secrets SET value = ?, legacy_aad = NULL, updated_by_user_id = ?, updated_at = ${NOW} WHERE id = ?`)
+          .run(encrypt(existing.id, value), userId(actor), existing.id)
+        return existing.id
+      })
+      changed()
+      appendLogs(
+        host,
+        assignmentsOf(id).map(({ project, envName }) =>
+          logEntry(project, `${actorLabel(actor)} put a new token in the secret "${name}" (${envName}). It is only sent to ${hosts[0]}`),
+        ),
+      )
+      return info(requireSecret(id))
+    },
+
     // An agent asks for the hosts a secret may be sent to. They replace the
     // current hosts once a person approves the request.
     requestHosts(ref: SecretRef, hosts: string[], reason: string, actor: Actor & { kind: 'agent' }): HostRequest {

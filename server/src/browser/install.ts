@@ -66,7 +66,7 @@ export async function installExtension(settings: BrowserSettings, log: (message:
     try {
       await run('unzip', ['-q', '-o', zip, '-d', unpacked])
     } catch (err) {
-      throw new Error(`Could not unzip the extension (is unzip installed?): ${(err as Error).message}`)
+      throw new Error(`Could not unzip the extension (is unzip installed?): ${(err as Error).message}`, { cause: err })
     }
     const manifestDir = findManifest(unpacked)
     if (manifestDir === undefined) throw new Error(`${asset.name} has no manifest.json`)

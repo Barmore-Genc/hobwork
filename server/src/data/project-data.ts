@@ -211,13 +211,8 @@ export function createProjectData(host: Host, options: ProjectDataOptions = {}) 
   // write between the snapshot and the swap is lost.
   async function paused<T>(project: string, fn: () => Promise<T>): Promise<T> {
     for (let gate = gates.get(project); gate; gate = gates.get(project)) await gate
-    let open = () => {}
-    gates.set(
-      project,
-      new Promise<void>((resolve) => {
-        open = resolve
-      }),
-    )
+    const { promise: gate, resolve: open } = Promise.withResolvers<void>()
+    gates.set(project, gate)
     try {
       return await fn()
     } finally {

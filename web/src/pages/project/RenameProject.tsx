@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, ApiError } from '../../api.ts'
+import { isSubmitEnter } from '../../keys.ts'
 import { navigate } from '../../navigation.ts'
 import { Button, ConfirmDialog } from '../../ui.tsx'
 import { PROJECT_NAME_HINT, projectPath, validProjectName } from './names.ts'
@@ -60,7 +61,7 @@ export function RenameProjectSection({ name }: { name: string }) {
           value={typed}
           onChange={(e) => setTyped(e.target.value.toLowerCase())}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && ready && !busy) void rename()
+            if (isSubmitEnter(e) && ready && !busy) void rename()
           }}
           autoComplete="off"
           spellCheck={false}

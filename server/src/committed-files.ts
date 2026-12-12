@@ -128,7 +128,9 @@ class BlobReader {
   async #fill(enough: () => boolean): Promise<void> {
     while (!enough()) {
       if (this.#closed) throw new Error('git cat-file stopped')
-      await new Promise<void>((resolve) => (this.#waiting = resolve))
+      const { promise, resolve } = Promise.withResolvers<void>()
+      this.#waiting = resolve
+      await promise
     }
   }
 

@@ -177,7 +177,7 @@ function loadAiModels(env: NodeJS.ProcessEnv): AiModels {
       visionModel: parseModel(env.HOBWORK_AI_VISION_MODEL || null) ?? DEFAULT_MODELS.visionModel,
     }
   } catch (err) {
-    if (err instanceof AiSettingsError) throw new Error(`HOBWORK_AI_MODEL, HOBWORK_AI_DECISION_MODEL, HOBWORK_AI_EMBEDDING_MODEL and HOBWORK_AI_VISION_MODEL: ${err.message}`)
+    if (err instanceof AiSettingsError) throw new Error(`HOBWORK_AI_MODEL, HOBWORK_AI_DECISION_MODEL, HOBWORK_AI_EMBEDDING_MODEL and HOBWORK_AI_VISION_MODEL: ${err.message}`, { cause: err })
     throw err
   }
 }
@@ -186,7 +186,7 @@ function loadPrivateEgress(env: NodeJS.ProcessEnv): PrivateEgressRule[] {
   try {
     return parsePrivateEgress(env.HOBWORK_PRIVATE_EGRESS)
   } catch (err) {
-    if (err instanceof PrivateEgressError) throw new Error(`HOBWORK_PRIVATE_EGRESS: ${err.message}`)
+    if (err instanceof PrivateEgressError) throw new Error(`HOBWORK_PRIVATE_EGRESS: ${err.message}`, { cause: err })
     throw err
   }
 }

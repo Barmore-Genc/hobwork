@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { api, ApiError } from '../../api.ts'
+import { isSubmitEnter } from '../../keys.ts'
 import { navigate } from '../../navigation.ts'
 import { Link } from '../../router.tsx'
 import { Button, ConfirmDialog } from '../../ui.tsx'
@@ -73,7 +74,7 @@ export function DeleteProjectSection({ name }: { name: string }) {
           value={typed}
           onChange={(e) => setTyped(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && typed === name && !busy) void remove()
+            if (isSubmitEnter(e) && typed === name && !busy) void remove()
           }}
           autoComplete="off"
           spellCheck={false}

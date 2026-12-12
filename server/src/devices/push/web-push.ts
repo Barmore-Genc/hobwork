@@ -47,7 +47,7 @@ export function loadWebPushKey(dir: string): KeyObject {
   try {
     return createPrivateKey({ key: JSON.parse(readFileSync(path, 'utf8')) as JsonWebKey, format: 'jwk' })
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`The web push key in ${path} cannot be read: ${(err as Error).message}`)
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error(`The web push key in ${path} cannot be read: ${(err as Error).message}`, { cause: err })
   }
   const { privateKey } = generateKeyPairSync('ec', { namedCurve: 'prime256v1' })
   mkdirSync(dir, { recursive: true, mode: 0o700 })

@@ -5,6 +5,7 @@ import { navigate } from '../navigation.ts'
 import { Link } from '../router.tsx'
 import { Button, ConfirmDialog, Notice, PageHeading } from '../ui.tsx'
 import { useLoad } from '../useLoad.ts'
+import { isSubmitEnter } from '../keys.ts'
 import { trashChanged } from '../live.ts'
 import { PROJECT_NAME_HINT, projectPath, validProjectName } from './project/names.ts'
 
@@ -104,7 +105,7 @@ export function DeletedProjectsPage() {
           value={name}
           onChange={(e) => setName(e.target.value.toLowerCase())}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && validProjectName(trimmed) && !busy) void restore()
+            if (isSubmitEnter(e) && validProjectName(trimmed) && !busy) void restore()
           }}
           autoComplete="off"
           spellCheck={false}

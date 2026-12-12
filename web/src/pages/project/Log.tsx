@@ -91,7 +91,7 @@ function LogFeed({ project, view, branch, live }: { project: string; view: LogVi
         </div>
       )}
       {lines?.length === 0 && <p className="text-muted">{EMPTY[view]}</p>}
-      {lines && lines.length > 0 && <LogLines project={project} lines={[...lines].reverse()} runLinks fresh={fresh} />}
+      {lines && lines.length > 0 && <LogLines project={project} lines={lines.toReversed()} runLinks fresh={fresh} />}
     </div>
   )
 }

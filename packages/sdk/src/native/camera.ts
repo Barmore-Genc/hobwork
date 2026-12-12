@@ -109,8 +109,7 @@ async function scan(options: CameraScanOptions = {}): Promise<CameraScan> {
   const { onCodes, onButton, onPhoto, onTorch, onEnd, ...args } = options
   let id: string | undefined
   let done = false
-  let resolveEnded!: (end: CameraScanEnd) => void
-  const ended = new Promise<CameraScanEnd>((resolve) => (resolveEnded = resolve))
+  const { promise: ended, resolve: resolveEnded } = Promise.withResolvers<CameraScanEnd>()
   // Events can arrive before startScan answers.
   const early: [EventName, ScanEvent][] = []
   const handle = (event: EventName, data: ScanEvent) => {

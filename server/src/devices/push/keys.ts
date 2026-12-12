@@ -45,7 +45,7 @@ export function loadPushKeys(dir: string): PushKeys {
     stored = JSON.parse(readFileSync(path, 'utf8'))
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
-      throw new Error(`Push keys in ${path} cannot be read: ${(err as Error).message}`)
+      throw new Error(`Push keys in ${path} cannot be read: ${(err as Error).message}`, { cause: err })
     }
   }
   if (stored) {

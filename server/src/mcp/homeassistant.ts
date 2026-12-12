@@ -557,10 +557,7 @@ export function registerHomeAssistantTools(server: McpServer, ha: HomeAssistant)
     async ({ trigger, timeout_seconds }, extra) => {
       const client = connected()
       await client.waitUntilConnected()
-      let onFire!: (fired: { variables: TriggerVariables; context: HaContext | undefined }) => void
-      const fired = new Promise<{ variables: TriggerVariables; context: HaContext | undefined }>((resolve) => {
-        onFire = resolve
-      })
+      const { promise: fired, resolve: onFire } = Promise.withResolvers<{ variables: TriggerVariables; context: HaContext | undefined }>()
       const unsubscribe = await client.subscribeTrigger(trigger, (variables, context) => onFire({ variables, context }))
 
       const progressToken = extra._meta?.progressToken

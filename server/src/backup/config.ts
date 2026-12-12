@@ -63,7 +63,7 @@ export function loadBackupConfig(env: NodeJS.ProcessEnv): BackupConfig | undefin
     try {
       parseCron(scheduleValue)
     } catch (err) {
-      if (err instanceof CronError) throw new Error(`HOBWORK_BACKUP_SCHEDULE: ${err.message}`)
+      if (err instanceof CronError) throw new Error(`HOBWORK_BACKUP_SCHEDULE: ${err.message}`, { cause: err })
       throw err
     }
     schedule = scheduleValue

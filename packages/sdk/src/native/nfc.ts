@@ -82,8 +82,7 @@ export const nfc = {
     const { onTag, onEnd, ...args } = options
     let id: string | undefined
     let done = false
-    let resolveEnded!: (end: NfcSessionEnd) => void
-    const ended = new Promise<NfcSessionEnd>((resolve) => (resolveEnded = resolve))
+    const { promise: ended, resolve: resolveEnded } = Promise.withResolvers<NfcSessionEnd>()
     // Events can arrive before startSession answers.
     const early: ['tag' | 'ended', SessionEvent][] = []
     const handle = (event: 'tag' | 'ended', data: SessionEvent) => {

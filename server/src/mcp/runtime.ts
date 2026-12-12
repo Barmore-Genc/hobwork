@@ -1,10 +1,12 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import * as z from 'zod'
+import type { AuthenticatedAgent } from '../agents.ts'
 import type { AppTarget } from '../apps/origins.ts'
 import type { Host } from '../host.ts'
 import { DEFAULT_BRANCH, ProjectError, requireProject } from '../projects.ts'
 import { branchExists } from '../repo.ts'
+import type { SecretStore } from '../secrets.ts'
 import {
   ALL_BRANCHES,
   branchFilter,
@@ -104,7 +106,19 @@ function formatOutcome(host: Host, projectName: string, label: string, outcome: 
 
 export function registerRuntimeTools(
   server: McpServer,
-  { host, runtime, appOrigin }: { host: Host; runtime?: Runtime; appOrigin?: (target: AppTarget) => string | undefined },
+  {
+    host,
+    runtime,
+    appOrigin,
+    secrets,
+    agent,
+  }: {
+    host: Host
+    runtime?: Runtime
+    appOrigin?: (target: AppTarget) => string | undefined
+    secrets?: SecretStore
+    agent?: AuthenticatedAgent
+  },
 ) {
   const originOf = (target: AppTarget): string => {
     const origin = appOrigin?.(target)
@@ -303,16 +317,36 @@ export function registerRuntimeTools(
     'rotate_webhook_token',
     {
       description:
-        'Create or replace the secret token of a webhook and return its full URL (<hob app origin>/_hobwork/hooks/<name>/<token>): webhooks are called on the hob\'s own app address, not on the Hobwork address. With branch, the URL is on that branch\'s preview origin and calls the preview instead, with its own token. The token is shown only now; rotating again invalidates the old URL right away. A webhook without a token cannot be called from outside.',
+        'Create or replace the secret token of a webhook and return its full URL (<hob app origin>/_hobwork/hooks/<name>/<token>): webhooks are called on the hob\'s own app address, not on the Hobwork address. With branch, the URL is on that branch\'s preview origin and calls the preview instead, with its own token. The token is shown only now; rotating again invalidates the old URL right away. A webhook without a token cannot be called from outside. With secret, the token is not shown at all: Hobwork puts it straight into that secret (created if missing), which is only ever sent to this hob\'s app address. Another hob that is given the secret calls <hob app origin>/_hobwork/hooks/<name> with "Authorization: Bearer ${ctx.secrets.<ENV>}". An existing secret is only replaced if it is already sent to exactly that address. Not with branch.',
       inputSchema: {
         hob,
         webhook: z.string().regex(/^[a-z0-9][a-z0-9-]*$/).describe('Webhook name from hobwork.json'),
         branch,
+        secret: z
+          .string()
+          .optional()
+          .describe('Name of a secret to put the new token in instead of showing it, e.g. "Notify webhook token". Assign it to the calling hobs with assign_secret'),
       },
       annotations: { destructiveHint: true },
     },
-    async ({ hob: p, webhook, branch: rawBranch }) => {
+    async ({ hob: p, webhook, branch: rawBranch, secret }) => {
       const b = previewBranch(rawBranch)
+      if (secret !== undefined) {
+        if (b !== undefined) throw new ProjectError('secret only works for the deployed version, not with branch')
+        if (!secrets || !agent) throw new ProjectError('This Hobwork host has no secret store')
+        const origin = originOf({ project: p })
+        requireProject(host, p)
+        const stored = secrets.storeGeneratedToken(
+          { name: secret, appHost: new URL(origin).host, generate: () => rotateWebhookToken(host, p, webhook) },
+          { kind: 'agent', id: agent.id, name: agent.name },
+        )
+        const hobs = stored.assignments.map((a) => `${a.project} (${a.envName})`)
+        return text(
+          `The new token is in the secret "${stored.name}", only sent to ${stored.hosts.join(', ')}. The old token stopped working.\n` +
+            `Call: ${origin}${HOOKS_PREFIX}${webhook} with "Authorization: Bearer \${ctx.secrets.<ENV>}".\n` +
+            (hobs.length ? `Hobs with this secret: ${hobs.join(', ')}.` : 'No hob has this secret yet: give it to the calling hobs with assign_secret.'),
+        )
+      }
       if (b === undefined) {
         const origin = originOf({ project: p })
         const token = rotateWebhookToken(host, p, webhook)

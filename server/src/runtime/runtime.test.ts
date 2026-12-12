@@ -270,6 +270,27 @@ test('webhooks need their current token', async () => {
   expect((await hook('scanned', token)).status).toBe(404)
 })
 
+test('a webhook token also works as a bearer token, so a hob can keep it in a secret', async () => {
+  start()
+  await deploy()
+  const base = await listenApp()
+  const url = `http://filament.${TEST_APPS_DOMAIN_LOCALHOST}/_hobwork/hooks/scanned`
+  const call = (authorization?: string) =>
+    sendTo(base, url, { method: 'POST', body: 'spool 3', headers: authorization === undefined ? {} : { authorization } })
+  const token = rotateWebhookToken(host, 'filament', 'scanned')
+  const res = await call(`Bearer ${token}`)
+  expect(res.status).toBe(202)
+  expect(res.body).toBe('scanned spool 3')
+  expect((await call()).status).toBe(404)
+  expect((await call('Bearer ')).status).toBe(404)
+  expect((await call('Bearer wrong')).status).toBe(404)
+  expect((await call(token)).status).toBe(404)
+  // A trailing slash is an empty path token, and the header still counts.
+  expect((await sendTo(base, `${url}/`, { method: 'POST', headers: { authorization: `Bearer ${token}` } })).status).toBe(202)
+  rotateWebhookToken(host, 'filament', 'scanned')
+  expect((await call(`Bearer ${token}`)).status).toBe(404)
+})
+
 test('the old webhook URL on the Hobwork origin is refused with the new shape', async () => {
   start()
   await deploy()

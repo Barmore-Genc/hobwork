@@ -70,7 +70,7 @@ struct LiveLiveStateTests {
     }
 
     @Test func decodesAndEncodesPlainState() throws {
-        let text = ##"{"title":"Oven","subtitle":"Bread","swatches":["#AA0000"],"icon":"oven","tint":"#FF8800","endsAt":1790841900,"startedAt":1790841600,"progress":0.5,"value":"220°","valueLabel":"heating","button":{"title":"Stop","opensApp":true},"open":"/oven","stillRunning":false}"##
+        let text = ##"{"title":"Oven","subtitle":"Bread","swatches":["#AA0000"],"icon":"oven","image":"/9j/4AAQ","tint":"#FF8800","endsAt":1790841900,"startedAt":1790841600,"progress":0.5,"value":"220°","valueLabel":"heating","button":{"title":"Stop","opensApp":true},"open":"/oven","stillRunning":false}"##
         let state = try JSONDecoder().decode(LiveState.self, from: Data(text.utf8))
         #expect(state.title == "Oven")
         #expect(state.endDate == Date(timeIntervalSince1970: 1_790_841_900))

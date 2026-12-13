@@ -33,6 +33,18 @@ function handle(message: WorkerRequest): WorkerResponse {
   }
 }
 
+// A throw here would leave the request without an answer and hit the pool as a
+// worker error, so it becomes an error response like any other.
+function answer(message: WorkerRequest): WorkerResponse {
+  try {
+    return handle(message)
+  } catch (err) {
+    const failure = (err as Error).message
+    if (!('request' in message)) return { id: message.id, error: failure }
+    return { id: message.id, response: { ok: false, error: { message: failure } }, timings: [] }
+  }
+}
+
 parentPort?.on('message', (message: WorkerRequest) => {
-  parentPort?.postMessage(handle(message))
+  parentPort?.postMessage(answer(message))
 })

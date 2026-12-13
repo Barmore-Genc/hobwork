@@ -228,6 +228,28 @@ test('a query that runs too long is abandoned and the DB keeps working', async (
   expect(await data.execute({ project: 'filament' }, sql('SELECT 1 AS one'))).toMatchObject({ results: [{ rows: [{ one: 1 }] }] })
 })
 
+test('a DB worker that goes away is a failed query with a code and a log line', async () => {
+  await data.stop()
+  data = createProjectData(host, {
+    pool: {
+      timeoutMs: 30_000,
+      execute: async () => {
+        throw new Error('The DB worker stopped')
+      },
+      copy: async () => {},
+      close: async () => {},
+      closeAll: async () => {},
+    },
+  })
+  expect(await data.execute({ project: 'filament' }, sql('SELECT 1'))).toEqual({
+    ok: false,
+    error: { message: 'The host could not run the query: The DB worker stopped', code: 'db_unavailable' },
+  })
+  expect(queryLogs(host, { project: 'filament', limit: 10 })).toEqual([
+    expect.objectContaining({ level: 'error', event: 'db', message: 'The host could not run the query: The DB worker stopped' }),
+  ])
+})
+
 test('a branch DB starts as a copy of production and applies the branch migrations', async () => {
   await deployed({ 'migrations/0001_spools.sql': SPOOLS })
   await data.execute({ project: 'filament' }, sql("INSERT INTO spools (color) VALUES ('red')"))

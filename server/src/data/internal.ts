@@ -10,6 +10,14 @@ export async function dbResponse(body: string, execute: (request: DbRequest) => 
     return Response.json({ error: 'Body must be JSON' }, { status: 400 })
   }
   if (typeof request !== 'object' || request === null) return Response.json({ error: 'Body must be an object' }, { status: 400 })
-  const response = await execute(request)
+  let response: DbResponse
+  try {
+    response = await execute(request)
+  } catch (err) {
+    // The sandbox turns a throw into a plain text 502, which the runner cannot
+    // report with a message or a code.
+    const message = `The host could not run the query: ${(err as Error).message}`
+    response = { ok: false, error: { message, code: 'db_unavailable' } }
+  }
   return Response.json(response, { status: response.ok ? 200 : 400 })
 }

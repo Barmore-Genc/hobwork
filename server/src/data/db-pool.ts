@@ -14,6 +14,9 @@ type Entry = {
   worker: Worker
   pending: Map<number, Pending>
   idleTimer?: NodeJS.Timeout
+  // Set once the connection is closing: a request that arrives meanwhile gets a
+  // new worker on the same file rather than the connection that is going away.
+  closing?: Promise<void>
 }
 
 export class DbTimeoutError extends Error {}
@@ -37,7 +40,7 @@ export function createDbPool(options: { idleMs?: number; timeoutMs?: number } = 
 
   function entryFor(path: string): Entry {
     const existing = entries.get(path)
-    if (existing) return existing
+    if (existing && !existing.closing) return existing
     const worker = new Worker(new URL('./db-worker.ts', import.meta.url), { workerData: { path } })
     // A pending request keeps the host busy anyway; idle workers must not keep
     // a finished process alive.
@@ -59,13 +62,25 @@ export function createDbPool(options: { idleMs?: number; timeoutMs?: number } = 
 
   function armIdle(path: string, entry: Entry) {
     clearTimeout(entry.idleTimer)
-    if (entry.pending.size) return
-    entry.idleTimer = setTimeout(() => void close(path), idleMs)
+    if (entry.closing || entry.pending.size) return
+    entry.idleTimer = setTimeout(() => void closeIdle(path), idleMs)
     entry.idleTimer.unref()
   }
 
-  function send(path: string, message: WorkerMessage, timeout: number): Promise<WorkerResponse> {
-    const entry = entryFor(path)
+  // The idle timer leaves a worker that is answering a request alone: the
+  // request already found this connection, and the timer is armed again when
+  // its answer lands.
+  function closeIdle(path: string): Promise<void> {
+    const entry = entries.get(path)
+    if (!entry || entry.closing) return Promise.resolve()
+    if (entry.pending.size) {
+      armIdle(path, entry)
+      return Promise.resolve()
+    }
+    return closeEntry(path, entry)
+  }
+
+  function post(path: string, entry: Entry, message: WorkerMessage, timeout: number): Promise<WorkerResponse> {
     clearTimeout(entry.idleTimer)
     const id = nextId++
     return new Promise<WorkerResponse>((resolve, reject) => {
@@ -80,6 +95,10 @@ export function createDbPool(options: { idleMs?: number; timeoutMs?: number } = 
     })
   }
 
+  function send(path: string, message: WorkerMessage, timeout: number): Promise<WorkerResponse> {
+    return post(path, entryFor(path), message, timeout)
+  }
+
   async function execute(path: string, request: DbRequest): Promise<Execution> {
     const response = await send(path, { request }, timeoutMs)
     if (!('response' in response)) throw new Error('The DB worker answered a query with something else')
@@ -92,18 +111,25 @@ export function createDbPool(options: { idleMs?: number; timeoutMs?: number } = 
     if ('error' in response) throw new Error(`Copying the DB failed: ${response.error}`)
   }
 
+  function closeEntry(path: string, entry: Entry): Promise<void> {
+    entry.closing ??= (async () => {
+      // Closing the connection itself checkpoints the WAL. Terminating alone
+      // leaves it to the process teardown.
+      await post(path, entry, { close: true }, CLOSE_TIMEOUT_MS).catch(() => {})
+      drop(path, entry, new Error('The DB was closed'))
+      await entry.worker.terminate()
+    })()
+    return entry.closing
+  }
+
+  // Closes the connection at `path` so the file can be replaced or removed.
+  // Callers hold a gate or a queue that keeps queries away from the file while
+  // it happens; a query that arrives anyway opens a new connection on the same
+  // path, which is why this must finish before the file moves.
   async function close(path: string): Promise<void> {
     const entry = entries.get(path)
     if (!entry) return
-    // Closing the connection itself checkpoints the WAL. Terminating alone
-    // leaves it to the process teardown.
-    await send(path, { close: true }, CLOSE_TIMEOUT_MS).catch(() => {})
-    if (entries.get(path) !== entry) {
-      await entry.worker.terminate()
-      return
-    }
-    drop(path, entry, new Error('The DB was closed'))
-    await entry.worker.terminate()
+    return closeEntry(path, entry)
   }
 
   return {

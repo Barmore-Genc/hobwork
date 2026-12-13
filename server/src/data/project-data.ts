@@ -173,7 +173,14 @@ export function createProjectData(host: Host, options: ProjectDataOptions = {}) 
     try {
       execution = await pool.execute(path, request)
     } catch (err) {
-      if (!(err instanceof DbTimeoutError)) throw err
+      if (!(err instanceof DbTimeoutError)) {
+        // The worker died or went away under the query. Read as a failed query
+        // with a code, since a thrown error leaves the runner with the bare
+        // gateway status and no message.
+        const message = `The host could not run the query: ${(err as Error).message}`
+        log(target.project, 'error', message, invocation)
+        return { ok: false, error: { message, code: 'db_unavailable' } }
+      }
       const sql = request.statements?.map((s) => s.sql).join('; ') ?? ''
       recordSlow(target, sql, pool.timeoutMs, invocation)
       return { ok: false, error: { message: `${err.message}. Add an index in a migration or narrow the query`, code: 'timeout' } }

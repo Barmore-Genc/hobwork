@@ -16,7 +16,7 @@ struct HobLiveActivity: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        HobActivityBadge(state: state)
+                        HobActivityBadge(state: state, pictureSize: 36)
                         Text(state.title)
                             .font(.headline)
                             .lineLimit(1)
@@ -60,7 +60,7 @@ struct HobActivityView: View {
         let tint = Color(hex: state.tint) ?? .accentColor
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
-                HobActivityBadge(state: state)
+                HobActivityBadge(state: state, pictureSize: 56)
                     .font(.title3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.title)
@@ -86,17 +86,30 @@ struct HobActivityView: View {
     }
 }
 
-/// The icon, or the swatches as dots.
+/// The picture where there is room for it, else the icon, or the swatches as dots.
 struct HobActivityBadge: View {
     let state: HobworkActivityAttributes.ContentState
+    var pictureSize: CGFloat?
 
     var body: some View {
-        if let icon = state.icon {
+        if let pictureSize, let picture = state.picture {
+            Image(uiImage: picture)
+                .resizable()
+                .scaledToFit()
+                .frame(width: pictureSize, height: pictureSize)
+                .clipShape(RoundedRectangle(cornerRadius: pictureSize / 6))
+        } else if let icon = state.icon {
             Image(hobIcon: icon)
                 .foregroundStyle(Color(hex: state.tint) ?? .accentColor)
         } else if let swatches = state.swatches, !swatches.isEmpty {
             SwatchDots(colors: swatches, size: 10)
         }
+    }
+}
+
+extension HobworkActivityAttributes.ContentState {
+    var picture: UIImage? {
+        image.flatMap { Data(base64Encoded: $0) }.flatMap { UIImage(data: $0) }
     }
 }
 

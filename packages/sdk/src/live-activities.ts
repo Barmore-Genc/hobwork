@@ -33,6 +33,11 @@ export type LiveActivityContent = {
   // An SF Symbols name, e.g. "flame", or "printer3d", a 3D printer the iOS app
   // bundles (older builds show nothing). Shown when there are no swatches.
   icon?: string
+  // A small picture of the subject, shown in place of the icon on the Lock
+  // Screen and in the expanded Dynamic Island: a JPEG or PNG as base64, at most
+  // 2400 characters (about 96 px square). Where a push starts the activity, the
+  // picture arrives with the update that follows.
+  image?: string
   // "#RRGGBB" for the countdown, the progress bar and the button.
   tint?: string
   // ISO date-time: a countdown to it and "ends 19:10".

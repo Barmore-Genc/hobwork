@@ -21,6 +21,10 @@ export const PROGRESS_STEP = 0.02
 export const SOCKET_WAIT_MS = 10_000
 const ENDED_RETENTION_MS = 24 * 60 * 60 * 1000
 const MAX_DATA_BYTES = 4096
+// Base64 characters, about 1.8 KB of picture: a push holds 4 KB in all.
+const MAX_IMAGE_CHARS = 2400
+// How a JPEG and a PNG start in base64.
+const IMAGE = /^(?:\/9j\/|iVBORw0KGgo)[A-Za-z0-9+/]*={0,2}$/
 const MAX_PATH = 512
 const KEY = /^[A-Za-z0-9_.:-]{1,64}$/
 const PATH = /^\/[^\s#]*$/
@@ -35,6 +39,7 @@ const CONTENT_FIELDS = [
   'subtitle',
   'swatches',
   'icon',
+  'image',
   'tint',
   'endsAt',
   'startedAt',
@@ -61,6 +66,7 @@ export type Content = {
   subtitle?: string
   swatches?: string[]
   icon?: string
+  image?: string
   tint?: string
   endsAt?: string
   startedAt?: string
@@ -80,6 +86,7 @@ export type DeviceState = {
   subtitle?: string
   swatches?: string[]
   icon?: string
+  image?: string
   tint?: string
   endsAt?: number
   startedAt?: number
@@ -164,12 +171,16 @@ export function parseContent(input: Record<string, unknown>): Content {
   }
   if (data !== undefined && jsonBytes(data) > MAX_DATA_BYTES) bad(`data must be at most ${MAX_DATA_BYTES} bytes as JSON`)
   if (input.icon !== undefined && (typeof input.icon !== 'string' || !SYMBOL.test(input.icon))) bad('icon must be an SF Symbols name, e.g. "flame"')
+  if (input.image !== undefined && (typeof input.image !== 'string' || input.image.length > MAX_IMAGE_CHARS || !IMAGE.test(input.image))) {
+    bad(`image must be a JPEG or PNG as base64, at most ${MAX_IMAGE_CHARS} characters`)
+  }
   if (input.tint !== undefined && (typeof input.tint !== 'string' || !COLOR.test(input.tint))) bad('tint must be a color like "#3A7BD5"')
   const fields: Content = {
     title: text(input.title, 'title', 64) ?? bad('title must be a non-empty string of at most 64 characters'),
     subtitle: text(input.subtitle, 'subtitle', 120),
     swatches: colors(input.swatches, 'swatches', 4),
     icon: input.icon as string | undefined,
+    image: input.image as string | undefined,
     tint: input.tint as string | undefined,
     endsAt: date(input.endsAt, 'endsAt'),
     startedAt: date(input.startedAt, 'startedAt'),
@@ -225,12 +236,13 @@ export function applyChanges(content: Content, changes: unknown): Content {
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
 
 export function deviceState(content: Content, stillRunning: boolean): DeviceState {
-  const { title, subtitle, swatches, icon, tint, endsAt, startedAt, progress, value, valueLabel, button, open } = content
+  const { title, subtitle, swatches, icon, image, tint, endsAt, startedAt, progress, value, valueLabel, button, open } = content
   return {
     title,
     ...(subtitle !== undefined ? { subtitle } : {}),
     ...(swatches?.length ? { swatches } : {}),
     ...(icon !== undefined ? { icon } : {}),
+    ...(image !== undefined ? { image } : {}),
     ...(tint !== undefined ? { tint } : {}),
     ...(endsAt !== undefined ? { endsAt: seconds(endsAt) } : {}),
     ...(startedAt !== undefined ? { startedAt: seconds(startedAt) } : {}),
@@ -241,6 +253,12 @@ export function deviceState(content: Content, stillRunning: boolean): DeviceStat
     ...(open !== undefined ? { open } : {}),
     ...(stillRunning ? { stillRunning: true as const } : {}),
   }
+}
+
+// A push that starts an activity carries its content twice, which leaves no
+// room for the picture: it follows as an update.
+function withoutImage({ image: _, ...state }: DeviceState): DeviceState {
+  return state
 }
 
 // A change of anything but progress shows at once; progress can wait.
@@ -455,19 +473,21 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
   // also go by push.
   function checkSize(project: string, content: Content) {
     const state = deviceState(content, true)
-    const size = liveActivitySize({
-      activity: 'A'.repeat(22),
-      event: 'start',
-      priority: 10,
-      timestamp: Math.floor(now() / 1000),
-      staleDate: content.staleAt === undefined ? undefined : seconds(content.staleAt),
-      dismissalDate: Math.floor(now() / 1000),
-      relevanceScore: content.relevance,
-      expiresAt: 0,
-      payload: { hob: project, id: SAMPLE_ID, state },
-    })
-    if (size > MAX_PAYLOAD_BYTES) {
-      throw new DeviceError('too_large', `The Live Activity is ${size} bytes as a push, and Apple allows ${MAX_PAYLOAD_BYTES}. Shorten its text`)
+    const size = (event: LiveActivityEvent, sent: DeviceState) =>
+      liveActivitySize({
+        activity: 'A'.repeat(22),
+        event,
+        priority: 10,
+        timestamp: Math.floor(now() / 1000),
+        staleDate: content.staleAt === undefined ? undefined : seconds(content.staleAt),
+        dismissalDate: Math.floor(now() / 1000),
+        relevanceScore: content.relevance,
+        expiresAt: 0,
+        payload: { hob: project, id: SAMPLE_ID, state: sent },
+      })
+    const bytes = Math.max(size('start', withoutImage(state)), size('update', state))
+    if (bytes > MAX_PAYLOAD_BYTES) {
+      throw new DeviceError('too_large', `The Live Activity is ${bytes} bytes as a push, and Apple allows ${MAX_PAYLOAD_BYTES}. Shorten its text`)
     }
   }
 
@@ -543,7 +563,10 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       if (!device.liveActivityStartToken) {
         throw new DeviceError('unreachable', `${offline}, and its app has not allowed starting Live Activities while it is closed. Opening the Hobwork app on it once fixes that`)
       }
-      await push(device, row, { event: 'start', token: device.liveActivityStartToken, state, priority: 10, ttlS: 60 * 60 })
+      const started = withoutImage(state)
+      // Recorded as behind before the push, so the app's token report sends the picture.
+      if (state.image !== undefined) recordSent(db, row.id, device.id, row.revision - 1, started, now())
+      await push(device, row, { event: 'start', token: device.liveActivityStartToken, state: started, priority: 10, ttlS: 60 * 60 })
       return 'push'
     } catch (err) {
       if (previous) {

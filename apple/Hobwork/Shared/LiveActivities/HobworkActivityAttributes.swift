@@ -19,6 +19,8 @@ struct HobworkActivityAttributes: ActivityAttributes {
         var swatches: [String]?
         /// An SF Symbol name, or `printer3d`, which the widget bundles.
         var icon: String?
+        /// A small JPEG or PNG as base64, shown in place of the icon where there is room.
+        var image: String?
         var tint: String?
         /// Unix seconds, so the value does not depend on the encoder's date strategy.
         var endsAt: Double?
@@ -35,7 +37,7 @@ struct HobworkActivityAttributes: ActivityAttributes {
         var stillRunning: Bool?
 
         init(
-            title: String, subtitle: String? = nil, swatches: [String]? = nil, icon: String? = nil, tint: String? = nil,
+            title: String, subtitle: String? = nil, swatches: [String]? = nil, icon: String? = nil, image: String? = nil, tint: String? = nil,
             endsAt: Double? = nil, startedAt: Double? = nil, progress: Double? = nil, value: String? = nil,
             valueLabel: String? = nil, button: Action? = nil, open: String? = nil, stillRunning: Bool? = nil
         ) {
@@ -43,6 +45,7 @@ struct HobworkActivityAttributes: ActivityAttributes {
             self.subtitle = subtitle
             self.swatches = swatches
             self.icon = icon
+            self.image = image
             self.tint = tint
             self.endsAt = endsAt
             self.startedAt = startedAt
@@ -106,6 +109,7 @@ extension HobworkActivityAttributes.ContentState {
             subtitle: container.decodeIfPresent(String.self, forKey: .subtitle),
             swatches: container.decodeIfPresent([String].self, forKey: .swatches),
             icon: container.decodeIfPresent(String.self, forKey: .icon),
+            image: container.decodeIfPresent(String.self, forKey: .image),
             tint: container.decodeIfPresent(String.self, forKey: .tint),
             endsAt: container.decodeIfPresent(Double.self, forKey: .endsAt),
             startedAt: container.decodeIfPresent(Double.self, forKey: .startedAt),

@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Caller } from '../../../packages/sdk/src/people.ts'
 import { createProject } from '../projects.ts'
@@ -340,6 +341,34 @@ test('the button runs its route as the person who tapped it', async () => {
       caller: { person: expect.objectContaining({ id: userId }), device: { name: 'kaan-iphone', platform: 'ios' } },
     },
   ])
+})
+
+// Noise, so compression cannot make it smaller than a real picture.
+const image = `/9j/${randomBytes(1797).toString('base64')}`
+
+test('a push that starts an activity leaves the picture to the update that follows', async () => {
+  const device = pair('kaan-iphone')
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { ...dryer, image })
+  const start = pushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { id: string; state: Record<string, unknown> }
+  expect(start.state).toEqual(dryerState)
+  await report(device, { id: start.id, activity: 'ak-1', state: 'active', token: 'update-1' })
+  const update = pushes('kaan-iphone')[1]!
+  expect(update.body).toMatchObject({ event: 'update' })
+  expect((update.plaintext.hobwork.liveActivity as { state: unknown }).state).toEqual({ ...dryerState, image })
+})
+
+test('the open app gets the picture with the start', async () => {
+  const app = connect(pair('kaan-iphone'))
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { ...dryer, image })
+  expect(app.calls[0]!.args).toMatchObject({ state: { image } })
+})
+
+test('a picture that is too long or not a JPEG or PNG is refused', async () => {
+  pair('kaan-iphone')
+  for (const bad of [`/9j/${'A'.repeat(2400)}`, 'R0lGODlhAQABAAAAACw=', 'https://example.com/a.jpg']) {
+    await expect(devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { ...dryer, image: bad })).rejects.toThrow('image must be')
+  }
+  expect(pushes('kaan-iphone')).toHaveLength(0)
 })
 
 test('the open app gets updates and ends over its socket', async () => {

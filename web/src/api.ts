@@ -240,6 +240,7 @@ export type ProjectSecret = {
 export type NewSecret = {
   name: string
   value: string
+  hosts?: string[]
   headers?: string[]
   assign?: { project: string; envName: string }
 }

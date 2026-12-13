@@ -7,6 +7,7 @@ import { useLoad } from '../useLoad.ts'
 import { kindChanged } from '../live.ts'
 import { projectPath } from './project/names.ts'
 import { ProjectLayout } from './project/ProjectLayout.tsx'
+import { loginProblem, loginValue } from '../secret-value.ts'
 
 const inputClass =
   'min-h-10 w-full rounded-md border border-border bg-surface-raised px-3 text-fg placeholder:text-muted/70 focus:border-accent focus:outline-none'
@@ -150,6 +151,9 @@ function SecretForm({
 }) {
   const [name, setName] = useState(existing?.name ?? '')
   const [value, setValue] = useState('')
+  const [kind, setKind] = useState<'key' | 'login'>('key')
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
   const [hosts, setHosts] = useState(existing?.hosts.join(', ') ?? '')
   const [headers, setHeaders] = useState(existing?.headers.join(', ') ?? '')
   const [envName, setEnvName] = useState('')
@@ -160,15 +164,22 @@ function SecretForm({
 
   async function save(event: FormEvent) {
     event.preventDefault()
+    const problem = kind === 'login' ? loginProblem(username, password, Boolean(existing)) : null
+    if (problem) {
+      setError(problem)
+      return
+    }
+    const next = kind === 'key' ? value : username ? loginValue(username, password) : ''
     setBusy(true)
     setError(null)
     try {
       if (existing) {
-        await api.updateSecret(existing.id, { name, ...(value ? { value } : {}), hosts: parseHosts(hosts), headers: parseHeaders(headers) })
+        await api.updateSecret(existing.id, { name, ...(next ? { value: next } : {}), hosts: parseHosts(hosts), headers: parseHeaders(headers) })
       } else {
         await api.createSecret({
           name,
-          value,
+          value: next,
+          hosts: parseHosts(hosts),
           headers: parseHeaders(headers),
           ...(project ? { assign: { project, envName } } : {}),
         })
@@ -216,24 +227,80 @@ function SecretForm({
           }}
         />
       )}
-      <Field
-        id={`${id}-value`}
-        label={existing ? 'New value' : 'Value'}
-        hint={existing ? 'Leave it empty to keep the current value.' : 'Once saved, it cannot be viewed again. You can replace it.'}
-      >
-        {(fieldId) => (
-          <input
-            id={fieldId}
-            type="password"
-            value={value}
-            onChange={(e) => setValue(e.target.value)}
-            required={!existing}
-            autoComplete="new-password"
-            spellCheck={false}
-            className={`${inputClass} font-mono`}
-          />
-        )}
-      </Field>
+      <fieldset>
+        <legend className="font-semibold">What are you saving?</legend>
+        <div className="mt-2 flex flex-wrap gap-x-6 gap-y-1">
+          {(['key', 'login'] as const).map((option) => (
+            <label key={option} className="flex min-h-10 items-center gap-2">
+              <input
+                type="radio"
+                name={`${id}-kind`}
+                checked={kind === option}
+                onChange={() => {
+                  setKind(option)
+                  setError(null)
+                }}
+              />
+              {option === 'key' ? 'A key or token' : 'A username and password'}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {kind === 'login' ? (
+        <>
+          <Field
+            id={`${id}-username`}
+            label={existing ? 'New username' : 'Username'}
+            hint={existing ? 'Leave both empty to keep the current login. Changing it replaces both.' : undefined}
+          >
+            {(fieldId) => (
+              <input
+                id={fieldId}
+                value={username}
+                onChange={(e) => setUsername(e.target.value.trim())}
+                required={!existing}
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                className={`${inputClass} font-mono`}
+              />
+            )}
+          </Field>
+          <Field id={`${id}-password`} label={existing ? 'New password' : 'Password'} hint="Once saved, it cannot be viewed again.">
+            {(fieldId) => (
+              <input
+                id={fieldId}
+                type="password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                required={!existing}
+                autoComplete="new-password"
+                spellCheck={false}
+                className={`${inputClass} font-mono`}
+              />
+            )}
+          </Field>
+        </>
+      ) : (
+        <Field
+          id={`${id}-value`}
+          label={existing ? 'New value' : 'Value'}
+          hint={existing ? 'Leave it empty to keep the current value.' : 'Once saved, it cannot be viewed again. You can replace it.'}
+        >
+          {(fieldId) => (
+            <input
+              id={fieldId}
+              type="password"
+              value={value}
+              onChange={(e) => setValue(e.target.value)}
+              required={!existing}
+              autoComplete="new-password"
+              spellCheck={false}
+              className={`${inputClass} font-mono`}
+            />
+          )}
+        </Field>
+      )}
       <Field
         id={`${id}-headers`}
         label="Other headers it may be sent in"
@@ -257,30 +324,28 @@ function SecretForm({
           />
         )}
       </Field>
-      {existing && (
-        <Field
-          id={`${id}-hosts`}
-          label="Sites it may be sent to"
-          hint={
-            <>
-              Separate them with commas. <span className="font-mono">*.example.com</span> covers every site under
-              example.com. Agents can ask for sites, and you approve them.
-            </>
-          }
-        >
-          {(fieldId) => (
-            <input
-              id={fieldId}
-              value={hosts}
-              onChange={(e) => setHosts(e.target.value)}
-              placeholder="api.example.com"
-              autoComplete="off"
-              spellCheck={false}
-              className={`${inputClass} font-mono`}
-            />
-          )}
-        </Field>
-      )}
+      <Field
+        id={`${id}-hosts`}
+        label="Sites it may be sent to"
+        hint={
+          <>
+            Separate them with commas. <span className="font-mono">*.example.com</span> covers every site under
+            example.com. It is sent nowhere else. Agents can ask for more sites, and you approve them.
+          </>
+        }
+      >
+        {(fieldId) => (
+          <input
+            id={fieldId}
+            value={hosts}
+            onChange={(e) => setHosts(e.target.value)}
+            placeholder="api.example.com"
+            autoComplete="off"
+            spellCheck={false}
+            className={`${inputClass} font-mono`}
+          />
+        )}
+      </Field>
     </FormFrame>
   )
 }

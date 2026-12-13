@@ -17,7 +17,7 @@ struct HobworkActivityAttributes: ActivityAttributes {
         var subtitle: String?
         /// `#RRGGBB`.
         var swatches: [String]?
-        /// An SF Symbol name.
+        /// An SF Symbol name, or `printer3d`, which the widget bundles.
         var icon: String?
         var tint: String?
         /// Unix seconds, so the value does not depend on the encoder's date strategy.

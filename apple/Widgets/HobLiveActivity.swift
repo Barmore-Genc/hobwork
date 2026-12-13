@@ -43,7 +43,7 @@ struct HobLiveActivity: Widget {
                     .monospacedDigit()
                     .frame(maxWidth: 64)
             } minimal: {
-                Image(systemName: state.icon ?? "circle.fill")
+                Image(hobIcon: state.icon ?? "circle.fill")
                     .foregroundStyle(tint)
             }
             .keylineTint(tint)
@@ -92,12 +92,25 @@ struct HobActivityBadge: View {
 
     var body: some View {
         if let icon = state.icon {
-            Image(systemName: icon)
+            Image(hobIcon: icon)
                 .foregroundStyle(Color(hex: state.tint) ?? .accentColor)
         } else if let swatches = state.swatches, !swatches.isEmpty {
             SwatchDots(colors: swatches, size: 10)
         }
     }
+}
+
+extension Image {
+    /// A hob's icon: one of the symbols in the widget's asset catalog, else an SF Symbol.
+    init(hobIcon name: String) {
+        if Self.hobSymbols.contains(name) {
+            self.init(name)
+        } else {
+            self.init(systemName: name)
+        }
+    }
+
+    private static let hobSymbols: Set<String> = ["printer3d"]
 }
 
 struct HobActivitySubtitle: View {
@@ -131,7 +144,7 @@ struct HobActivityFigure: View {
                     .multilineTextAlignment(.trailing)
             }
         } else if compact, let icon = state.icon {
-            Image(systemName: icon)
+            Image(hobIcon: icon)
         }
     }
 }

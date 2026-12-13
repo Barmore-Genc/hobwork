@@ -30,7 +30,8 @@ export type LiveActivityContent = {
   subtitle?: string
   // Up to 4 "#RRGGBB" colors, shown as dots.
   swatches?: string[]
-  // An SF Symbols name, e.g. "flame". Shown when there are no swatches.
+  // An SF Symbols name, e.g. "flame", or "printer3d", a 3D printer the iOS app
+  // bundles (older builds show nothing). Shown when there are no swatches.
   icon?: string
   // "#RRGGBB" for the countdown, the progress bar and the button.
   tint?: string

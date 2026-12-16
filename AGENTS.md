@@ -76,7 +76,7 @@ Secrets are created by users on the Secrets page and assigned to hobs under an e
 
 - Server and SDK use native type stripping: erasable syntax only (no enums, namespaces, parameter properties), `import type` for types, `.ts` extensions in relative imports.
 - Code style: single quotes, no semicolons.
-- SQLite: `node:sqlite`. Every connection sets WAL, `busy_timeout = 5000`, `synchronous = NORMAL`, `foreign_keys = ON` (see `server/src/db.ts`). All tables are `STRICT`.
+- SQLite: `node:sqlite`. Every connection sets `busy_timeout = 5000` first, then WAL, `synchronous = NORMAL`, `foreign_keys = ON` (see `server/src/db.ts`). Switching to WAL takes a lock, so without the timeout set first it can fail with "database is locked". All tables are `STRICT`.
 - Migrations: numbered `.sql` files in `server/migrations/`, forward-only. Never edit an applied migration, add a new one.
 - Comments explain why, not what.
 

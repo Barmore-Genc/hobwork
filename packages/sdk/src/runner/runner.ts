@@ -214,7 +214,15 @@ export async function startRunner(options: RunnerOptions, port: number): Promise
         (err: unknown) => send(res, 400, { ok: false, error: serializeError(err) }),
       )
   })
-  await new Promise<void>((resolve) => server.listen(port, '127.0.0.1', resolve))
+  // A port that is taken fails the start, instead of an error event nobody
+  // listens to and a promise that never settles.
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(port, '127.0.0.1', () => {
+      server.off('error', reject)
+      resolve()
+    })
+  })
 
   return {
     server,

@@ -28,12 +28,13 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
-async function freePort(): Promise<number> {
-  const server = createServer()
-  const port = await listen(server)
-  await new Promise((resolve) => server.close(resolve))
-  return port
-}
+// The runner prints this once it listens. It binds port 0 and reports the
+// port the system gave it: a port found free here and bound later by the
+// runner could be taken by another test in between.
+const READY_LINE = /^Runner ready on port (\d+)$/m
+
+// Where nothing listens, so the runtime sees the runner exit instead.
+const NOTHING_LISTENS = 'http://127.0.0.1:1'
 
 function mountPath(options: SandboxOptions, guestPath: string): string {
   const mount = options.mounts?.[guestPath]
@@ -67,7 +68,8 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
       })
     })
     const internalUrl = `http://127.0.0.1:${await listen(internal)}`
-    const ports = new Map<number, number>()
+    // Guest port to the URL the runner answers on, once it says where.
+    const ports = new Map<number, Promise<string>>()
     // Stands in for the guest's file system, for the files the host writes.
     const guestFs = mkdtempSync(join(tmpdir(), 'hobwork-fake-guest-'))
     const children = new Set<ChildProcess>()
@@ -87,9 +89,9 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
           return { result: Promise.resolve(done), async kill() {} }
         }
         const guestPort = Number(execOptions.env?.HOBWORK_RUNNER_PORT)
+        let reportUrl!: (url: string) => void
+        ports.set(guestPort, new Promise((resolve) => (reportUrl = resolve)))
         const result = (async (): Promise<ExecResult> => {
-          const port = await freePort()
-          ports.set(guestPort, port)
           const child = spawn(process.execPath, [join(mountPath(options, match[1]!), 'main.ts')], {
             env: {
               ...process.env,
@@ -98,18 +100,32 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
               ...execOptions.env,
               HOBWORK_APP_DIR: mountPath(options, execOptions.env?.HOBWORK_APP_DIR ?? '/app'),
               HOBWORK_INTERNAL_URL: internalUrl,
-              HOBWORK_RUNNER_PORT: String(port),
+              HOBWORK_RUNNER_PORT: '0',
               ...(execOptions.env?.HOBWORK_RUNNER_TOKEN_FILE
                 ? { HOBWORK_RUNNER_TOKEN_FILE: join(guestFs, execOptions.env.HOBWORK_RUNNER_TOKEN_FILE) }
                 : {}),
             },
           })
           children.add(child)
-          child.stdout?.on('data', (chunk: Buffer) => execOptions.onOutput?.({ stream: 'stdout', text: chunk.toString() }))
+          // Kept only until the ready line shows up, which may span chunks.
+          let stdout: string | undefined = ''
+          child.stdout?.on('data', (chunk: Buffer) => {
+            const text = chunk.toString()
+            if (stdout !== undefined) {
+              stdout += text
+              const ready = READY_LINE.exec(stdout)
+              if (ready) {
+                reportUrl(`http://127.0.0.1:${ready[1]}`)
+                stdout = undefined
+              }
+            }
+            execOptions.onOutput?.({ stream: 'stdout', text })
+          })
           child.stderr?.on('data', (chunk: Buffer) => execOptions.onOutput?.({ stream: 'stderr', text: chunk.toString() }))
           return new Promise((resolve) =>
             child.on('close', (code, signal) => {
               children.delete(child)
+              reportUrl(NOTHING_LISTENS)
               resolve({
                 exitCode: code ?? 128,
                 signal: signal ? 9 : undefined,
@@ -129,8 +145,9 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
         }
       },
       async ingress(port) {
-        for (let i = 0; i < 100 && !ports.has(port); i++) await new Promise((r) => setTimeout(r, 10))
-        return `http://127.0.0.1:${ports.get(port)}`
+        const url = ports.get(port)
+        if (!url) throw new Error(`fake sandbox: no runner started on guest port ${port}`)
+        return url
       },
       async readFile() {
         throw new Error('not supported')

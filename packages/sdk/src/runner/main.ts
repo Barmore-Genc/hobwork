@@ -1,5 +1,6 @@
 // Entry point of the runner in a project runtime VM: node main.ts
 import { readFileSync, unlinkSync } from 'node:fs'
+import type { AddressInfo } from 'node:net'
 import { RUNNER_PORT, RUNNER_TOKEN_FILE } from './protocol.ts'
 import { startRunner } from './runner.ts'
 
@@ -14,7 +15,7 @@ try {
   const token = readFileSync(tokenFile, 'utf8').trim()
   unlinkSync(tokenFile)
   if (!token) throw new Error('The runner token is empty')
-  await startRunner(
+  const runner = await startRunner(
     {
       token,
       appDir: process.env.HOBWORK_APP_DIR ?? '/app',
@@ -27,7 +28,9 @@ try {
     },
     Number(process.env.HOBWORK_RUNNER_PORT ?? RUNNER_PORT),
   )
-  console.log('Runner ready')
+  // With port 0 the system picks a free port, and this line is the only way
+  // to learn which one.
+  console.log(`Runner ready on port ${(runner.server.address() as AddressInfo).port}`)
 } catch (err) {
   console.error('Runner could not start:', err)
   process.exit(1)

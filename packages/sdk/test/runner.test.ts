@@ -1,3 +1,4 @@
+import { spawn } from 'node:child_process'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -201,6 +202,44 @@ test('attributes console output to concurrent invocations', async () => {
 
 test('fails to start when a handler does not export a function', async () => {
   await expect(start(['src/broken.ts'])).rejects.toThrow('does not default-export a handler function')
+})
+
+test('fails to start when its port is taken, instead of never settling', async () => {
+  const taken = createServer()
+  await new Promise<void>((resolve) => taken.listen(0, '127.0.0.1', resolve))
+  try {
+    const port = (taken.address() as AddressInfo).port
+    await expect(startRunner({ appDir: app, internalUrl, token: TOKEN, handlers: [] }, port)).rejects.toThrow('EADDRINUSE')
+  } finally {
+    await new Promise((resolve) => taken.close(resolve))
+  }
+})
+
+// Test sandboxes run the runner on port 0 and read the port from this line,
+// so they never pick a port that another test can take first.
+test('the runner entry point listens on a port the system picks and prints it', async () => {
+  const tokenFile = join(app, 'token')
+  writeFileSync(tokenFile, TOKEN)
+  const child = spawn(process.execPath, [join(import.meta.dirname, '../src/runner/main.ts')], {
+    env: { ...process.env, HOBWORK_RUNNER_PORT: '0', HOBWORK_RUNNER_TOKEN_FILE: tokenFile, HOBWORK_APP_DIR: app, HOBWORK_INTERNAL_URL: internalUrl },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  })
+  try {
+    const port = await new Promise<string>((resolve, reject) => {
+      let stdout = ''
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString()
+        const ready = /^Runner ready on port (\d+)$/m.exec(stdout)
+        if (ready) resolve(ready[1]!)
+      })
+      child.on('close', (code) => reject(new Error(`The runner ended with ${code} before it was ready: ${stdout}`)))
+    })
+    expect(Number(port)).toBeGreaterThan(0)
+    const res = await fetch(`http://127.0.0.1:${port}/ready`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    expect(res.status).toBe(200)
+  } finally {
+    child.kill('SIGKILL')
+  }
 })
 
 test('reports a missing handler module as an invocation error', async () => {

@@ -6,6 +6,7 @@ import { pathToFileURL } from 'node:url'
 import { format } from 'node:util'
 import type { Context, Handler, Invocation, LogLevel, Logger } from '../index.ts'
 import { createBrowserClient, httpBrowserSender } from './browser-client.ts'
+import { createMailClient, httpMailSender } from './mail-client.ts'
 import { createDbClient, httpDbSender } from './db-client.ts'
 import { createDeviceClient, httpDeviceSender } from './device-client.ts'
 import { createFilesClient } from './files-client.ts'
@@ -127,6 +128,7 @@ export async function startRunner(options: RunnerOptions, port: number): Promise
   // The placeholders go along, so the host can swap one for the value when a
   // handler types it into a form.
   const browser = createBrowserClient(httpBrowserSender(options.internalUrl, () => current.getStore()?.id), secrets)
+  const mail = createMailClient(httpMailSender(options.internalUrl, () => current.getStore()?.id))
 
   // Console output inside an invocation belongs to it. Output outside any
   // invocation (module top level, stray timers) goes to the runner's own
@@ -181,6 +183,7 @@ export async function startRunner(options: RunnerOptions, port: number): Promise
         files,
         ha,
         browser,
+        mail,
         device: devices.device,
         devices: devices.devices,
         people: devices.people,

@@ -8,6 +8,7 @@ import type { Device, DeviceInfo, NotificationControl, PersonNotifications } fro
 import type { HomeAssistant } from './homeassistant.ts'
 import type { LiveActivityControl, PersonLiveActivities } from './live-activities.ts'
 import type { Browser, BrowserTab } from './webbrowser.ts'
+import type { Mail } from './mail.ts'
 import type { Widgets } from './widgets.ts'
 import type { Context, Db, FileBody, FileInfo, Files, Logger, StoredFile } from './index.ts'
 import { createDbClient } from './runner/db-client.ts'
@@ -178,10 +179,11 @@ function byLastActive(a: DeviceInfo, b: DeviceInfo): number {
   return (b.lastActiveAt ?? '').localeCompare(a.lastActiveAt ?? '') || (b.lastSeenAt ?? '').localeCompare(a.lastSeenAt ?? '')
 }
 
-export type TestContextOverrides = Omit<Partial<Context>, 'ha' | 'browser' | 'device' | 'notifications' | 'liveActivities'> & {
+export type TestContextOverrides = Omit<Partial<Context>, 'ha' | 'browser' | 'mail' | 'device' | 'notifications' | 'liveActivities'> & {
   // Methods not given reject, like fetch.
   ha?: Partial<HomeAssistant>
   browser?: Browser
+  mail?: Partial<Mail>
   device?: (name: string) => DeviceStub
   notifications?: Partial<NotificationControl>
   // ctx.person(id).notifications.
@@ -197,7 +199,7 @@ function unstubbed(what: string, hint: string) {
 }
 
 // A handler context for tests. `db` defaults to a fresh test DB and `files` to
-// empty test files; `fetch`, `ha`, `browser` and devices reject until a test stubs them,
+// empty test files; `fetch`, `ha`, `browser`, `mail` and devices reject until a test stubs them,
 // since tests should not reach the network, change the home or notify anyone.
 // `caller` defaults to null. ctx.person(id) reads the stubbed ctx.devices(),
 // so stub devices with ownerId and lastActiveAt to test who gets notified.
@@ -245,6 +247,7 @@ export function createTestContext(overrides: TestContextOverrides = {}): Context
     devices,
     ha: { ...unstubbedHa(), ...overrides.ha },
     browser: overrides.browser ?? unstubbedBrowser(),
+    mail: { fetch: unstubbed('ctx.mail.fetch', 'mail: { fetch }'), ...overrides.mail },
     device: (name) => stubbedDevice(name, overrides.device?.(name)),
     db: overrides.db ?? createTestDb(),
     files: overrides.files ?? createTestFiles(),

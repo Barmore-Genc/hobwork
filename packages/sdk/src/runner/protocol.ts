@@ -175,6 +175,41 @@ export type BrowserRequest = (
 
 export type BrowserResponse = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }
 
+// Mail limits. Here rather than in mail.ts, since runtime VMs get the runner
+// directory without the rest of the SDK.
+export const MAIL_DEFAULT_LIMIT = 10
+export const MAIL_MAX_LIMIT = 25
+export const MAIL_DEFAULT_PORT = 993
+export const MAIL_TIMEOUT_MS = 60_000
+// Of a message, only the first bytes are fetched; longer ones come back with truncated.
+export const MAIL_MAX_MESSAGE_BYTES = 2 * 1024 * 1024
+// The text and HTML of each message are cut here.
+export const MAIL_MAX_TEXT_CHARS = 100_000
+
+// POST http://hobwork.internal/v1/mail. The host signs in to the IMAP server
+// itself, over TLS, with the login of a secret assigned to the hob and bound
+// to that server, and only reads (EXAMINE, BODY.PEEK): nothing is marked read.
+export type MailRequest = {
+  action: 'fetch'
+  // Env name of the assigned secret that holds the login.
+  login: string
+  host: string
+  port?: number
+  mailbox?: string
+  // Only messages with a higher UID; pair it with uidValidity.
+  afterUid?: number
+  uidValidity?: number
+  // YYYY-MM-DD. IMAP compares dates, not times.
+  since?: string
+  from?: string
+  subject?: string
+  limit?: number
+  // Set by the runner inside an invocation, so the call is logged with it.
+  invocation?: number
+}
+
+export type MailResponse = { ok: true; result: unknown } | { ok: false; error: { code: string; message: string } }
+
 // PUT http://hobwork.internal/v1/files/<path> stores the body (streamed, up to
 // MAX_FILE_BYTES) and answers FilesResponse with a FileInfo. GET on the same
 // path answers the bytes with FILE_SIZE_HEADER and FILE_MODIFIED_HEADER (the

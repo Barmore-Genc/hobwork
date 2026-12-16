@@ -18,6 +18,7 @@ import { pkce } from '../devices/test-devices.ts'
 import { setHaServices } from '../homeassistant/services.ts'
 import { createHomeAssistant, type HomeAssistant } from '../homeassistant/client.ts'
 import { startFakeHomeAssistant } from '../homeassistant/fake-ha.ts'
+import { startFakeImap } from '../mail/fake-imap.ts'
 import { git } from '../git.ts'
 import { repoPath } from '../host.ts'
 import { startHostPipelineVm } from '../pipeline/host-backend.ts'
@@ -1036,6 +1037,63 @@ test('the runner only answers requests that carry its token', async () => {
   const message = { invocation: { id: 1, kind: 'cron', name: 'tick', manual: true }, handler: 'src/tick.ts' }
   expect((await fetch(`${url}/invoke`, { method: 'POST', body: JSON.stringify(message) })).status).toBe(401)
   expect((await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })).ok).toBe(true)
+})
+
+test('handlers read mail through the host with an assigned login, deployed and in previews', async () => {
+  const raw = 'From: Bath & Body Works <bbw@e.bathandbodyworks.com>\r\nSubject: Candle Day\r\nContent-Type: text/plain\r\n\r\nAll 3-wick candles $12.95\r\n'
+  const imap = await startFakeImap({ user: 'me@example.com', password: 'app password', mailboxes: { INBOX: [{ uid: 4, raw }] } })
+  try {
+    const secrets = createSecretStore(host, randomBytes(32))
+    secrets.create(
+      {
+        name: 'Mail',
+        value: `Basic ${Buffer.from('me@example.com:app password').toString('base64')}`,
+        hosts: ['imap.example.com'],
+        assign: { project: 'filament', envName: 'MAIL_LOGIN' },
+      },
+      HOST_ACTOR,
+    )
+    start({ secrets, mailConnect: imap.connect })
+    await deploy(
+      projectFiles({
+        handlers: {
+          'handlers/tick.js': `export default async (ctx) => {
+            const found = await ctx.mail.fetch({ login: 'MAIL_LOGIN', host: 'imap.example.com', from: 'bathandbodyworks' })
+            let refused
+            try {
+              await ctx.mail.fetch({ login: 'MAIL_LOGIN', host: 'imap.elsewhere.example' })
+            } catch (err) {
+              refused = [err.name, err.code]
+            }
+            return { subjects: found.messages.map((m) => m.subject), refused }
+          }`,
+        },
+      }),
+    )
+    const tick = await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })
+    expect(bodyOf(tick)).toEqual({ subjects: ['Candle Day'], refused: ['MailError', 'not_allowed'] })
+    const tickLines = queryLogs(host, { project: 'filament', invocationId: tick.invocationId, limit: 10 }).map((l) => `${l.level} ${l.message}`)
+    expect(tickLines[0]).toBe('info Mail: 1 message from imap.example.com INBOX')
+    expect(tickLines[1]).toContain('warn Mail: imap.elsewhere.example INBOX refused')
+    const call = (sandbox: NonNullable<(typeof sandboxes.created)[number]['internal']>, invocation: number) =>
+      sandbox(
+        new Request('http://hobwork.internal/v1/mail', {
+          method: 'POST',
+          body: JSON.stringify({ action: 'fetch', login: 'MAIL_LOGIN', host: 'imap.example.com', invocation }),
+        }),
+      )
+    const answer = (await (await call(sandboxes.created[0]!.internal!, 1)).json()) as { ok: boolean; result: { messages: { subject: string; text: string }[] } }
+    expect(answer.ok).toBe(true)
+    expect(answer.result.messages).toMatchObject([{ subject: 'Candle Day', text: 'All 3-wick candles $12.95\n' }])
+
+    await seedBranch(host, 'filament', 'add-spools', projectFiles({ handlers: { 'handlers/spools.js': `export default async () => [{ id: 2 }]` } }))
+    expect((await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true, branch: 'add-spools' })).ok).toBe(true)
+    const preview = sandboxes.created.find((options) => options.label?.startsWith('preview'))?.internal
+    expect(((await (await call(preview!, 2)).json()) as { ok: boolean }).ok).toBe(true)
+    expect(imap.commands.filter((c) => c.startsWith('LOGIN'))).toHaveLength(3)
+  } finally {
+    await imap.close()
+  }
 })
 
 test('handlers browse through the host, only for the sites hobwork.json declares, and previews need permission', async () => {

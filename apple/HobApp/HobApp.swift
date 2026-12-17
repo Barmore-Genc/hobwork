@@ -146,7 +146,7 @@ struct HobAppView: View {
                     .background(.background)
                 }
             }
-            .animation(.easeOut(duration: 0.2), value: model.web.hasLoaded)
+            .animation(.easeOut(duration: 0.3), value: model.web.hasLoaded)
             .alert(model.notice ?? "", isPresented: noticeShown) {
                 Button("OK", role: .cancel) {}
             }
@@ -158,28 +158,37 @@ struct HobAppView: View {
     }
 }
 
-/// Until the hob's page has drawn: the hob's background, like the launch screen before it,
-/// so opening the app never flashes white. A spinner shows only when the page is slow, so a
-/// quick load goes from the launch screen straight to the page.
+/// Until the hob's page has drawn: the launch screen again (the hob's icon, 96 points, in the
+/// middle of its background), so the switch from one to the other cannot be seen. The icon
+/// breathes gently, a spinner fades in below it only when the page is slow, and the whole
+/// view fades out once the page is ready.
 struct HobLoadingView: View {
     let name: String
     @State private var slow = false
+    @State private var breathing = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         ZStack {
             Color("LaunchBackground")
-            if slow {
-                ProgressView()
-                    .tint(.white)
-                    .controlSize(.large)
-                    .accessibilityLabel("Opening \(name)")
-                    .transition(.opacity)
-            }
+            Image("LaunchIcon")
+                .resizable()
+                .frame(width: 96, height: 96)
+                .scaleEffect(breathing ? 0.94 : 1)
+                .accessibilityHidden(true)
+            ProgressView()
+                .tint(.white)
+                .controlSize(.large)
+                .opacity(slow ? 1 : 0)
+                .offset(y: 96)
+                .accessibilityLabel("Opening \(name)")
         }
         .ignoresSafeArea()
         .task {
             try? await Task.sleep(for: .milliseconds(600))
-            withAnimation(.easeIn(duration: 0.2)) { slow = true }
+            withAnimation(.easeIn(duration: 0.25)) { slow = true }
+            guard !reduceMotion else { return }
+            withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { breathing = true }
         }
     }
 }

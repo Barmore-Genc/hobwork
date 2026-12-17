@@ -54,6 +54,8 @@ export type WebOptions = {
   appleAppId?: string
   // A hob's own iPhone app in the same file: this plus the hob's name.
   hobAppIdPrefix?: string
+  // Hob name to App Store Connect app ID, for the TestFlight link on the hob's page.
+  hobAppTestflight?: Record<string, string>
   // Defaults to apps.<public host>.
   appsUrl?: string
   allowlist: Allowlist
@@ -152,6 +154,7 @@ export function createApp(
     storage: options.storage,
     privateEgress: web.privateEgress ?? [],
     browser: options.browser,
+    hobAppTestflight: web.hobAppTestflight ?? {},
   })
   const handleBackups = createBackupRoutes({ host, auth, backups: options.backups })
   const handleDevices = createDeviceRoutes({

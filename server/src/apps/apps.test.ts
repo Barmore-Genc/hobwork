@@ -71,7 +71,10 @@ beforeEach(async () => {
   })
   app = await startTestApp(host, {
     runtime,
-    web: { oidc: { issuer: provider.issuer, clientId: client.id, clientSecret: client.secret, name: 'Pocket ID' } },
+    web: {
+      oidc: { issuer: provider.issuer, clientId: client.id, clientSecret: client.secret, name: 'Pocket ID' },
+      hobAppTestflight: { filament: '1234567890' },
+    },
   })
   for (const name of ['filament', 'sleep']) {
     await createProject(host, name)
@@ -503,6 +506,10 @@ test('the project page links to the app origin', async () => {
   const { cookie } = signedIn(host)
   const detail = JSON.parse((await send(`${TEST_PUBLIC_URL}/api/projects/filament`, { headers: { cookie } })).body)
   expect(detail.appUrl).toBe(FILAMENT)
+  // A hob with its own app on TestFlight links to it; the others have no link.
+  expect(detail.testflightUrl).toBe('https://beta.itunes.apple.com/v1/app/1234567890')
+  const sleep = JSON.parse((await send(`${TEST_PUBLIC_URL}/api/projects/sleep`, { headers: { cookie } })).body)
+  expect(sleep.testflightUrl).toBeNull()
 })
 
 test('UI and route responses on an app origin carry the default policy and nosniff', async () => {

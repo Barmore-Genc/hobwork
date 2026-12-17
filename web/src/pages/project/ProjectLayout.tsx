@@ -58,12 +58,29 @@ export function ProjectLayout({
                 {project.app && tab !== 'app' && (
                   <Link
                     to={projectPath(name, '/app')}
-                    className="inline-flex min-h-10 items-center rounded-md bg-accent px-4 text-[0.95rem] font-semibold text-on-accent hover:brightness-105"
+                    className="inline-flex min-h-10 min-w-28 items-center justify-center rounded-md bg-accent px-4 text-[0.95rem] font-semibold text-on-accent hover:brightness-105"
                   >
                     Open app
                   </Link>
                 )}
-                {project.app && project.appUrl && tab !== 'app' && <MakeApp hob={project.name} tags={project.entryPoints?.triggers.some(({ device }) => device?.capability === 'nfc')} />}
+                {project.testflightUrl && tab !== 'app' && (
+                  <a
+                    href={project.testflightUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Install this hob's own iPhone app from TestFlight"
+                    className="inline-flex min-h-10 min-w-28 items-center justify-center rounded-md border border-border px-4 text-[0.95rem] font-semibold text-fg hover:bg-surface"
+                  >
+                    Get app
+                  </a>
+                )}
+                {project.app && project.appUrl && tab !== 'app' && (
+                  <MakeApp
+                    hob={project.name}
+                    tags={project.entryPoints?.triggers.some(({ device }) => device?.capability === 'nfc')}
+                    ownApp={Boolean(project.testflightUrl)}
+                  />
+                )}
               </div>
             )
           }

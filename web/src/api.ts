@@ -104,6 +104,8 @@ export type ProjectDetail = {
   app: boolean
   // Where the project's app lives, on its own origin.
   appUrl: string | null
+  // The hob's own iPhone app in TestFlight, when it has one.
+  testflightUrl: string | null
 }
 
 export type Invocation = {

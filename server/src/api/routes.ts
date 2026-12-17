@@ -182,6 +182,11 @@ function accessOf(host: Host, value: unknown): Access {
   }
 }
 
+// Opens the hob's own app in TestFlight, for the testers it was shared with.
+export function testflightUrl(appId: string | undefined): string | null {
+  return appId ? `https://beta.itunes.apple.com/v1/app/${appId}` : null
+}
+
 export function createApiRoutes(options: {
   host: Host
   auth: Auth
@@ -195,6 +200,8 @@ export function createApiRoutes(options: {
   storage?: StorageUsage
   privateEgress?: PrivateEgressRule[]
   browser?: BrowserService
+  // Hob name to App Store Connect app ID (HOBWORK_HOB_APP_TESTFLIGHT).
+  hobAppTestflight?: Record<string, string>
 }) {
   const { host, auth, delivery, runtime } = options
 
@@ -275,6 +282,7 @@ export function createApiRoutes(options: {
       ...(options.storage ? { storage: options.storage.get(project) } : {}),
       app: config ? await hasApp(project.name) : false,
       appUrl: options.appOrigin?.({ project: project.name }) ?? null,
+      testflightUrl: testflightUrl(options.hobAppTestflight?.[project.name]),
     }
   }
 

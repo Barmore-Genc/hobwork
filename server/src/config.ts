@@ -51,6 +51,8 @@ export type Config = {
   // Team ID and bundle ID of the app that may open NFC tag URLs (universal links).
   appleAppId: string
   hobAppIdPrefix?: string
+  // Each hob app's App Store Connect app ID, for its TestFlight link on the hob's page.
+  hobAppTestflight: Record<string, string>
   // Reverse proxies whose X-Forwarded-For header names the client.
   trustedProxies: TrustedProxies
   // The AI models hobs get unless people or agents choose others.
@@ -174,6 +176,21 @@ function loadHobAppIdPrefix(env: NodeJS.ProcessEnv, appleAppId: string): string 
   return value
 }
 
+// HOBWORK_HOB_APP_TESTFLIGHT: the hobs whose own app is on TestFlight, as hob=App Store
+// Connect app ID pairs separated by commas, like `spools=1234567890,burner=2345678901`.
+// The hob's page links to the app in TestFlight, which opens it for invited testers.
+function loadHobAppTestflight(env: NodeJS.ProcessEnv): Record<string, string> {
+  const apps: Record<string, string> = {}
+  for (const entry of (env.HOBWORK_HOB_APP_TESTFLIGHT ?? '').split(',')) {
+    const pair = entry.trim()
+    if (!pair) continue
+    const match = /^([a-z0-9][a-z0-9-]*)=(\d{6,})$/.exec(pair)
+    if (!match) throw new Error(`HOBWORK_HOB_APP_TESTFLIGHT must be hob=app ID pairs like spools=1234567890, got "${pair}"`)
+    apps[match[1]!] = match[2]!
+  }
+  return apps
+}
+
 function loadAppleAppId(env: NodeJS.ProcessEnv): string {
   const value = env.HOBWORK_APPLE_APP_ID || DEFAULT_APPLE_APP_ID
   if (!/^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$/.test(value)) {
@@ -267,6 +284,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     backup: loadBackupConfig(env),
     appleAppId,
     ...(hobAppIdPrefix ? { hobAppIdPrefix } : {}),
+    hobAppTestflight: loadHobAppTestflight(env),
     trustedProxies: parseTrustedProxies(env.HOBWORK_TRUSTED_PROXIES),
     aiModels: loadAiModels(env),
     push: loadPush(env, dataDir),

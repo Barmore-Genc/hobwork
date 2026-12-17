@@ -63,6 +63,20 @@ just upload                # archive a release build and upload it to App Store 
 
 `upload` (alias `testflight`) signs with the Apple account signed in to Xcode and uploads to the Hobwork app record on App Store Connect. The build number is the UTC time of the build, so every upload is higher than the last.
 
+### TestFlight
+
+With an App Store Connect API key, `upload` signs in with the key instead of the Apple account in Xcode, so it works when Xcode's sign-in has expired. It then waits until App Store Connect has processed the build (`scripts/testflight.swift`, up to 45 minutes) and sets the build's What to Test notes. Groups with access to all builds get the build on their own.
+
+Make a key with the App Manager role in App Store Connect (Users and Access, Integrations, App Store Connect API), keep the `.p8` file outside the repo, and put this in `apple/.env`, which git ignores:
+
+```sh
+ASC_KEY_ID=ABC123DEFG
+ASC_ISSUER_ID=00000000-0000-0000-0000-000000000000
+ASC_PRIVATE_KEY_PATH=/path/to/AuthKey_ABC123DEFG.p8
+```
+
+The notes are the last five commits that touched `apple/`, or set them yourself: `NOTES="Fixed the share sheet" just upload`. Without `.env`, `upload` works as before and stops after the upload.
+
 On a device the first build needs the team's signing: open the project in Xcode once, or pass `-allowProvisioningUpdates` (the `install-device` recipe does). Automatic signing adds the capabilities from the entitlements files to the App IDs `dev.bgenc.hobwork`, `dev.bgenc.hobwork.NotificationService`, `dev.bgenc.hobwork.Widgets` and `dev.bgenc.hobwork.Share`, and registers the app group `group.dev.bgenc.hobwork`, as long as an Apple account of team 63QQLP356Q is signed in to Xcode. If it can't, enable them in the developer portal (Certificates, Identifiers & Profiles): App Groups with `group.dev.bgenc.hobwork` on all four App IDs, HealthKit (with background delivery) and NFC Tag Reading on the app, HealthKit on the notification service extension, and Associated Domains on the app when `HOBWORK_APPLINKS_HOST` is set.
 
 ### macOS

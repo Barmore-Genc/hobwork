@@ -122,29 +122,29 @@ struct HobAppView: View {
     }
 }
 
-/// Until the hob's page has drawn: its icon on its background, like the launch screen it
-/// follows, so opening the app never flashes white.
+/// Until the hob's page has drawn: the hob's background, like the launch screen before it,
+/// so opening the app never flashes white. A spinner shows only when the page is slow, so a
+/// quick load goes from the launch screen straight to the page.
 struct HobLoadingView: View {
     let name: String
+    @State private var slow = false
 
     var body: some View {
         ZStack {
-            // The size and place the launch screen shows it at (the middle of the screen), so
-            // one follows the other without a jump.
-            Image("LaunchIcon")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 96, height: 96)
-                .accessibilityHidden(true)
-            ProgressView()
-                .tint(.white)
-                .controlSize(.large)
-                .accessibilityLabel("Opening \(name)")
-                .offset(y: 96)
+            Color("LaunchBackground")
+            if slow {
+                ProgressView()
+                    .tint(.white)
+                    .controlSize(.large)
+                    .accessibilityLabel("Opening \(name)")
+                    .transition(.opacity)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color("LaunchBackground"))
         .ignoresSafeArea()
+        .task {
+            try? await Task.sleep(for: .milliseconds(600))
+            withAnimation(.easeIn(duration: 0.2)) { slow = true }
+        }
     }
 }
 

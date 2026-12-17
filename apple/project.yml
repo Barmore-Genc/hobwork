@@ -200,10 +200,12 @@ targets:
         CFBundleDisplayName: $(HOB_APP_NAME)
         ITSAppUsesNonExemptEncryption: false
         HobworkHob: $(HOB_APP_HOB)
-        # The hob's background while the app starts (`just hob-app` makes it), after iOS's own
-        # zoom from the home screen icon.
+        # The hob's icon on its background while the app starts (`just hob-app` makes both),
+        # the same as the loading view after it, as Apple's launch screen guidance asks.
         UILaunchScreen:
           UIColorName: LaunchBackground
+          UIImageName: LaunchIcon
+          UIImageRespectsSafeAreaInsets: false
         # Renewals and withdrawn notifications come as background pushes.
         UIBackgroundModes: [remote-notification]
         NSAppTransportSecurity:

@@ -90,9 +90,10 @@ HOB_APP_LINKS_HOST=spools.apps.<host>
 HOB_APP_BACKGROUND=#050b14   # optional: the page's background, shown while the app starts
 ```
 
-and its icon as `hob-apps/spools.png` (1024x1024). The app starts on `HOB_APP_BACKGROUND` and
-keeps it until the page has loaded, so it never flashes white; a spinner shows only when the
-page takes more than a moment. iOS keeps an app's old launch screen until the phone restarts.
+and its icon as `hob-apps/spools.png` (1024x1024). The app starts on its icon over
+`HOB_APP_BACKGROUND`, and the loading view after the launch screen shows the same icon in the
+same place until the page has loaded, then fades out; a spinner shows only when the page takes
+more than a moment. iOS keeps an app's old launch screen until the phone restarts.
 Always build with `just hob-app`: it puts the hob's icon in the shared asset catalog first. Then:
 
 ```sh

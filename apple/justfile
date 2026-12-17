@@ -118,11 +118,8 @@ hob-app hob name="": generate
         [ -n "${!key:-}" ] || { echo "$settings has no $key." >&2; exit 1; }
     done
     cp "$icon" HobApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png
-    # The launch screen and the loading view show the icon on the hob's own background, so
-    # there is no white flash before the page draws.
-    # 288 pixels at 3x: the launch screen shows it at its own size, 96 points, the size the
-    # loading view after it uses.
-    sips -Z 288 "$icon" --out HobApp/Assets.xcassets/LaunchIcon.imageset/LaunchIcon.png >/dev/null
+    # The launch screen and the loading view show the hob's own background, so there is no
+    # white flash before the page draws.
     background="${HOB_APP_BACKGROUND:-#050b14}"
     python3 scripts/hob-app-color.py "$background" > HobApp/Assets.xcassets/LaunchBackground.colorset/Contents.json
     derived="build/hob-apps/{{hob}}"

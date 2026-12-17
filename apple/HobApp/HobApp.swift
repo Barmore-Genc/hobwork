@@ -67,19 +67,51 @@ struct HobAppView: View {
         if let url = URL(string: "hobwork://") { openURL(url) }
     }
 
+    /// Laid out like the Pocket ID sign-in the hob pages use: logo, a serif title, one
+    /// light button, and a quiet link at the bottom, on the hob's dark background.
     private var signIn: some View {
-        ContentUnavailableView {
-            Label("Sign in with Hobwork first", systemImage: "link")
-        } description: {
-            Text("\(model.name) uses the Hobwork app's sign-in. Connect Hobwork to your host, then come back.")
-        } actions: {
-            Button("Open Hobwork") { openHobwork() }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-            Button("Check Again") { model.reload() }
-                .buttonStyle(.bordered)
-                .controlSize(.large)
+        VStack(spacing: 0) {
+            Spacer(minLength: 48)
+            Image("HobworkLogo")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 80, height: 80)
+                .clipShape(.rect(cornerRadius: 18, style: .continuous))
+                .accessibilityHidden(true)
+                .padding(.bottom, 28)
+            Text("Sign in to \(model.name)")
+                .font(.largeTitle.weight(.bold))
+                .fontDesign(.serif)
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 12)
+            Text("\(model.name) uses your Hobwork sign-in. Open Hobwork to connect this \(UIDevice.current.model), then come back.")
+                .font(.body)
+                .foregroundStyle(.white.opacity(0.65))
+                .multilineTextAlignment(.center)
+                .padding(.bottom, 36)
+            Button(action: openHobwork) {
+                Text("Open Hobwork")
+                    .font(.headline)
+                    .foregroundStyle(.black)
+                    .frame(maxWidth: 320, minHeight: 50)
+                    .background(.white.opacity(0.92), in: .capsule)
+            }
+            .buttonStyle(.plain)
+            Spacer(minLength: 48)
+            Button { model.reload() } label: {
+                Text("Signed in already? Check again")
+                    .font(.footnote)
+                    .foregroundStyle(.white.opacity(0.6))
+                    .frame(minWidth: 44, minHeight: 44)
+                    .padding(.horizontal, 12)
+                    .contentShape(.rect)
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, 8)
         }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: 520)
+        .frame(maxWidth: .infinity, minHeight: 0)
     }
 
     var body: some View {
@@ -89,6 +121,10 @@ struct HobAppView: View {
                 signIn
                 ScrollView { signIn }
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color("LaunchBackground"))
+            .foregroundStyle(.white)
+            .environment(\.colorScheme, .dark)
         } else {
             ZStack {
                 HobWebView(webView: model.web.webView)
@@ -122,29 +158,29 @@ struct HobAppView: View {
     }
 }
 
-/// Until the hob's page has drawn: its icon on its background, like the launch screen it
-/// follows, so opening the app never flashes white.
+/// Until the hob's page has drawn: the hob's background, like the launch screen before it,
+/// so opening the app never flashes white. A spinner shows only when the page is slow, so a
+/// quick load goes from the launch screen straight to the page.
 struct HobLoadingView: View {
     let name: String
+    @State private var slow = false
 
     var body: some View {
         ZStack {
-            // The size and place the launch screen shows it at (the middle of the screen), so
-            // one follows the other without a jump.
-            Image("LaunchIcon")
-                .resizable()
-                .scaledToFit()
-                .frame(width: 96, height: 96)
-                .accessibilityHidden(true)
-            ProgressView()
-                .tint(.white)
-                .controlSize(.large)
-                .accessibilityLabel("Opening \(name)")
-                .offset(y: 96)
+            Color("LaunchBackground")
+            if slow {
+                ProgressView()
+                    .tint(.white)
+                    .controlSize(.large)
+                    .accessibilityLabel("Opening \(name)")
+                    .transition(.opacity)
+            }
         }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color("LaunchBackground"))
         .ignoresSafeArea()
+        .task {
+            try? await Task.sleep(for: .milliseconds(600))
+            withAnimation(.easeIn(duration: 0.2)) { slow = true }
+        }
     }
 }
 

@@ -164,6 +164,63 @@ targets:
               -c "Add $key:NSExceptionAllowsInsecureHTTPLoads bool true" "$plist"
           done
 
+  # One hob as an app of its own (see HobApp/HobApp.swift and `just hob-app`). Every hob app
+  # is this target built with the HOB_APP_* settings from `hob-apps/<hob>.env`.
+  HobApp:
+    type: application
+    supportedDestinations: [iOS]
+    sources:
+      - path: HobApp
+      # The Hobwork app's code without its app, screens, socket-driven Siri and Shortcuts
+      # actions, and widgets, which belong to the Hobwork app alone.
+      - path: Hobwork
+        excludes:
+          - App
+          - Views
+          - Driver
+          - Resources
+          - "*.entitlements"
+          - Info.plist
+          - Capabilities/NFC/NFCIntents.swift
+          - Alarms/AlarmControlIntent.swift
+          - Shared/Hobs/HobIntents.swift
+          - Shared/Hobs/HobEntities.swift
+          - Shared/Hobs/SiriPhrases.swift
+          - Alarms/AlarmsView.swift
+          - Capabilities/EventSender.swift
+          - Capabilities/Focus/HobworkFocusFilter.swift
+      - path: Hobwork/Views/DeviceModel.swift
+    info:
+      path: HobApp/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDisplayName: $(HOB_APP_NAME)
+        ITSAppUsesNonExemptEncryption: false
+        HobworkHob: $(HOB_APP_HOB)
+        NSAppTransportSecurity:
+          NSAllowsLocalNetworking: true
+        NFCReaderUsageDescription: $(HOB_APP_NAME) reads and writes NFC tags when you ask it to.
+        NSCameraUsageDescription: $(HOB_APP_NAME) scans barcodes and takes photos when you ask it to.
+        com.apple.developer.nfc.readersession.iso7816.select-identifiers: [D2760000850101]
+    settings:
+      base:
+        # Filled in by `just hob-app` from hob-apps/<hob>.env.
+        HOB_APP_HOB: ""
+        HOB_APP_NAME: Hob
+        HOB_APP_BUNDLE_ID: dev.bgenc.hob.app
+        HOB_APP_LINKS_HOST: ""
+        PRODUCT_BUNDLE_IDENTIFIER: $(HOB_APP_BUNDLE_ID)
+        PRODUCT_NAME: HobApp
+        CODE_SIGN_ENTITLEMENTS: HobApp/HobApp.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.productivity
+        INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
+        INFOPLIST_KEY_UILaunchScreen_Generation: YES
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
   HobworkNotificationService:
     type: app-extension
     supportedDestinations: [iOS, macOS]
@@ -318,6 +375,10 @@ targets:
           SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HOBWORK_DRIVER
 
 schemes:
+  HobApp:
+    build:
+      targets:
+        HobApp: all
   Hobwork:
     build:
       targets:

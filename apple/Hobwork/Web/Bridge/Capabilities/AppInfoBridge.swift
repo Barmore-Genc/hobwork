@@ -19,11 +19,19 @@ final class AppInfoBridge: BridgeCapability {
         self.person = person
     }
 
+    /// `0.1.0 (202612170000)`, from the running app's Info.plist (the Hobwork app or a hob app).
+    nonisolated static var appVersion: String {
+        let info = Bundle.main.infoDictionary
+        let version = info?["CFBundleShortVersionString"] as? String ?? "0"
+        let build = info?["CFBundleVersion"] as? String ?? "0"
+        return "\(version) (\(build))"
+    }
+
     func call(_ method: String, args: JSONValue, context: BridgeContext) async throws -> JSONValue {
         let person = await person()
         return .object([
             "platform": .string(Hello.platform),
-            "appVersion": .string(AppModel.appVersion),
+            "appVersion": .string(Self.appVersion),
             "bridgeVersion": .number(Double(BridgeRouter.version)),
             "hob": .string(context.origin.hob),
             "branch": context.origin.branch.map(JSONValue.string) ?? .null,

@@ -60,14 +60,24 @@ final class WebController: NSObject {
         })
     }
 
-    func configure(host: URL, requestWebSession: @escaping (String) async throws -> URL, onUnauthorized: @escaping () -> Void) {
+    /// `home` is where the web view starts and `goHome` returns: the Hobwork web UI, or one
+    /// hob (`/p/<hob>/`) in a hob app.
+    func configure(
+        host: URL,
+        home: String = "/",
+        requestWebSession: @escaping (String) async throws -> URL,
+        onUnauthorized: @escaping () -> Void
+    ) {
         policy = LinkPolicy(host: host)
         bridge.configure(policy: policy)
         self.requestWebSession = requestWebSession
         self.onUnauthorized = onUnauthorized
+        self.home = home
         signInAttempts = 0
-        startOpening("/")
+        startOpening(home)
     }
+
+    @ObservationIgnored private var home = "/"
 
     /// Opens a Hobwork path, a project app or an outside link from a notification.
     func open(link: String) {
@@ -106,7 +116,7 @@ final class WebController: NSObject {
     #endif
 
     func goHome() {
-        startOpening("/")
+        startOpening(home)
     }
 
     func goBack() {

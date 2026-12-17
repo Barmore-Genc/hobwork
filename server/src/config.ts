@@ -50,6 +50,7 @@ export type Config = {
   backup?: BackupConfig
   // Team ID and bundle ID of the app that may open NFC tag URLs (universal links).
   appleAppId: string
+  hobAppIdPrefix?: string
   // Reverse proxies whose X-Forwarded-For header names the client.
   trustedProxies: TrustedProxies
   // The AI models hobs get unless people or agents choose others.
@@ -159,6 +160,20 @@ function loadOidc(env: NodeJS.ProcessEnv): OidcConfig | undefined {
 
 export const DEFAULT_APPLE_APP_ID = '63QQLP356Q.dev.bgenc.hobwork'
 
+export const DEFAULT_HOB_APP_ID_PREFIX = '63QQLP356Q.dev.bgenc.hob.'
+
+// Each hob's own iPhone app, built from `apple/HobApp` with the bundle ID
+// <prefix after the team ID><hob>. Set it empty to turn hob apps off; with
+// another HOBWORK_APPLE_APP_ID it is off unless set.
+function loadHobAppIdPrefix(env: NodeJS.ProcessEnv, appleAppId: string): string | undefined {
+  const value = env.HOBWORK_HOB_APP_ID_PREFIX ?? (appleAppId === DEFAULT_APPLE_APP_ID ? DEFAULT_HOB_APP_ID_PREFIX : '')
+  if (value === '') return undefined
+  if (!/^[A-Z0-9]{10}\.[A-Za-z0-9.-]+\.$/.test(value)) {
+    throw new Error(`HOBWORK_HOB_APP_ID_PREFIX must be <team ID>.<bundle ID start>., like ${DEFAULT_HOB_APP_ID_PREFIX}, got "${value}"`)
+  }
+  return value
+}
+
 function loadAppleAppId(env: NodeJS.ProcessEnv): string {
   const value = env.HOBWORK_APPLE_APP_ID || DEFAULT_APPLE_APP_ID
   if (!/^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$/.test(value)) {
@@ -225,6 +240,8 @@ function loadPush(env: NodeJS.ProcessEnv, dataDir: string): PushConfig | undefin
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const port = loadPort('HOBWORK_PORT', env.HOBWORK_PORT, 7420)
+  const appleAppId = loadAppleAppId(env)
+  const hobAppIdPrefix = loadHobAppIdPrefix(env, appleAppId)
   const idleMinutes = Number(env.HOBWORK_WORKSPACE_IDLE_MINUTES ?? 30)
   if (!(idleMinutes > 0)) {
     throw new Error(
@@ -248,7 +265,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     sshPort: env.HOBWORK_SSH_PORT === 'off' ? undefined : loadPort('HOBWORK_SSH_PORT', env.HOBWORK_SSH_PORT, 2222),
     ...(env.HOBWORK_SECRET_KEY ? { secretKey: env.HOBWORK_SECRET_KEY } : {}),
     backup: loadBackupConfig(env),
-    appleAppId: loadAppleAppId(env),
+    appleAppId,
+    ...(hobAppIdPrefix ? { hobAppIdPrefix } : {}),
     trustedProxies: parseTrustedProxies(env.HOBWORK_TRUSTED_PROXIES),
     aiModels: loadAiModels(env),
     push: loadPush(env, dataDir),

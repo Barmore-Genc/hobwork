@@ -273,31 +273,39 @@ export function createWebSessionLink(
   deviceId: number,
   returnTo: string,
   now = Date.now(),
+  client?: string,
 ): string {
   db.prepare('DELETE FROM device_sign_in_links WHERE expires_at <= ?').run(iso(now))
   const token = randomBytes(32).toString('base64url')
-  db.prepare('INSERT INTO device_sign_in_links (token_hash, device_id, return_to, expires_at) VALUES (?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO device_sign_in_links (token_hash, device_id, return_to, expires_at, client) VALUES (?, ?, ?, ?, ?)').run(
     hashSecret(token),
     deviceId,
     returnTo,
     iso(now + WEB_SESSION_LINK_TTL_MS),
+    client ?? null,
   )
   return `${publicUrl}${DEVICE_LINK_PATH}?token=${token}`
 }
 
 export const DEVICE_LINK_PATH = '/auth/device'
 
+// The `app` a hob app sends with its web-session request: the hob it shows.
+export function isClientName(value: unknown): value is string {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{0,62}$/.test(value)
+}
+
 // Each link works once, and only while its device is not revoked.
 export function redeemWebSessionLink(
   db: DatabaseSync,
   token: string,
   now = Date.now(),
-): { device: Device; returnTo: string } | undefined {
+): { device: Device; returnTo: string; client?: string } | undefined {
   const row = db
-    .prepare('DELETE FROM device_sign_in_links WHERE token_hash = ? AND expires_at > ? RETURNING device_id, return_to')
+    .prepare('DELETE FROM device_sign_in_links WHERE token_hash = ? AND expires_at > ? RETURNING device_id, return_to, client')
     .get(hashSecret(token), iso(now))
   const device = row && getDevice(db, Number(row.device_id))
-  return device && { device, returnTo: String(row.return_to) }
+  if (!device) return undefined
+  return { device, returnTo: String(row.return_to), ...(typeof row.client === 'string' ? { client: row.client } : {}) }
 }
 
 export const COMMAND_TTL_MS = 10 * 60 * 1000

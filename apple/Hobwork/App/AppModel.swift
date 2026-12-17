@@ -64,10 +64,7 @@ final class AppModel {
     #endif
 
     static var appVersion: String {
-        let info = Bundle.main.infoDictionary
-        let version = info?["CFBundleShortVersionString"] as? String ?? "0"
-        let build = info?["CFBundleVersion"] as? String ?? "0"
-        return "\(version) (\(build))"
+        AppInfoBridge.appVersion
     }
 
     init() {

@@ -52,6 +52,8 @@ export type WebOptions = {
   publicUrl: string
   // Team ID and bundle ID in /.well-known/apple-app-site-association.
   appleAppId?: string
+  // A hob's own iPhone app in the same file: this plus the hob's name.
+  hobAppIdPrefix?: string
   // Defaults to apps.<public host>.
   appsUrl?: string
   allowlist: Allowlist
@@ -207,6 +209,7 @@ export function createApp(
     runtime: options.runtime,
     devices,
     ...(web.appleAppId ? { appleAppId: web.appleAppId } : {}),
+    ...(web.hobAppIdPrefix ? { hobAppIdPrefix: web.hobAppIdPrefix } : {}),
     serveTheme: createStaticRoutes({}),
   })
   const handleRuntime =

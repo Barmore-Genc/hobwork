@@ -22,6 +22,7 @@ import {
   deviceNameTaken,
   exchangePairingCode,
   freeDeviceName,
+  isClientName,
   isPlatform,
   isUserEvent,
   markDeviceActive,
@@ -246,8 +247,11 @@ export function createDeviceRoutes(options: {
     const body = req.headers['content-type'] ? await readJson(req) : {}
     const returnTo = safeReturnTo(isObject(body) ? body.returnTo : undefined, publicUrl)
     if (returnTo === undefined) throw new HttpError(400, 'returnTo must be a path on this Hobwork host, like /projects')
+    // A hob app names its hob, so its session lives next to the Hobwork app's.
+    const client = isObject(body) ? body.app : undefined
+    if (client !== undefined && !isClientName(client)) throw new HttpError(400, 'app must be the name of a hob, like spools')
     touchDevice(db, device.id)
-    json(res, 200, { url: createWebSessionLink(db, publicUrl, device.id, returnTo) })
+    json(res, 200, { url: createWebSessionLink(db, publicUrl, device.id, returnTo, Date.now(), client) })
   }
 
   async function push(req: IncomingMessage, res: ServerResponse) {
@@ -495,7 +499,7 @@ export function createDeviceRoutes(options: {
         redirect(res, '/login?error=link_expired')
         return true
       }
-      auth.signIn(res, used.user, { deviceId: used.deviceId })
+      auth.signIn(res, used.user, { deviceId: used.deviceId, ...(used.client === undefined ? {} : { client: used.client }) })
       redirect(res, used.returnTo)
       return true
     }
@@ -550,6 +554,6 @@ export function createDeviceRoutes(options: {
     if (!used) return undefined
     const user = getUser(db, used.device.userId)
     if (!user || !isAllowed(db, allowlist, user)) return undefined
-    return { user, deviceId: used.device.id, returnTo: used.returnTo }
+    return { user, deviceId: used.device.id, returnTo: used.returnTo, ...(used.client === undefined ? {} : { client: used.client }) }
   }
 }

@@ -59,9 +59,46 @@ just run                  # newest iPhone simulator
 just run "iPhone 17"      # a named one
 just run-device           # first connected iPhone, signed with team 63QQLP356Q
 just upload                # archive a release build and upload it to App Store Connect
+just hob-app spools       # one hob as its own app on a connected iPhone (see Hob apps)
 ```
 
 `upload` (alias `testflight`) signs with the Apple account signed in to Xcode and uploads to the Hobwork app record on App Store Connect. The build number is the UTC time of the build, so every upload is higher than the last.
+
+### Hob apps
+
+A hob can be its own iPhone app: its own icon on the home screen, its own entry in Settings
+and Battery, and links to the hob (tags, QR codes) open in it. The `HobApp` target is one app
+built once per hob. It shows `/p/<hob>/` in a web view with the same native bridge as the
+Hobwork app (NFC with hand-off, camera scanning, printing, sharing, clipboard, haptics, local
+notifications). It has no socket and no pushes of its own, so alarms, Live Activities, Apple
+Home and the hob's notifications stay with the Hobwork app.
+
+Sign in once: the app reads the Hobwork app's pairing from the Keychain group they share, and
+asks the host for its own web session (`app: <hob>`), so neither app signs the other out.
+Updates to the hob's pages need no new build; rebuild only for a change to `HobApp` or the
+bridge.
+
+Each hob's settings are kept out of the repo in `hob-apps/` (gitignored):
+
+```sh
+# hob-apps/spools.env
+HOB_APP_HOB=spools
+HOB_APP_NAME=Spools
+HOB_APP_BUNDLE_ID=dev.bgenc.hob.spools
+HOB_APP_LINKS_HOST=spools.apps.<host>
+```
+
+and its icon as `hob-apps/spools.png` (1024x1024). Then:
+
+```sh
+just hob-app spools                   # build, put on the first connected iPhone, open it
+just hob-app spools "Kaan's iPhone"   # a named one
+```
+
+It signs with the Apple account in Xcode, which makes the app ID on the first build. The bundle
+ID must be `<prefix><hob>` for links to open the app: the host lists that app first in the hob's
+association file (`HOBWORK_HOB_APP_ID_PREFIX`, `dev.bgenc.hob.` after the team ID by default). A
+build for a device runs for a year with a paid developer account; build again before then.
 
 ### TestFlight
 

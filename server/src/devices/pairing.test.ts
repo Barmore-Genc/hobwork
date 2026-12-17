@@ -252,6 +252,47 @@ test("the web view's session ends when the device is removed, and a new sign-in 
   expect(await who(cookie)).toMatchObject({ name: 'Kaan' })
 })
 
+test('a hob app on the device keeps its own web session next to the Hobwork app', async () => {
+  const device = await pairDevice(app.base, cookie)
+  const signIn = async (body: Record<string, unknown>) => {
+    const res = await fetch(`${app.base}/api/devices/web-session`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ returnTo: '/', ...body }),
+    })
+    expect(res.status).toBe(200)
+    const { url } = (await res.json()) as { url: string }
+    const open = await fetch(`${app.base}${url.slice(TEST_PUBLIC_URL.length)}`, { redirect: 'manual', headers: { 'sec-fetch-site': 'none' } })
+    return `hobwork_session=${/hobwork_session=([^;]+)/.exec(open.headers.get('set-cookie') ?? '')![1]}`
+  }
+  const who = async (sessionCookie: string) =>
+    ((await (await fetch(`${app.base}/api/session`, { headers: { cookie: sessionCookie } })).json()) as { user: unknown }).user
+
+  const hobwork = await signIn({})
+  const spools = await signIn({ app: 'spools' })
+  const burner = await signIn({ app: 'burner' })
+  // Each app signing in leaves the others signed in.
+  for (const session of [hobwork, spools, burner]) expect(await who(session)).toMatchObject({ name: 'Kaan' })
+
+  // A second sign-in of the same app replaces only that app's session.
+  const spoolsAgain = await signIn({ app: 'spools' })
+  expect(await who(spools)).toBeNull()
+  for (const session of [hobwork, spoolsAgain, burner]) expect(await who(session)).toMatchObject({ name: 'Kaan' })
+
+  for (const name of ['', 'Spools', '../x', 7, 'a'.repeat(64)]) {
+    const res = await fetch(`${app.base}/api/devices/web-session`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ returnTo: '/', app: name }),
+    })
+    expect(res.status, String(name)).toBe(400)
+  }
+
+  // Removing the device ends every app's session.
+  await fetch(`${app.base}/api/devices/${device.deviceId}/revoke`, { method: 'POST', headers: writeHeaders(cookie) })
+  for (const session of [hobwork, spoolsAgain, burner]) expect(await who(session)).toBeNull()
+})
+
 test('the sign-in link only works when the app opens it, not from another page', async () => {
   const device = await pairDevice(app.base, cookie)
   const link = createWebSessionLink(host.db, TEST_PUBLIC_URL, device.deviceId, '/').slice(TEST_PUBLIC_URL.length)

@@ -36,6 +36,8 @@ pub struct ApnsRequest {
     pub expiration: i64,
     pub collapse_id: Option<String>,
     pub payload: Vec<u8>,
+    /// The bundle ID of a hob's own app; `None` sends to the Hobwork app.
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -165,7 +167,10 @@ impl ApnsClient {
             .http()
             .post(url)
             .header("authorization", format!("bearer {}", self.token()))
-            .header("apns-topic", topic(&self.topic, request.push_type))
+            .header(
+                "apns-topic",
+                topic(request.app.as_deref().unwrap_or(&self.topic), request.push_type),
+            )
             .header("apns-push-type", push_type)
             .header("apns-priority", request.priority.to_string())
             .header("apns-expiration", request.expiration.to_string())
@@ -272,6 +277,7 @@ mod tests {
                 expiration: 0,
                 collapse_id: None,
                 payload: br#"{"aps":{}}"#.to_vec(),
+                app: None,
             })
             .await;
         assert!(

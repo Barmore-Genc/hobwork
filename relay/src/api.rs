@@ -50,6 +50,9 @@ pub struct State {
     pub limits: Limits,
     pub trusted_proxies: Vec<IpNet>,
     pub clock: Clock,
+    /// Bundle IDs of hobs' own apps start with this (`dev.bgenc.hob.`); `None` allows
+    /// the Hobwork app only.
+    pub app_prefix: Option<String>,
 }
 
 pub type AppState = Arc<State>;
@@ -298,6 +301,7 @@ async fn send_proof(
     registration_id: &str,
     token: &str,
     environment: Environment,
+    app: Option<&str>,
 ) -> Result<ApnsOutcome, ApiError> {
     let now = state.now();
     let pending = PendingToken {
@@ -317,6 +321,7 @@ async fn send_proof(
             expiration: now + PROOF_TTL,
             collapse_id: Some("hobwork-proof".into()),
             payload: payload::proof(&pending.nonce).to_string().into_bytes(),
+            app: app.map(str::to_owned),
         })
         .await;
     Ok(outcome)
@@ -377,7 +382,12 @@ async fn authorize(
         let client_data = format!("{method}\n{}\n{}", uri.path(), body_hash(body));
         let counter = state
             .verifier
-            .verify_assertion(&assertion, client_data.as_bytes(), &attest.public_key)
+            .verify_assertion(
+                &assertion,
+                client_data.as_bytes(),
+                &attest.public_key,
+                registration.app.as_deref(),
+            )
             .map_err(|err| api_error(StatusCode::UNAUTHORIZED, "bad_assertion", err.to_string()))?;
         if !state.store.advance_attest_counter(id, counter)? {
             return Err(api_error(
@@ -423,6 +433,25 @@ struct RegisterBody {
     #[serde(default, rename = "filtering")]
     _filtering: Option<IgnoredAny>,
     attestation: Option<AttestationBody>,
+    /// The bundle ID of a hob's own app; left out for the Hobwork app.
+    app: Option<String>,
+}
+
+/// A hob app's bundle ID: the prefix and a hob name (lowercase letters, digits and dashes).
+fn check_app(state: &State, app: Option<String>) -> Result<Option<String>, ApiError> {
+    let Some(app) = app else { return Ok(None) };
+    let hob = state.app_prefix.as_deref().and_then(|prefix| app.strip_prefix(prefix));
+    let valid = hob.is_some_and(|hob| {
+        (1..=63).contains(&hob.len())
+            && hob
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !hob.starts_with('-')
+    });
+    if !valid {
+        return Err(bad_request("app is not the bundle ID of a hob app this relay serves."));
+    }
+    Ok(Some(app))
 }
 
 async fn create_registration(AxumState(state): AxumState<AppState>, ClientIp(ip): ClientIp, body: Bytes) -> Response {
@@ -437,6 +466,7 @@ async fn register(state: &State, ip: IpAddr, body: &[u8], audit: &mut Audit) -> 
     }
     let body: RegisterBody = parse_json(body)?;
     let token = parse_token(&body.token)?;
+    let app = check_app(state, body.app)?;
     let now = state.now();
 
     let attest = match body.attestation {
@@ -458,6 +488,7 @@ async fn register(state: &State, ip: IpAddr, body: &[u8], audit: &mut Audit) -> 
                     &sha256(attestation.challenge.as_bytes()),
                     body.environment,
                     now,
+                    app.as_deref(),
                 )
                 .map_err(|err| api_error(StatusCode::BAD_REQUEST, "bad_attestation", err.to_string()))?;
             Some(AttestKey {
@@ -488,11 +519,19 @@ async fn register(state: &State, ip: IpAddr, body: &[u8], audit: &mut Audit) -> 
         attest,
         created_at: now,
         gone_at: None,
+        app,
     };
     state.store.create_registration(&registration, now)?;
     audit.registration_id = Some(registration.id.clone());
 
-    let outcome = send_proof(state, &registration.id, &token, body.environment).await?;
+    let outcome = send_proof(
+        state,
+        &registration.id,
+        &token,
+        body.environment,
+        registration.app.as_deref(),
+    )
+    .await?;
     audit.apns_status = outcome.status();
     if !matches!(outcome, ApnsOutcome::Sent { .. }) {
         state.store.delete_registration(&registration.id)?;
@@ -575,7 +614,7 @@ async fn update_registration(
         if !state.limits.ip_registration.check(&limit_key(ip)) || !state.limits.registration_proof.check(&id) {
             return Err(rate_limited());
         }
-        let outcome = send_proof(&state, &id, &token, update.environment).await?;
+        let outcome = send_proof(&state, &id, &token, update.environment, registration.app.as_deref()).await?;
         audit.apns_status = outcome.status();
         if !matches!(outcome, ApnsOutcome::Sent { .. }) {
             state.store.set_pending_token(&id, None)?;
@@ -630,7 +669,14 @@ async fn resend_proof(
         if !state.limits.ip_registration.check(&limit_key(ip)) || !state.limits.registration_proof.check(&id) {
             return Err(rate_limited());
         }
-        let outcome = send_proof(&state, &id, &pending.token, pending.environment).await?;
+        let outcome = send_proof(
+            &state,
+            &id,
+            &pending.token,
+            pending.environment,
+            registration.app.as_deref(),
+        )
+        .await?;
         audit.apns_status = outcome.status();
         if !matches!(outcome, ApnsOutcome::Sent { .. }) {
             return Err(proof_failure(&outcome));
@@ -1161,6 +1207,7 @@ async fn send_push(
             expiration,
             collapse_id: request.collapse_id,
             payload: payload.into_bytes(),
+            app: registration.app.clone(),
         })
         .await;
     audit.apns_status = outcome.status();

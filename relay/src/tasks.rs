@@ -52,6 +52,7 @@ pub async fn send_renewals(state: &State) -> Result<()> {
                 expiration: now + DAY,
                 collapse_id: Some("hobwork-renewal".into()),
                 payload: payload::renewal(&grant_ids).to_string().into_bytes(),
+                app: registration.app,
             })
             .await;
         if outcome.token_gone() {

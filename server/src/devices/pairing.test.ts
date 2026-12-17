@@ -4,6 +4,7 @@ import { createTestHost } from '../test-host.ts'
 import { createProject } from '../projects.ts'
 import { appSessionCookie, signedIn, startTestApp, TEST_PUBLIC_URL, writeHeaders } from '../test-web.ts'
 import {
+  appPush,
   createPairingCode,
   createWebSessionLink,
   exchangePairingCode,
@@ -337,6 +338,27 @@ test('the app updates its push grant while disconnected', async () => {
   expect((await put({ token: 'abcdef0123456789abcdef', environment: 'sandbox' })).status).toBe(400)
   expect((await put({ grant: null })).status).toBe(204)
   expect(verifyDeviceToken(host.db, device.token)?.push).toBeNull()
+})
+
+test("a hob's own app sends its grant with its hob, and reads the host's push keys", async () => {
+  const device = await pairDevice(app.base, cookie)
+  const headers = { authorization: `Bearer ${device.token}`, 'content-type': 'application/json' }
+  const put = (body: unknown) => fetch(`${app.base}/api/devices/push`, { method: 'PUT', headers, body: JSON.stringify(body) })
+  const push = { grant: 'R3JhbnQtZm9yLXRoZS1hcHA', key: 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=' }
+
+  expect((await put({ ...push, app: 'spools' })).status).toBe(204)
+  expect(appPush(host.db, device.deviceId, 'spools')).toEqual(push)
+  // The Hobwork app's own grant is untouched.
+  expect(verifyDeviceToken(host.db, device.token)?.push).toBeNull()
+  expect((await put({ ...push, app: 'Spools' })).status).toBe(400)
+  expect((await put({ grant: null, app: 'spools' })).status).toBe(204)
+  expect(appPush(host.db, device.deviceId, 'spools')).toBeUndefined()
+
+  const keys = await fetch(`${app.base}/api/devices/push`, { headers })
+  expect(keys.status).toBe(200)
+  // This test host sends no pushes.
+  expect(await keys.json()).toEqual({ push: null })
+  expect((await fetch(`${app.base}/api/devices/push`, { headers: { authorization: 'Bearer hwd_wrong' } })).status).toBe(401)
 })
 
 test('a push grant belongs to one device, and removing the device forgets it', async () => {

@@ -13,6 +13,8 @@ pub struct Config {
     pub apns_topic: String,
     pub app_id: String,
     pub trusted_proxies: Vec<IpNet>,
+    /// Bundle IDs of hobs' own apps start with this; `None` (`off`) serves the Hobwork app only.
+    pub app_prefix: Option<String>,
 }
 
 fn var(name: &str) -> Option<String> {
@@ -54,6 +56,14 @@ impl Config {
             apns_team_id,
             apns_topic,
             trusted_proxies: parse_proxies(&var("HOBWORK_RELAY_TRUSTED_PROXIES").unwrap_or_default())?,
+            app_prefix: match var("HOBWORK_RELAY_APP_PREFIX").as_deref() {
+                Some("off") => None,
+                Some(prefix) if prefix.ends_with('.') => Some(prefix.to_owned()),
+                Some(prefix) => {
+                    bail!("HOBWORK_RELAY_APP_PREFIX must end with a dot, like dev.bgenc.hob., got {prefix}")
+                }
+                None => Some("dev.bgenc.hob.".into()),
+            },
         })
     }
 }

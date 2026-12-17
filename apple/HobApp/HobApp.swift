@@ -7,13 +7,15 @@ import WebKit
 /// and nothing of Hobwork's, and uses the device the Hobwork app paired: the credentials
 /// are in the app group's Keychain group, so there is nothing to sign in to here.
 ///
-/// It has no socket and no pushes of its own: commands, notifications, alarms and Live
-/// Activities stay with the Hobwork app. Which hob it shows comes from `HobworkHob` in its
-/// Info.plist (see `HobApp.yml` and `just hob-app`).
+/// The hob's notifications come here through the push relay, with its own extension to open
+/// them. It has no socket: commands, alarms and Live Activities stay with the Hobwork app.
+/// Which hob it shows comes from `HobworkHob` in its Info.plist (see `just hob-app`).
 @main
 struct HobApp: App {
-    @State private var model = HobAppModel()
+    @UIApplicationDelegateAdaptor private var delegate: HobAppDelegate
     @Environment(\.scenePhase) private var scenePhase
+
+    private var model: HobAppModel { delegate.model }
 
     var body: some Scene {
         WindowGroup {
@@ -27,6 +29,33 @@ struct HobApp: App {
             if phase == .active { model.sceneBecameActive() }
         }
     }
+}
+
+/// Push tokens and background pushes arrive at the app delegate.
+@MainActor
+final class HobAppDelegate: NSObject, UIApplicationDelegate {
+    let model = HobAppModel()
+
+    func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
+        model.didRegisterForPush(token: deviceToken)
+    }
+
+    func application(
+        _ application: UIApplication,
+        didReceiveRemoteNotification userInfo: [AnyHashable: Any],
+        fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
+    ) {
+        let info = UncheckedUserInfo(userInfo)
+        Notifier.complete(MainCompletion(completionHandler), with: .newData) {
+            await self.model.didReceiveBackgroundPush(info.value)
+        }
+    }
+}
+
+/// Push payloads are property lists, which the system hands over as non-Sendable dictionaries.
+private struct UncheckedUserInfo: @unchecked Sendable {
+    let value: [AnyHashable: Any]
+    init(_ value: [AnyHashable: Any]) { self.value = value }
 }
 
 struct HobAppView: View {

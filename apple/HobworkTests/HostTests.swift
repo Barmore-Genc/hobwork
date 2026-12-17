@@ -77,6 +77,16 @@ struct HostRequestTests {
         #expect(try body(request) == .object(["returnTo": .string("/p/spools/"), "app": .string("spools")]))
     }
 
+    /// A hob app's grant names its hob, so the host sends that hob's notifications to it.
+    @Test func aHobAppSendsItsOwnPushGrant() throws {
+        var spools = api
+        spools.client = "spools"
+        let set = spools.pushRequest(HostPushGrant(grant: "g1", key: "a2V5"))
+        #expect(try body(set) == .object(["grant": .string("g1"), "key": .string("a2V5"), "app": .string("spools")]))
+        #expect(try body(spools.pushRequest(nil)) == .object(["grant": .null, "app": .string("spools")]))
+        #expect(spools.request(method: "GET", path: "api/devices/push").url?.path == "/api/devices/push")
+    }
+
     @Test func updatesAndClearsThePushGrant() throws {
         let set = api.pushRequest(HostPushGrant(grant: "g1", key: "a2V5"))
         #expect(set.httpMethod == "PUT")

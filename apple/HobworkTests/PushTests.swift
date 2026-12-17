@@ -295,6 +295,31 @@ struct RelayClientTests {
         """#))
     }
 
+    /// A hob app registers as itself, so the relay pushes to its topic.
+    @Test func aHobAppRegistersWithItsBundleID() async throws {
+        let transport = RecordingTransport()
+        transport.answer = .object(["id": .string("reg1"), "secret": .string("s3cret"), "status": .string("pending")])
+        var relay = RelayClient(transport: transport)
+        relay.app = "dev.bgenc.hob.spools"
+        _ = try await relay.register(token: "abcd", environment: .sandbox, attestation: nil)
+        let request = try #require(transport.requests.first)
+        #expect(try body(request) == json(#"""
+        {"token":"abcd","environment":"sandbox","app":"dev.bgenc.hob.spools"}
+        """#))
+    }
+
+    /// A hob app keeps its push state apart from the Hobwork app's in the shared app group.
+    @Test func aHobAppKeepsItsPushStateUnderItsOwnNames() {
+        #expect(PushSpace.hob(info: ["HobworkHob": "spools"]) == "spools")
+        #expect(PushSpace.hob(info: ["HobworkHob": ""]) == nil)
+        #expect(PushSpace.hob(info: [:]) == nil)
+        #expect(PushSpace.name("relay-proof.json", hob: "spools") == "hob-spools-relay-proof.json")
+        #expect(PushSpace.name("relay-proof.json", hob: nil) == "relay-proof.json")
+        // The Hobwork app (and these tests) keep the names they always had.
+        #expect(PushSpace.hob == nil)
+        #expect(PushSpace.relayApp == nil)
+    }
+
     @Test func sendsTheSecretWithoutAssertionWhenUnattested() async throws {
         let transport = RecordingTransport()
         transport.answer = .object(["id": .string("g1"), "expiresAt": .number(1_793_433_600)])

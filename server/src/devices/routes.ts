@@ -31,6 +31,7 @@ import {
   pairedUniversalLink,
   redeemWebSessionLink,
   renameDevice,
+  setAppPush,
   setPush,
   touchDevice,
   type Device,
@@ -259,8 +260,18 @@ export function createDeviceRoutes(options: {
     const body = await readJson(req)
     const value = isObject(body) && body.grant === null ? null : parsePush(body)
     if (value === undefined) throw new HttpError(400, 'Send { grant, key } with the relay grant ID and a base64 X25519 key, or { grant: null }')
-    setPush(db, device.id, value)
+    // A hob's own app names its hob and gets that hob's notifications.
+    const app = isObject(body) ? body.app : undefined
+    if (app !== undefined && !isClientName(app)) throw new HttpError(400, 'app must be the name of a hob, like spools')
+    if (app === undefined) setPush(db, device.id, value)
+    else setAppPush(db, device.id, app, value)
     res.writeHead(204).end()
+  }
+
+  // The host's push keys for a hob's own app, which has no socket to get them on.
+  async function pushKeys(req: IncomingMessage, res: ServerResponse) {
+    requireDevice(req)
+    json(res, 200, { push: devices.pushInfo() })
   }
 
   async function events(req: IncomingMessage, res: ServerResponse) {
@@ -444,7 +455,7 @@ export function createDeviceRoutes(options: {
   const endpoints: Record<string, Record<string, Handle>> = {
     [TOKEN_PATH]: { POST: token },
     [WEB_SESSION_PATH]: { POST: webSession },
-    [PUSH_PATH]: { PUT: push },
+    [PUSH_PATH]: { PUT: push, GET: pushKeys },
     [EVENTS_PATH]: { POST: events },
     [RESULTS_PATH]: { POST: results },
     [SELF_PATH]: { GET: describeSelf, DELETE: removeSelf },

@@ -2,6 +2,31 @@ import CryptoKit
 import Foundation
 import Security
 
+/// Which app's push state this process keeps. A hob's own app (`HobApp`) and its
+/// notification service extension name their hob in Info.plist (`HobworkHob`); they share
+/// the app group and Keychain group with the Hobwork app, so their relay registration,
+/// grants and files go under their own names.
+enum PushSpace {
+    /// The hob of a hob app, nil in the Hobwork app and its extensions.
+    static let hob: String? = hob(info: Bundle.main.infoDictionary)
+
+    static func hob(info: [String: Any]?) -> String? {
+        (info?["HobworkHob"] as? String).flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    /// `relay-proof.json`, or `hob-spools-relay-proof.json` in the Spools app.
+    static func name(_ base: String, hob: String? = PushSpace.hob) -> String {
+        hob.map { "hob-\($0)-\(base)" } ?? base
+    }
+
+    /// The bundle ID a hob app registers with the relay as, nil for the Hobwork app.
+    static var relayApp: String? {
+        guard hob != nil, let id = Bundle.main.bundleIdentifier else { return nil }
+        // The extension's ID is the app's with `.NotificationService` added.
+        return id.hasSuffix(".NotificationService") ? String(id.dropLast(".NotificationService".count)) : id
+    }
+}
+
 /// The push keys a host sends at pairing and after every `hello`.
 struct HostPushKeys: Codable, Equatable, Sendable {
     var relay: String
@@ -202,8 +227,8 @@ struct PushStore: Sendable {
 
     init() {
         self.init(
-            items: KeychainItems(service: "dev.bgenc.hobwork.push"),
-            openingKeysFile: SharedFile(name: "push-opening-keys.json", empty: [:])
+            items: KeychainItems(service: PushSpace.hob.map { "dev.bgenc.hobwork.push.hob.\($0)" } ?? "dev.bgenc.hobwork.push"),
+            openingKeysFile: SharedFile(name: PushSpace.name("push-opening-keys.json"), empty: [:])
         )
     }
 
@@ -283,7 +308,7 @@ struct ProofNotice: Codable, Equatable, Sendable {
 }
 
 enum ProofInbox {
-    static let file = SharedFile<ProofNotice?>(name: "relay-proof.json", empty: nil)
+    static let file = SharedFile<ProofNotice?>(name: PushSpace.name("relay-proof.json"), empty: nil)
 }
 
 /// IDs of notifications and commands this device already handled, so a push repeating
@@ -294,7 +319,7 @@ struct HandledPushLog: Sendable {
 
     let file: SharedFile<[String: Date]>
 
-    init(file: SharedFile<[String: Date]> = SharedFile(name: "handled-pushes.json", empty: [:])) {
+    init(file: SharedFile<[String: Date]> = SharedFile(name: PushSpace.name("handled-pushes.json"), empty: [:])) {
         self.file = file
     }
 

@@ -138,6 +138,15 @@ fn check_validity(cert: &Certificate, now: i64) -> Result<(), AttestError> {
 }
 
 impl Verifier {
+    /// The App Attest app ID of a hob's own app (`<team>.<bundle ID>`), with the team of
+    /// the Hobwork app's ID; `None` is the Hobwork app.
+    fn app_id_for(&self, app: Option<&str>) -> String {
+        match app {
+            Some(bundle) => format!("{}.{bundle}", self.app_id.split('.').next().unwrap_or_default()),
+            None => self.app_id.clone(),
+        }
+    }
+
     pub fn new(app_id: String, root_pem: &str) -> anyhow::Result<Self> {
         let root = Certificate::load_pem_chain(root_pem.as_bytes())?
             .into_iter()
@@ -155,6 +164,7 @@ impl Verifier {
         client_data_hash: &[u8; 32],
         environment: Environment,
         now: i64,
+        app: Option<&str>,
     ) -> Result<AttestedKey, AttestError> {
         let value: Value = ciborium::from_reader(object).or(err("attestation is not CBOR"))?;
         let map = value.as_map().ok_or(AttestError("attestation is not a map"))?;
@@ -209,7 +219,7 @@ impl Verifier {
         if auth_data.len() < 55 {
             return err("authData is too short");
         }
-        if auth_data[..32] != sha256(self.app_id.as_bytes()) {
+        if auth_data[..32] != sha256(self.app_id_for(app).as_bytes()) {
             return err("attestation is for another app");
         }
         if auth_data[33..37] != [0, 0, 0, 0] {
@@ -239,6 +249,7 @@ impl Verifier {
         assertion: &[u8],
         client_data: &[u8],
         public_key: &[u8],
+        app: Option<&str>,
     ) -> Result<u32, AttestError> {
         let value: Value = ciborium::from_reader(assertion).or(err("assertion is not CBOR"))?;
         let map = value.as_map().ok_or(AttestError("assertion is not a map"))?;
@@ -256,7 +267,7 @@ impl Verifier {
         use p256::ecdsa::signature::Verifier as _;
         key.verify(&nonce, &signature)
             .or(err("assertion signature does not verify"))?;
-        if auth_data[..32] != sha256(self.app_id.as_bytes()) {
+        if auth_data[..32] != sha256(self.app_id_for(app).as_bytes()) {
             return err("assertion is for another app");
         }
         Ok(u32::from_be_bytes([

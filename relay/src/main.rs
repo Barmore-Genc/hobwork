@@ -38,6 +38,7 @@ async fn main() -> Result<()> {
         verifier: Verifier::new(config.app_id, APPLE_ROOT_PEM)?,
         limits: Limits::default(),
         trusted_proxies: config.trusted_proxies,
+        app_prefix: config.app_prefix,
         clock: Arc::new(|| {
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)

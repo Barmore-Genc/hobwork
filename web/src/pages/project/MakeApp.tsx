@@ -4,7 +4,8 @@ import { inSafari, onIphoneOrIpad } from '../../iphone.ts'
 
 // Opens the steps for putting the hob on an iPhone's home screen as an app of its own, in Safari, which is
 // where they work. Only the Hobwork app can use NFC tags, so a hob with tags can have an icon that opens there.
-export function MakeApp({ hob, tags = false }: { hob: string; tags?: boolean }) {
+// A hob with its own app in TestFlight (`ownApp`) offers that instead of a home screen icon of its own.
+export function MakeApp({ hob, tags = false, ownApp = false }: { hob: string; tags?: boolean; ownApp?: boolean }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   if (!onIphoneOrIpad()) return null
@@ -22,7 +23,7 @@ export function MakeApp({ hob, tags = false }: { hob: string; tags?: boolean }) 
   }
 
   const choices = [
-    { opens: 'own', label: 'Make app' },
+    ...(ownApp ? [] : [{ opens: 'own', label: 'Make app' } as const]),
     ...(tags ? [{ opens: 'hobwork', label: 'Make app for tags' } as const] : []),
   ] as const
   return (
@@ -33,7 +34,7 @@ export function MakeApp({ hob, tags = false }: { hob: string; tags?: boolean }) 
           type="button"
           disabled={busy}
           onClick={() => void make(opens)}
-          className="inline-flex min-h-10 items-center rounded-md border border-border px-4 text-[0.95rem] font-semibold text-fg hover:bg-surface disabled:opacity-60"
+          className="inline-flex min-h-10 min-w-28 items-center justify-center rounded-md border border-border px-4 text-[0.95rem] font-semibold text-fg hover:bg-surface disabled:opacity-60"
         >
           {label}
         </button>

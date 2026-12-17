@@ -124,6 +124,17 @@ test('the Apple app ID for universal links has a default and must be <team ID>.<
   expect(() => loadConfig({ HOBWORK_HOB_APP_ID_PREFIX: 'ABCDE12345.example.hob' })).toThrow('<bundle ID start>.')
 })
 
+test('hob apps on TestFlight are hob=app ID pairs', () => {
+  expect(loadConfig({}).hobAppTestflight).toEqual({})
+  expect(loadConfig({ HOBWORK_HOB_APP_TESTFLIGHT: 'spools=1234567890, home-assistant=2345678901,' }).hobAppTestflight).toEqual({
+    spools: '1234567890',
+    'home-assistant': '2345678901',
+  })
+  for (const bad of ['spools', 'spools=abc', 'Spools=1234567890', 'spools=12']) {
+    expect(() => loadConfig({ HOBWORK_HOB_APP_TESTFLIGHT: bad })).toThrow('hob=app ID pairs')
+  }
+})
+
 test('AI models have defaults, and the environment picks others or turns decision models off', () => {
   expect(loadConfig({}).aiModels).toEqual({
     model: 'deepseek/deepseek-v4.1-flash',

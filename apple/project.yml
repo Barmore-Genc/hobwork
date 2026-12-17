@@ -189,6 +189,12 @@ targets:
           - Alarms/AlarmsView.swift
           - Capabilities/EventSender.swift
           - Capabilities/Focus/HobworkFocusFilter.swift
+          # Health and Apple Home stay in the Hobwork app, so the hob apps hold no code that
+          # reads them, and App Store Connect asks no purpose strings for them.
+          - Capabilities/Health
+          - Capabilities/HomeKit
+          - Capabilities/CapabilityStatus.swift
+          - Shared/Health
       - path: Hobwork/Views/DeviceModel.swift
     dependencies:
       - target: HobAppNotificationService
@@ -215,6 +221,8 @@ targets:
         com.apple.developer.nfc.readersession.iso7816.select-identifiers: [D2760000850101]
     settings:
       base:
+        # Code shared with Hobwork leaves out what only the Hobwork app does (Health).
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HOB_APP
         # Filled in by `just hob-app` from hob-apps/<hob>.env.
         HOB_APP_HOB: ""
         HOB_APP_NAME: Hob
@@ -245,6 +253,7 @@ targets:
           - Hobs
           - Share
           - LiveActivities
+          - Health
     info:
       path: HobApp/NotificationService-Info.plist
       properties:
@@ -263,6 +272,7 @@ targets:
         HOB_APP_BUNDLE_ID: dev.bgenc.hob.app
         PRODUCT_BUNDLE_IDENTIFIER: $(HOB_APP_BUNDLE_ID).NotificationService
         PRODUCT_NAME: HobAppNotificationService
+        SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HOB_APP
         INFOPLIST_KEY_CFBundleDisplayName: $(HOB_APP_NAME)
         CODE_SIGN_ENTITLEMENTS: HobApp/NotificationService.entitlements
         GENERATE_INFOPLIST_FILE: YES

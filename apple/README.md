@@ -118,8 +118,10 @@ on its own. Once per hob app:
    any SKU. The name must be unique on the whole App Store, so a plain word is often taken;
    the record's name only shows in TestFlight, and the home screen keeps `HOB_APP_NAME`.
    Apple's API cannot make app records, so this step is done on the website.
-3. `xcrun swift scripts/testflight-group.swift <bundle id>` gives it Hobwork's internal
-   testers in a group that gets every build.
+3. `xcrun swift scripts/testflight-group.swift <bundle id>` makes its internal group (named
+   like Hobwork's, getting every build). Apple's API refuses to add internal testers, so invite
+   them on the website once: the app's TestFlight tab, the group, Invite Testers. Only App
+   Store Connect users with access to the app are listed (Users and Access).
 
 Then, for each release:
 
@@ -128,7 +130,10 @@ just hob-upload spools                         # archive, upload, wait, set What
 NOTES="Faster tag scans" just hob-upload spools
 ```
 
-It needs the API key in `.env` (below). A TestFlight build is a Release build, so its pushes
+It needs the API key in `.env` (below). Before uploading it checks that the app links no
+Health or Home framework (`scripts/hob-app-frameworks.sh`): those stay in the Hobwork app, and
+App Store Connect rejects a build with that code and no purpose strings. If App Store Connect
+rejects a build anyway, the wait stops with its reasons. A TestFlight build is a Release build, so its pushes
 come from the production APNs service; a build from `just hob-app` keeps using the sandbox.
 
 ### TestFlight

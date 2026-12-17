@@ -1,5 +1,6 @@
-// Gives a hob app the same TestFlight testers as Hobwork: makes an internal group with
-// access to every build, named like Hobwork's ("Household"), and adds Hobwork's testers to it.
+// Gives a hob app the same TestFlight group as Hobwork: an internal group with access to every
+// build, named like Hobwork's ("Household"), and tries to add Hobwork's testers to it. Testers
+// it cannot add are named, to be invited on the website.
 // Run once per hob app, after its App Store Connect record exists. Running it again is safe.
 //
 //   xcrun swift scripts/testflight-group.swift <bundle id>
@@ -61,6 +62,16 @@ func call(_ method: String, _ path: String, body: [String: Any]? = nil) async ->
     return (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] ?? [:]
 }
 
+func send(_ method: String, _ path: String, body: [String: Any]) async -> (Int, Data) {
+    var request = URLRequest(url: URL(string: "https://api.appstoreconnect.apple.com" + path)!)
+    request.httpMethod = method
+    request.setValue("Bearer \(token())", forHTTPHeaderField: "Authorization")
+    request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+    request.httpBody = try! JSONSerialization.data(withJSONObject: body)
+    guard let (data, response) = try? await URLSession.shared.data(for: request) else { fail("\(method) \(path): no response") }
+    return ((response as! HTTPURLResponse).statusCode, data)
+}
+
 func items(_ response: [String: Any]) -> [[String: Any]] { response["data"] as? [[String: Any]] ?? [] }
 func attributes(_ item: [String: Any]) -> [String: Any] { item["attributes"] as? [String: Any] ?? [:] }
 
@@ -82,8 +93,7 @@ guard let source = await allBuildsGroup(await appID("dev.bgenc.hobwork")) else {
     fail("Hobwork has no internal group with access to all builds to copy")
 }
 let name = attributes(source)["name"] as? String ?? "Household"
-let testers = items(await call("GET", "/v1/betaGroups/\(source["id"]!)/betaTesters?fields[betaTesters]=firstName&limit=200"))
-    .map { ["type": "betaTesters", "id": $0["id"] as! String] }
+let testers = items(await call("GET", "/v1/betaGroups/\(source["id"]!)/betaTesters?fields[betaTesters]=firstName,lastName&limit=200"))
 
 let app = await appID(bundleID)
 var group = await allBuildsGroup(app)
@@ -95,7 +105,17 @@ if group == nil {
     print("Made the internal group \(name).")
 }
 guard let groupID = group?["id"] as? String else { fail("could not make the group") }
-if !testers.isEmpty {
-    _ = await call("POST", "/v1/betaGroups/\(groupID)/relationships/betaTesters", body: ["data": testers])
+// One at a time, so one refusal does not stop the rest. App Store Connect has refused every
+// internal tester through the API so far ("Tester(s) cannot be assigned"); the website works.
+var added = 0
+for tester in testers {
+    let who = [attributes(tester)["firstName"], attributes(tester)["lastName"]].compactMap { $0 as? String }.joined(separator: " ")
+    let (status, _) = await send("POST", "/v1/betaGroups/\(groupID)/relationships/betaTesters",
+                                 body: ["data": [["type": "betaTesters", "id": tester["id"] as! String]]])
+    if (200..<300).contains(status) {
+        added += 1
+    } else {
+        print("Could not add \(who) here: App Store Connect only lets internal testers join on its website (TestFlight, \(name), Invite Testers). Someone not listed there needs access to this app in Users and Access.")
+    }
 }
-print("\(bundleID): \(testers.count) testers in \(attributes(group!)["name"] as? String ?? name), with every build.")
+print("\(bundleID): \(added) of \(testers.count) testers in \(attributes(group!)["name"] as? String ?? name), with every build.")

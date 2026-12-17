@@ -165,6 +165,7 @@ hob-upload hob: generate
         HOB_APP_HOB="$HOB_APP_HOB" HOB_APP_NAME="$HOB_APP_NAME" \
         HOB_APP_BUNDLE_ID="$HOB_APP_BUNDLE_ID" HOB_APP_LINKS_HOST="$HOB_APP_LINKS_HOST" \
         CURRENT_PROJECT_VERSION="$build" archive
+    scripts/hob-app-frameworks.sh "$archive/Products/Applications/HobApp.app"
     xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist ExportOptions.plist \
         -exportPath "build/hob-apps/{{hob}}-export" -allowProvisioningUpdates "${auth[@]}"
     notes="${NOTES:-$(git log -5 --format='- %s' -- HobApp Hobwork/Shared)}"

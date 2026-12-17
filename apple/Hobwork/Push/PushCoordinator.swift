@@ -1,5 +1,10 @@
 import CryptoKit
 import Foundation
+import os
+
+/// Each step of push setup, in Console under the `push` category: a failed step otherwise
+/// leaves no trace until the next launch tries again.
+private let log = Logger(subsystem: "dev.bgenc.hobwork", category: "push")
 
 /// Keeps this device's relay registration and a grant per pairing: registers the APNs
 /// token (with App Attest where the device has it), answers the ownership proof, makes,
@@ -84,6 +89,7 @@ final class PushCoordinator {
     func refresh() -> Task<Void, Never> {
         enqueue {
             self.store.copyAllOpeningKeys()
+            await self.dropForeignRegistration()
             if self.store.registration()?.status != .active {
                 guard await self.register() else { return }
             }
@@ -128,6 +134,7 @@ final class PushCoordinator {
     /// Creates or updates the registration with the current token and waits for its proof.
     /// Returns whether it is active.
     private func register() async -> Bool {
+        await dropForeignRegistration()
         guard let token else { return store.registration()?.status == .active }
         if var registration = store.registration() {
             if registration.status == .active, registration.token == token.value, registration.environment == token.environment {
@@ -136,7 +143,9 @@ final class PushCoordinator {
             proofInbox.update { $0 = nil }
             do {
                 registration.status = try await relay.update(registration.auth, token: token.value, environment: token.environment)
+                log.notice("Sent the relay a new token, status \(registration.status.rawValue, privacy: .public)")
             } catch {
+                log.error("Sending the relay a new token failed: \(error, privacy: .public)")
                 guard isLost(error) else { return false }
                 await dropRegistration()
                 return await create(token.value, environment: token.environment)
@@ -161,6 +170,7 @@ final class PushCoordinator {
             } catch where SystemAppAttest.isUnsupported(error) {
                 attestation = nil
             } catch {
+                log.error("App Attest failed: \(error, privacy: .public)")
                 return false
             }
         }
@@ -171,19 +181,23 @@ final class PushCoordinator {
         } catch let error as RelayError where error.code == "bad_attestation" {
             // An attestation the relay cannot check, as some Macs may make, still leaves
             // a registration without one.
+            log.error("The relay refused the attestation, so the registration goes without one")
             guard let unattested = try? await relay.register(token: token, environment: environment, attestation: nil) else { return false }
             attestation = nil
             created = unattested
         } catch {
+            log.error("Relay registration failed: \(error, privacy: .public)")
             return false
         }
+        log.notice("Registered with the relay, status \(created.status.rawValue, privacy: .public)")
         let registration = StoredRelayRegistration(
             id: created.id,
             secret: created.secret,
             attestKeyId: attestation?.keyId,
             token: token,
             environment: environment,
-            status: created.status
+            status: created.status,
+            app: relay.app
         )
         do {
             try store.save(registration)
@@ -214,6 +228,7 @@ final class PushCoordinator {
                     }
                 }
                 if active {
+                    log.notice("The relay registration is active")
                     proofInbox.update { $0 = nil }
                     registration.status = .active
                     try? store.save(registration)
@@ -239,7 +254,17 @@ final class PushCoordinator {
             }
             do { try await sleep(timing.poll) } catch { return false }
         }
+        log.error("No proof push arrived, so the registration stays pending")
         return false
+    }
+
+    /// A registration made for another app, as a relay older than hob apps made for them,
+    /// pushes to that app: it goes, and the next registration is this app's own.
+    private func dropForeignRegistration() async {
+        guard let registration = store.registration(), registration.app != relay.app else { return }
+        log.notice("The relay registration is another app's, so this app registers again")
+        try? await relay.delete(registration.auth)
+        await dropRegistration()
     }
 
     /// The relay no longer knows the registration, or the App Attest key is gone: start over.
@@ -281,10 +306,14 @@ final class PushCoordinator {
     /// Makes a grant for every pairing without a current one and renews those that expire
     /// soon, comparing with what the relay has.
     private func reconcile(again: Bool = true) async {
-        guard let registration = store.registration(), registration.status == .active else { return }
+        guard let registration = store.registration(), registration.status == .active else {
+            log.notice("No active relay registration yet (\(self.store.registration()?.status.rawValue ?? "none", privacy: .public))")
+            return
+        }
         var known: [String: RelayGrantInfo]?
         do {
             let info = try await relay.registration(registration.auth)
+            log.notice("Relay registration \(info.status.rawValue, privacy: .public) with \(info.grants.count) grants, app \(registration.app ?? "Hobwork", privacy: .public)")
             if info.status == .gone {
                 await markGone()
                 if again, await register() { await reconcile(again: false) }
@@ -321,6 +350,7 @@ final class PushCoordinator {
         do {
             created = try await relay.createGrant(registration.auth, pairing: pairing.pairingId, publicKey: pairing.keys.signingKey)
         } catch {
+            log.error("Making a grant failed: \(error, privacy: .public)")
             if isGone(error) { await markGone() }
             if isLost(error) { await dropRegistration() }
             return false
@@ -331,6 +361,7 @@ final class PushCoordinator {
             signingKey: pairing.keys.signingKey
         )
         try? store.save(pairing)
+        log.notice("Made a grant for \(pairing.host.host() ?? "the host", privacy: .private)")
         // A new grant for the same pairing replaces the old one on the relay, but one for a
         // pairing ID it never saw would not.
         if let old, old.id != created.id { try? await relay.deleteGrant(registration.auth, grant: old.id) }

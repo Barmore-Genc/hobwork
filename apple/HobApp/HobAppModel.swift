@@ -22,11 +22,21 @@ final class HobAppModel {
     @ObservationIgnored private let nfc = CoreNFCTagSession()
     @ObservationIgnored private let printers = PrinterMemory()
     @ObservationIgnored private var owner: AppInfoBridge.Person?
+    /// This hob's notifications, which the host sends here instead of to the Hobwork app once
+    /// this app has a relay grant (see `PushSpace`).
+    @ObservationIgnored let notifier = Notifier()
+    @ObservationIgnored let push = PushCoordinator(
+        relay: RelayClient(asserter: SystemAppAttest()),
+        attester: SystemAppAttest()
+    )
 
     init(bundle: Bundle = .main) {
         let info = bundle.infoDictionary ?? [:]
         hob = info["HobworkHob"] as? String ?? ""
         name = info["CFBundleDisplayName"] as? String ?? info["CFBundleName"] as? String ?? hob
+        notifier.onResponse = { [weak self] response in await self?.handle(response) }
+        notifier.onProof = { [weak self] nonce in self?.push.proofArrived(nonce: nonce) }
+        push.onGrantChange = { [weak self] host, grant in await self?.sendGrant(grant, to: host) }
         registerBridge()
         reload()
     }
@@ -45,14 +55,16 @@ final class HobAppModel {
     /// in the background.
     func reload() {
         guard let stored = StoredPairing.load() else {
-            if pairing != nil {
+            if let old = pairing {
                 pairing = nil
+                push.forget(host: old.host)
                 Task { await web.reset() }
             }
             return
         }
         let next = Pairing(host: stored.host, credentials: stored.credentials)
         guard next != pairing else { return }
+        if let old = pairing, old.host != next.host { push.forget(host: old.host) }
         pairing = next
         owner = nil
         let api = HostAPI(host: next.host, token: next.credentials.token, client: hob)
@@ -62,6 +74,53 @@ final class HobAppModel {
             requestWebSession: { returnTo in try await api.webSession(returnTo: returnTo) },
             onUnauthorized: { [weak self] in self?.unauthorized() }
         )
+        Task { await setUpPush(api: api, host: next.host) }
+    }
+
+    /// Asks once to show notifications, then signs up with the relay and gives the host a
+    /// grant, so this hob's notifications come here. The host's keys come over HTTP, since
+    /// this app has no socket.
+    private func setUpPush(api: HostAPI, host: URL) async {
+        await notifier.requestAuthorization()
+        guard let keys = try? await api.pushKeys() else { return }
+        await push.hostKeysChanged(host: host, keys: keys).value
+        // The host forgets a grant it never heard of, for example after the relay said it
+        // was gone, so it is sent again on every launch.
+        if let grant = push.hostGrant(for: host) { await sendGrant(grant, to: host) }
+    }
+
+    func didRegisterForPush(token: Data) {
+        push.tokenArrived(token.hex, environment: .current)
+    }
+
+    /// A background push: relay renewals, and notifications the hob withdrew.
+    func didReceiveBackgroundPush(_ userInfo: [AnyHashable: Any]) async {
+        switch RelayPush(userInfo: userInfo) {
+        case let .renew(grants)?:
+            await push.renew(grants: grants).value
+        case let .sealed(grant, keyId, ciphertext)?:
+            guard let opened = try? PushOpener().open(grant: grant, keyId: keyId, ciphertext: ciphertext) else { return }
+            if let ids = opened.withdrawn { Notifier.withdraw(ids) }
+        default:
+            break
+        }
+    }
+
+    private func sendGrant(_ grant: HostPushGrant?, to host: URL) async {
+        guard let api, pairing?.host == host else { return }
+        do {
+            try await api.updatePush(grant)
+        } catch HostError.unauthorized {
+            unauthorized()
+        } catch {
+            // Sent again on the next launch.
+        }
+    }
+
+    /// A tap on one of this hob's notifications or on one of its buttons.
+    private func handle(_ response: Notifier.Response) async {
+        if let path = response.path { web.open(link: path) }
+        if let event = response.event { try? await api?.send(event) }
     }
 
     /// The host refused the device token. The Hobwork app may already have signed in again
@@ -76,6 +135,7 @@ final class HobAppModel {
     func sceneBecameActive() {
         reload()
         web.checkSession()
+        if pairing != nil { push.refresh() }
     }
 
     /// A link to this hob's origin (a tag, a QR code, a link elsewhere) goes to an open page

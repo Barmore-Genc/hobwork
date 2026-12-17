@@ -197,6 +197,7 @@ export function revokeDevice(db: DatabaseSync, id: number, now = Date.now()): bo
   if (Number(result.changes) === 0) return false
   db.prepare('DELETE FROM device_sign_in_links WHERE device_id = ?').run(id)
   db.prepare('DELETE FROM sessions WHERE device_id = ?').run(id)
+  db.prepare('DELETE FROM device_app_pushes WHERE device_id = ?').run(id)
   publishChange(db, { kind: 'devices' })
   return true
 }
@@ -256,6 +257,26 @@ export function setPush(db: DatabaseSync, id: number, push: Push | null) {
   const previous = current?.push_grant ?? null
   if (previous !== null && previous !== (push?.grant ?? null)) clearActivityTokens(db, id)
   db.prepare('UPDATE devices SET push_grant = ?, push_key = ? WHERE id = ?').run(push?.grant ?? null, push?.key ?? null, id)
+}
+
+// The grant of a hob's own app on the device, which then gets that hob's
+// notifications. null removes it, for example when the relay says it is gone.
+export function setAppPush(db: DatabaseSync, id: number, app: string, push: Push | null) {
+  if (!push) {
+    db.prepare('DELETE FROM device_app_pushes WHERE device_id = ? AND app = ?').run(id, app)
+    return
+  }
+  // A grant belongs to one app install, which a device paired again takes over.
+  db.prepare('DELETE FROM device_app_pushes WHERE push_grant = ? AND NOT (device_id = ? AND app = ?)').run(push.grant, id, app)
+  db.prepare(
+    `INSERT INTO device_app_pushes (device_id, app, push_grant, push_key) VALUES (?, ?, ?, ?)
+     ON CONFLICT (device_id, app) DO UPDATE SET push_grant = excluded.push_grant, push_key = excluded.push_key`,
+  ).run(id, app, push.grant, push.key)
+}
+
+export function appPush(db: DatabaseSync, id: number, app: string): Push | undefined {
+  const row = db.prepare('SELECT push_grant, push_key FROM device_app_pushes WHERE device_id = ? AND app = ?').get(id, app)
+  return row && { grant: String(row.push_grant), key: String(row.push_key) }
 }
 
 function clearActivityTokens(db: DatabaseSync, id: number) {

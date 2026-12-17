@@ -220,8 +220,18 @@ struct HostAPI: Sendable {
     }
 
     func pushRequest(_ grant: HostPushGrant?) -> URLRequest {
-        let body: any Encodable = grant ?? JSONValue.object(["grant": .null])
-        return request(method: "PUT", path: "api/devices/push", body: body)
+        var body: [String: JSONValue] = grant.map { ["grant": .string($0.grant), "key": .string($0.key)] } ?? ["grant": .null]
+        // A hob app's grant gets that hob's notifications.
+        if let client { body["app"] = .string(client) }
+        return request(method: "PUT", path: "api/devices/push", body: JSONValue.object(body))
+    }
+
+    /// The host's push keys, for a hob app, which has no socket to get them on. Nil when the
+    /// host sends no pushes.
+    func pushKeys() async throws -> HostPushKeys? {
+        struct Response: Decodable { var push: HostPushKeys? }
+        let data = try await send(request(method: "GET", path: "api/devices/push"))
+        return try JSONDecoder().decode(Response.self, from: data).push
     }
 
     func eventRequest(_ event: DeviceEvent) -> URLRequest {

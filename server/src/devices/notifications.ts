@@ -7,7 +7,8 @@ import { personOf } from '../people.ts'
 import { getProject } from '../projects.ts'
 import { MAX_PAYLOAD_BYTES, PayloadTooLarge, pushSize, type PushMessage, type PushSender } from './push/relay.ts'
 import { DeviceError, type DeviceRegistry } from './registry.ts'
-import { getDevice, setPush, type Device } from './store.ts'
+import { appPush, getDevice, setAppPush, setPush, type Device, type Push } from './store.ts'
+import { hobOf } from './web-notifications.ts'
 
 export const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
 export const MAX_DELIVER_AHEAD_MS = 30 * 24 * 60 * 60 * 1000
@@ -523,16 +524,46 @@ export function createNotifications(deps: NotificationsDeps) {
   async function pushTo(device: Device, message: PushMessage, offline: string): Promise<void> {
     if (!relay) throw new DeviceError('unreachable', `${offline}, and this Hobwork host does not send push notifications`)
     if (!device.push) throw new DeviceError('unreachable', `${offline}, and it has not registered for push notifications`)
+    await sendPush(device, device.push, message, () => setPush(host.db, device.id, null))
+  }
+
+  async function sendPush(device: Device, push: Push, message: PushMessage, gone: () => void): Promise<void> {
+    if (!relay) throw new DeviceError('unreachable', 'This Hobwork host does not send push notifications')
     let result
     try {
-      result = await relay.send(device.push, message)
+      result = await relay.send(push, message)
     } catch (err) {
       if (err instanceof PayloadTooLarge) throw new DeviceError('too_large', err.message)
       throw new DeviceError('push_failed', `Could not reach the push relay for ${device.name}: ${(err as Error).message}`)
     }
     if (!result.ok) {
-      if (result.gone) setPush(host.db, device.id, null)
+      if (result.gone) gone()
       throw new DeviceError('push_failed', `The push relay refused the push for ${device.name}: ${result.reason}`)
+    }
+  }
+
+  // The hob's own app on the device, when it has one that takes pushes.
+  function hobAppOf(device: Device, row: Pick<NotificationRow, 'project' | 'content'>): { hob: string; push: Push } | undefined {
+    if (!relay) return undefined
+    const hob = hobOf(host, row.project, row.content)
+    const push = appPush(host.db, device.id, hob)
+    return push && { hob, push }
+  }
+
+  // True when the hob's own app took it. A grant the relay says is gone is
+  // forgotten, and the Hobwork app shows the notification instead.
+  async function toHobApp(device: Device, row: NotificationRow, mode: Mode): Promise<boolean> {
+    const app = hobAppOf(device, row)
+    if (!app) return false
+    try {
+      await sendPush(device, app.push, alertPush(row.id, row.project, row.content, row.revision, mode, now()), () =>
+        setAppPush(host.db, device.id, app.hob, null),
+      )
+      return true
+    } catch (err) {
+      if (err instanceof DeviceError && err.code === 'too_large') throw err
+      deps.projectLog(row.project, 'warn', `A notification did not reach the ${app.hob} app on ${device.name}, so it goes to the Hobwork app: ${(err as Error).message}`)
+      return false
     }
   }
 
@@ -542,6 +573,7 @@ export function createNotifications(deps: NotificationsDeps) {
     const previous = deliveries(host.db, row.id).find((d) => d.deviceId === device.id)
     recordDelivery(host.db, row.id, device.id, row.revision, now())
     try {
+      if (await toHobApp(device, row, mode)) return 'push'
       if (await deps.toIcon?.(device, row, mode)) return 'push'
       let socketError: DeviceError | undefined
       if (registry.connected(device.id)) {
@@ -606,11 +638,26 @@ export function createNotifications(deps: NotificationsDeps) {
     await pushTo(device, message, `${device.name} is not connected`)
   }
 
+  // A background push to the hob's own app, which may hold the notification.
+  async function removeFromHobApp(deviceId: number, row: NotificationRow): Promise<void> {
+    const device = getDevice(host.db, deviceId)
+    if (!device || !deps.reachable(device)) return
+    const app = hobAppOf(device, row)
+    if (!app) return
+    const message: PushMessage = {
+      id: randomUUID(),
+      kind: 'background',
+      payload: { aps: { 'content-available': 1 }, hobwork: { withdraw: [row.id] } },
+      expiresAt: Math.floor(now() / 1000) + NOTIFICATION_TTL_S,
+    }
+    await sendPush(device, app.push, message, () => setAppPush(host.db, device.id, app.hob, null))
+  }
+
   async function withdrawFrom(row: NotificationRow, deviceIds: number[] | 'all'): Promise<void> {
     const withdrawn = withdrawDeliveries(host.db, row.id, deviceIds, now())
     await Promise.all(
       withdrawn.map((deviceId) =>
-        removeFrom(deviceId, [row.id]).catch((err: unknown) =>
+        Promise.all([removeFromHobApp(deviceId, row), removeFrom(deviceId, [row.id])]).catch((err: unknown) =>
           deps.projectLog(
             row.project,
             'warn',

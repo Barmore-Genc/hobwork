@@ -190,6 +190,8 @@ targets:
           - Capabilities/EventSender.swift
           - Capabilities/Focus/HobworkFocusFilter.swift
       - path: Hobwork/Views/DeviceModel.swift
+    dependencies:
+      - target: HobAppNotificationService
     info:
       path: HobApp/Info.plist
       properties:
@@ -198,6 +200,8 @@ targets:
         CFBundleDisplayName: $(HOB_APP_NAME)
         ITSAppUsesNonExemptEncryption: false
         HobworkHob: $(HOB_APP_HOB)
+        # Renewals and withdrawn notifications come as background pushes.
+        UIBackgroundModes: [remote-notification]
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NFCReaderUsageDescription: $(HOB_APP_NAME) reads and writes NFC tags when you ask it to.
@@ -220,6 +224,44 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPhone: "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+
+  # The hob app's own notification service extension: the Hobwork app's, opening the pushes
+  # of the hob app's relay grant (`PushSpace` reads `HobworkHob` from its Info.plist).
+  HobAppNotificationService:
+    type: app-extension
+    supportedDestinations: [iOS]
+    sources:
+      - path: NotificationService
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+      - path: Hobwork/Shared
+        excludes:
+          - Hobs
+          - Share
+          - LiveActivities
+    info:
+      path: HobApp/NotificationService-Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        HobworkHob: $(HOB_APP_HOB)
+        NSExtension:
+          NSExtensionAttributes:
+            IntentsSupported: [INSendMessageIntent]
+          NSExtensionPointIdentifier: com.apple.usernotifications.service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).NotificationService
+    settings:
+      base:
+        HOB_APP_HOB: ""
+        HOB_APP_NAME: Hob
+        HOB_APP_BUNDLE_ID: dev.bgenc.hob.app
+        PRODUCT_BUNDLE_IDENTIFIER: $(HOB_APP_BUNDLE_ID).NotificationService
+        PRODUCT_NAME: HobAppNotificationService
+        INFOPLIST_KEY_CFBundleDisplayName: $(HOB_APP_NAME)
+        CODE_SIGN_ENTITLEMENTS: HobApp/NotificationService.entitlements
+        GENERATE_INFOPLIST_FILE: YES
+        SKIP_INSTALL: YES
 
   HobworkNotificationService:
     type: app-extension

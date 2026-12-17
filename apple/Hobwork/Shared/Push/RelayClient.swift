@@ -130,6 +130,8 @@ struct RelayClient: Sendable {
     var transport: any RelayTransport = URLSession.shared
     var asserter: (any RelayAsserter)?
     var gate: SerialGate = RelayClient.assertionGate
+    /// The bundle ID of a hob app, sent when it registers; nil for the Hobwork app.
+    var app: String? = PushSpace.relayApp
 
     func createChallenge() async throws -> String {
         struct Response: Decodable { var challenge: String }
@@ -141,8 +143,10 @@ struct RelayClient: Sendable {
             var token: String
             var environment: PushEnvironment
             var attestation: RelayAttestation?
+            /// A hob app's bundle ID, so the relay pushes to that app.
+            var app: String?
         }
-        let body = Body(token: token, environment: environment, attestation: attestation)
+        let body = Body(token: token, environment: environment, attestation: attestation, app: app)
         return try await decode(RelayRegistrationCreated.self, method: "POST", path: "/v1/registrations", body: body, auth: nil)
     }
 

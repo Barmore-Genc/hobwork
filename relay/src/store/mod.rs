@@ -56,6 +56,8 @@ pub struct Registration {
     pub attest: Option<AttestKey>,
     pub created_at: i64,
     pub gone_at: Option<i64>,
+    /// The bundle ID of a hob's own app, `None` for the Hobwork app.
+    pub app: Option<String>,
 }
 
 #[derive(Debug, Clone)]

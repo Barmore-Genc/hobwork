@@ -13,6 +13,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("../../migrations/0001_init.sql"),
     include_str!("../../migrations/0002_drop_filtering.sql"),
     include_str!("../../migrations/0003_activity_tokens.sql"),
+    include_str!("../../migrations/0004_registration_apps.sql"),
 ];
 
 pub struct SqliteStore {
@@ -60,7 +61,7 @@ impl SqliteStore {
 }
 
 const REGISTRATION_COLUMNS: &str = "id, secret_hash, token, environment, pending_token, pending_environment,
-    proof_nonce, proof_expires_at, attest_key_id, attest_public_key, attest_counter, created_at, gone_at";
+    proof_nonce, proof_expires_at, attest_key_id, attest_public_key, attest_counter, created_at, gone_at, app";
 
 fn environment(value: Option<String>) -> Option<Environment> {
     value.as_deref().and_then(Environment::parse)
@@ -100,6 +101,7 @@ fn registration_from_row(row: &Row) -> rusqlite::Result<Registration> {
         attest,
         created_at: row.get(11)?,
         gone_at: row.get(12)?,
+        app: row.get(13)?,
     })
 }
 
@@ -140,8 +142,8 @@ impl Store for SqliteStore {
         self.conn().execute(
             "INSERT INTO registrations (id, secret_hash, token, environment, pending_token, pending_environment,
                proof_nonce, proof_expires_at, attest_key_id, attest_public_key, attest_counter,
-               created_at, last_used_at)
-             VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+               created_at, last_used_at, app)
+             VALUES (?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             params![
                 r.id,
                 r.secret_hash,
@@ -154,6 +156,7 @@ impl Store for SqliteStore {
                 r.attest.as_ref().map(|a| a.counter as i64),
                 now,
                 now,
+                r.app,
             ],
         )?;
         Ok(())
@@ -547,6 +550,7 @@ mod tests {
             attest: None,
             created_at: 0,
             gone_at: None,
+            app: None,
         };
         store.create_registration(&registration, 0).unwrap();
         store.cleanup(20, &retention).unwrap();
@@ -569,6 +573,7 @@ mod tests {
             attest: None,
             created_at: 0,
             gone_at: None,
+            app: None,
         };
         store.create_registration(&registration, 0).unwrap();
         store

@@ -122,12 +122,14 @@ hob-app hob name="": generate
     device="$(just _device {{quote(name)}})"
     # Signs with the Apple account in Xcode, like install-device: a new hob's app ID is made
     # on its first build, which the App Store Connect key in `.env` may not be allowed to do.
-    xcodebuild -scheme HobApp -configuration Release -destination "id=$(just _device {{quote(name)}} udid)" \
+    # Debug, whose pushes come from the APNs sandbox (`PushEnvironment.current`), like the
+    # development signing the app is installed with.
+    xcodebuild -scheme HobApp -configuration Debug -destination "id=$(just _device {{quote(name)}} udid)" \
         -derivedDataPath "$derived" -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
         HOB_APP_HOB="$HOB_APP_HOB" HOB_APP_NAME="$HOB_APP_NAME" \
         HOB_APP_BUNDLE_ID="$HOB_APP_BUNDLE_ID" HOB_APP_LINKS_HOST="$HOB_APP_LINKS_HOST" \
         CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" build
-    xcrun devicectl device install app --device "$device" "$derived/Build/Products/Release-iphoneos/HobApp.app"
+    xcrun devicectl device install app --device "$device" "$derived/Build/Products/Debug-iphoneos/HobApp.app"
     xcrun devicectl device process launch --device "$device" "$HOB_APP_BUNDLE_ID"
 
 # With an App Store Connect API key in `.env` (see README, "TestFlight") it signs in with the key,

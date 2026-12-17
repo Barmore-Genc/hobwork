@@ -70,8 +70,9 @@ A hob can be its own iPhone app: its own icon on the home screen, its own entry 
 and Battery, and links to the hob (tags, QR codes) open in it. The `HobApp` target is one app
 built once per hob. It shows `/p/<hob>/` in a web view with the same native bridge as the
 Hobwork app (NFC with hand-off, camera scanning, printing, sharing, clipboard, haptics, local
-notifications). It has no socket and no pushes of its own, so alarms, Live Activities, Apple
-Home and the hob's notifications stay with the Hobwork app.
+notifications). The hob's notifications come to it through the push relay, opened by its own
+notification service extension (built and embedded with it). It has no socket, so
+alarms, Live Activities and Apple Home stay with the Hobwork app.
 
 Sign in once: the app reads the Hobwork app's pairing from the Keychain group they share, and
 asks the host for its own web session (`app: <hob>`), so neither app signs the other out.
@@ -95,7 +96,9 @@ just hob-app spools                   # build, put on the first connected iPhone
 just hob-app spools "Kaan's iPhone"   # a named one
 ```
 
-It signs with the Apple account in Xcode, which makes the app ID on the first build. The bundle
+It is a Debug build signed with the Apple account in Xcode, which makes the app IDs (the app
+and its extension, with push and App Attest) on the first build; its pushes come from the APNs
+sandbox. The bundle
 ID must be `<prefix><hob>` for links to open the app: the host lists that app first in the hob's
 association file (`HOBWORK_HOB_APP_ID_PREFIX`, `dev.bgenc.hob.` after the team ID by default). A
 build for a device runs for a year with a paid developer account; build again before then.

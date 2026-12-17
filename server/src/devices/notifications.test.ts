@@ -8,7 +8,16 @@ import { createDevices, type Devices } from './devices.ts'
 import { devicesResponse } from './internal.ts'
 import { createRelayPush } from './push/relay.ts'
 import type { HostMessage } from './registry.ts'
-import { createPairingCode, exchangePairingCode, markDeviceActive, recordHello, type Device } from './store.ts'
+import {
+  appPush,
+  createPairingCode,
+  exchangePairingCode,
+  markDeviceActive,
+  recordHello,
+  revokeDevice,
+  setAppPush,
+  type Device,
+} from './store.ts'
 import { pkce } from './test-devices.ts'
 import { startFakeRelay, testPushKeys } from './test-relay.ts'
 
@@ -426,4 +435,55 @@ test('a tap opens the app of the hob when the notification names no page', async
   await devices.notifyPerson('filament', userId, { title: 'Done', open: '/print' })
   await devices.notifyPerson('headless', userId, { title: 'Done' })
   expect(calls.map((call) => (call.args as { open?: string }).open)).toEqual(['/', '/print', undefined])
+})
+
+test("a hob's own app on the phone gets that hob's notifications instead of the Hobwork app", async () => {
+  await createProject(host, 'notify')
+  await createProject(host, 'burner')
+  const phone = pair('kaan-iphone')
+  const calls = connect(phone)
+  setAppPush(host.db, phone.id, 'filament', relay.appPush('grant-filament-app'))
+
+  const sent = await devices.notifyPerson('filament', userId, { id: 'print:42', title: 'Gojira stopped', actions: [{ id: 'claim', title: "I'm on it", route: '/claim' }] })
+  expect(sent.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push' }])
+  // Not over the socket to the Hobwork app.
+  expect(calls).toHaveLength(0)
+  const [push] = pushes('filament-app')
+  expect(push!.body).toMatchObject({ kind: 'alert' })
+  expect(push!.plaintext.aps.alert).toEqual({ title: 'Gojira stopped' })
+  const id = push!.plaintext.hobwork.id as string
+  // An action tapped in the hob's app runs as that device.
+  await devices.handleEvent(phone.id, { capability: 'notifications', name: 'action', data: { id, action: 'claim' } })
+  await new Promise((r) => setTimeout(r, 20))
+  expect(routed.map((r) => r.request.path)).toEqual(['/claim'])
+
+  // The notify hob sending for filament (its icon names filament) goes there too; other hobs do not.
+  await devices.notifyPerson('notify', userId, { id: 'n1', title: 'Spool low', icon: '/api/projects/filament/icon' })
+  expect(pushes('filament-app')).toHaveLength(2)
+  await devices.notifyPerson('burner', userId, { id: 'b1', title: 'Candle out' })
+  expect(pushes('filament-app')).toHaveLength(2)
+  expect(calls.map((c) => (c.args as { project: string }).project)).toEqual(['burner'])
+
+  // Withdrawing reaches the hob's app with a background push.
+  await devices.withdrawNotification('filament', 'print:42')
+  const withdrawal = pushes('filament-app')[2]!
+  expect(withdrawal.body).toMatchObject({ kind: 'background' })
+  expect(withdrawal.plaintext.hobwork).toEqual({ withdraw: [id] })
+})
+
+test("a hob app grant the relay says is gone is forgotten, and the Hobwork app shows the notification", async () => {
+  const phone = pair('kaan-iphone')
+  const calls = connect(phone)
+  setAppPush(host.db, phone.id, 'filament', relay.appPush('grant-filament-app'))
+  relay.answer((r) => (r.path.includes('filament-app') ? { status: 410, body: { error: 'gone', message: 'The token is gone' } } : { status: 200 }))
+
+  const sent = await devices.notifyPerson('filament', userId, { id: 'print:1', title: 'Gojira stopped' })
+  expect(sent.devices).toEqual([{ device: 'kaan-iphone', delivery: 'app' }])
+  expect(calls).toHaveLength(1)
+  expect(appPush(host.db, phone.id, 'filament')).toBeUndefined()
+
+  // Removing the device forgets its hob apps too.
+  setAppPush(host.db, phone.id, 'filament', relay.appPush('grant-filament-app'))
+  revokeDevice(host.db, phone.id)
+  expect(appPush(host.db, phone.id, 'filament')).toBeUndefined()
 })

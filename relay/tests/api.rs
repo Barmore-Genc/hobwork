@@ -158,8 +158,12 @@ impl Device {
     }
 
     fn assertion(&mut self, method: &str, path: &str, body: &[u8]) -> String {
+        self.assertion_for(APP_ID, method, path, body)
+    }
+
+    fn assertion_for(&mut self, app_id: &str, method: &str, path: &str, body: &[u8]) -> String {
         self.counter += 1;
-        let mut auth_data = sha256(APP_ID.as_bytes()).to_vec();
+        let mut auth_data = sha256(app_id.as_bytes()).to_vec();
         auth_data.push(0);
         auth_data.extend(self.counter.to_be_bytes());
         let client_data = format!("{method}\n{path}\n{}", hex::encode(sha256(body)));
@@ -206,6 +210,7 @@ impl Harness {
             limits: Limits::default(),
             trusted_proxies: vec![],
             clock: Arc::new(move || clock_read.load(Ordering::SeqCst)),
+            app_prefix: Some("dev.bgenc.hob.".into()),
         });
         Self {
             app: api::router(state.clone()),
@@ -1277,4 +1282,156 @@ fn client_ip_trusts_only_configured_proxies() {
         ip("1.1.1.1")
     );
     assert_eq!(api::client_ip(ip("127.0.0.1"), None, &proxies), ip("127.0.0.1"));
+}
+
+#[tokio::test]
+async fn a_hob_app_gets_its_own_topic() {
+    let h = Harness::new();
+    let app = "dev.bgenc.hob.spools";
+    let (status, body) = h
+        .call(
+            "POST",
+            "/v1/registrations",
+            &[],
+            Some(&json!({ "token": TOKEN, "environment": "sandbox", "app": app })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    // The proof goes to the hob app, not to the Hobwork app.
+    assert_eq!(h.apns.last().app.as_deref(), Some(app));
+    let reg = Reg {
+        id: body["id"].as_str().unwrap().into(),
+        secret: body["secret"].as_str().unwrap().into(),
+    };
+    let nonce = h.proof_nonce();
+    let (status, _) = h
+        .app_call(
+            &reg,
+            "POST",
+            &format!("/v1/registrations/{}/proof", reg.id),
+            Some(&json!({ "nonce": nonce })),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let key = sidecar_key();
+    let grant = h.grant(&reg, "p1", &key).await;
+    let (status, body) = h.push(&grant, &key, &alert()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(h.apns.last().app.as_deref(), Some(app));
+
+    // The Hobwork app's registration still pushes to its own topic.
+    let hobwork = h.register(OTHER_TOKEN).await;
+    assert_eq!(h.apns.last().app, None);
+    let grant = h.grant(&hobwork, "p2", &key).await;
+    h.push(&grant, &key, &alert()).await;
+    assert_eq!(h.apns.last().app, None);
+}
+
+#[tokio::test]
+async fn only_hob_apps_under_the_prefix_register() {
+    let h = Harness::new();
+    for app in [
+        "dev.bgenc.hob.",
+        "dev.bgenc.hob.Spools",
+        "dev.bgenc.hob.-x",
+        "dev.bgenc.hob.a.b",
+        "com.example.other",
+        "dev.bgenc.hobwork",
+    ] {
+        let (status, body) = h
+            .call(
+                "POST",
+                "/v1/registrations",
+                &[],
+                Some(&json!({ "token": TOKEN, "environment": "sandbox", "app": app })),
+            )
+            .await;
+        assert_eq!(
+            (status, body["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("bad_request")),
+            "{app}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_hob_app_attests_with_its_own_app_id() {
+    let h = Harness::new();
+    let mut device = Device::new();
+    let register = |object: &[u8], challenge: &str, key_id: &[u8]| {
+        json!({
+            "token": TOKEN,
+            "environment": "sandbox",
+            "app": "dev.bgenc.hob.spools",
+            "attestation": { "keyId": b64(key_id), "object": b64(object), "challenge": challenge },
+        })
+    };
+    let challenge = || async {
+        h.call("POST", "/v1/attest/challenges", &[], None).await.1["challenge"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+
+    // An attestation for the Hobwork app does not register the Spools app.
+    let c = challenge().await;
+    let object = device.attestation(&h.ca, APP_ID, b"appattestdevelop", &c);
+    let (status, body) = h
+        .call(
+            "POST",
+            "/v1/registrations",
+            &[],
+            Some(&register(&object, &c, &device.key_id)),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("bad_attestation"))
+    );
+
+    let c = challenge().await;
+    let object = device.attestation(&h.ca, "63QQLP356Q.dev.bgenc.hob.spools", b"appattestdevelop", &c);
+    let (status, body) = h
+        .call(
+            "POST",
+            "/v1/registrations",
+            &[],
+            Some(&register(&object, &c, &device.key_id)),
+        )
+        .await;
+    assert_eq!(status, StatusCode::CREATED, "{body}");
+    let id = body["id"].as_str().unwrap().to_owned();
+    let auth = format!("Bearer {}", body["secret"].as_str().unwrap());
+    let path = format!("/v1/registrations/{id}/proof");
+    let proof = json!({ "nonce": h.proof_nonce() });
+    // Assertions are checked against the hob app's ID too.
+    let wrong = device.assertion("POST", &path, proof.to_string().as_bytes());
+    let (status, body) = h
+        .call(
+            "POST",
+            &path,
+            &[("authorization", &auth), ("hobwork-assertion", &wrong)],
+            Some(&proof),
+        )
+        .await;
+    assert_eq!(
+        (status, body["error"].as_str()),
+        (StatusCode::UNAUTHORIZED, Some("bad_assertion"))
+    );
+    let assertion = device.assertion_for(
+        "63QQLP356Q.dev.bgenc.hob.spools",
+        "POST",
+        &path,
+        proof.to_string().as_bytes(),
+    );
+    let (status, body) = h
+        .call(
+            "POST",
+            &path,
+            &[("authorization", &auth), ("hobwork-assertion", &assertion)],
+            Some(&proof),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

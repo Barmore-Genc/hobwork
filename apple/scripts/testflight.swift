@@ -88,6 +88,15 @@ while true {
         if state == "VALID" { break }
         if state == "FAILED" || state == "INVALID" { fail("App Store Connect marked build \(buildNumber) \(state)") }
     }
+    // An upload App Store Connect rejects never becomes a build; its upload record says why.
+    if buildID.isEmpty {
+        let uploads = items(await call("GET", "/v1/apps/\(appID)/buildUploads?limit=20"))
+        if let upload = uploads.first(where: { attributes($0)["cfBundleVersion"] as? String == buildNumber }),
+           let state = attributes(upload)["state"] as? [String: Any], state["state"] as? String == "FAILED" {
+            let errors = (state["errors"] as? [[String: Any]] ?? []).compactMap { $0["description"] as? String }
+            fail("App Store Connect rejected build \(buildNumber):\n- " + errors.joined(separator: "\n- "))
+        }
+    }
     if Date() > deadline { fail("build \(buildNumber) is still not processed after 45 minutes; check App Store Connect") }
     try await Task.sleep(for: .seconds(30))
 }

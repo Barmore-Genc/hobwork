@@ -108,6 +108,29 @@ ID must be `<prefix><hob>` for links to open the app: the host lists that app fi
 association file (`HOBWORK_HOB_APP_ID_PREFIX`, `dev.bgenc.hob.` after the team ID by default). A
 build for a device runs for a year with a paid developer account; build again before then.
 
+#### Hob apps on TestFlight
+
+TestFlight installs a hob app on any of the household's phones without a cable and updates it
+on its own. Once per hob app:
+
+1. Build it once with `just hob-app <hob>` (or any Xcode-signed build), so its app IDs exist.
+2. Make its record in App Store Connect (Apps, New App): iOS, the bundle ID from its `.env`,
+   any SKU. The name must be unique on the whole App Store, so a plain word is often taken;
+   the record's name only shows in TestFlight, and the home screen keeps `HOB_APP_NAME`.
+   Apple's API cannot make app records, so this step is done on the website.
+3. `xcrun swift scripts/testflight-group.swift <bundle id>` gives it Hobwork's internal
+   testers in a group that gets every build.
+
+Then, for each release:
+
+```sh
+just hob-upload spools                         # archive, upload, wait, set What to Test
+NOTES="Faster tag scans" just hob-upload spools
+```
+
+It needs the API key in `.env` (below). A TestFlight build is a Release build, so its pushes
+come from the production APNs service; a build from `just hob-app` keeps using the sandbox.
+
 ### TestFlight
 
 With an App Store Connect API key, `upload` signs in with the key instead of the Apple account in Xcode, so it works when Xcode's sign-in has expired. It then waits until App Store Connect has processed the build (`scripts/testflight.swift`, up to 45 minutes) and sets the build's What to Test notes. Groups with access to all builds get the build on their own.

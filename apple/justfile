@@ -101,10 +101,9 @@ install-device name="": generate
 run-device name="": (install-device name)
     xcrun devicectl device process launch --device "$(just _device {{quote(name)}})" {{bundle_id}}
 
-# Build one hob's own app from `hob-apps/<hob>.env` and `hob-apps/<hob>.png` (see README, "Hob apps")
-# and put it on a connected iPhone or iPad, e.g. `just hob-app spools`. No TestFlight: it is
-# signed for your devices and runs for a year, and the hob's pages update without a new build.
-hob-app hob name="": generate
+# Check hob-apps/<hob>.env and put the hob's icon and background in the HobApp asset catalog
+# (the catalog is shared, so every hob app build runs this first).
+_hob-app-assets hob:
     #!/usr/bin/env bash
     set -euo pipefail
     settings="hob-apps/{{hob}}.env"
@@ -124,6 +123,15 @@ hob-app hob name="": generate
     sips -Z 288 "$icon" --out HobApp/Assets.xcassets/LaunchIcon.imageset/LaunchIcon.png >/dev/null
     background="${HOB_APP_BACKGROUND:-#050b14}"
     python3 scripts/hob-app-color.py "$background" > HobApp/Assets.xcassets/LaunchBackground.colorset/Contents.json
+
+# Build one hob's own app from `hob-apps/<hob>.env` and `hob-apps/<hob>.png` (see README, "Hob apps")
+# and put it on a connected iPhone or iPad, e.g. `just hob-app spools`. Signed for your own
+# devices, runs for a year, and the hob's pages update without a new build.
+hob-app hob name="": generate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _hob-app-assets {{hob}}
+    set -a; . "hob-apps/{{hob}}.env"; set +a
     derived="build/hob-apps/{{hob}}"
     device="$(just _device {{quote(name)}})"
     # Signs with the Apple account in Xcode, like install-device: a new hob's app ID is made
@@ -137,6 +145,30 @@ hob-app hob name="": generate
         CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" build
     xcrun devicectl device install app --device "$device" "$derived/Build/Products/Debug-iphoneos/HobApp.app"
     xcrun devicectl device process launch --device "$device" "$HOB_APP_BUNDLE_ID"
+
+# Archive a hob's own app and upload it to TestFlight, e.g. `just hob-upload spools`. Its App
+# Store Connect record must exist first (README, "Hob apps on TestFlight"). Signs, waits for
+# processing and sets the What to Test notes with the key in `.env`, like `upload`.
+hob-upload hob: generate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    just _hob-app-assets {{hob}}
+    set -a; . "hob-apps/{{hob}}.env"; set +a
+    [ -n "${ASC_KEY_ID:-}" ] || { echo "Put the App Store Connect key in .env first (README, \"TestFlight\")." >&2; exit 1; }
+    build="$(date -u +%Y%m%d%H%M)"
+    auth=(-authenticationKeyPath "$ASC_PRIVATE_KEY_PATH" -authenticationKeyID "$ASC_KEY_ID" \
+        -authenticationKeyIssuerID "$ASC_ISSUER_ID")
+    archive="build/hob-apps/{{hob}}.xcarchive"
+    xcodebuild -scheme HobApp -configuration Release -destination 'generic/platform=iOS' \
+        -derivedDataPath "build/hob-apps/{{hob}}-release" -archivePath "$archive" \
+        -allowProvisioningUpdates "${auth[@]}" \
+        HOB_APP_HOB="$HOB_APP_HOB" HOB_APP_NAME="$HOB_APP_NAME" \
+        HOB_APP_BUNDLE_ID="$HOB_APP_BUNDLE_ID" HOB_APP_LINKS_HOST="$HOB_APP_LINKS_HOST" \
+        CURRENT_PROJECT_VERSION="$build" archive
+    xcodebuild -exportArchive -archivePath "$archive" -exportOptionsPlist ExportOptions.plist \
+        -exportPath "build/hob-apps/{{hob}}-export" -allowProvisioningUpdates "${auth[@]}"
+    notes="${NOTES:-$(git log -5 --format='- %s' -- HobApp Hobwork/Shared)}"
+    xcrun swift scripts/testflight.swift "$HOB_APP_BUNDLE_ID" "$build" "$notes"
 
 # With an App Store Connect API key in `.env` (see README, "TestFlight") it signs in with the key,
 # waits until the build is ready in TestFlight and sets its What to Test notes (`NOTES="..."`).

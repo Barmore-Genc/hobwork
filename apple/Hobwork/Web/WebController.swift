@@ -13,6 +13,8 @@ import WebKit
 @Observable
 final class WebController: NSObject {
     private(set) var loadError: String?
+    /// Whether a page has finished loading since `configure`, for a loading screen until then.
+    private(set) var hasLoaded = false
     private(set) var canGoBack = false
     private(set) var title: String?
     /// A hob opened by a notification, a Live Activity or a link fills the screen, without
@@ -140,6 +142,7 @@ final class WebController: NSObject {
 
     /// Clears cookies and storage, for signing out.
     func reset() async {
+        hasLoaded = false
         policy = nil
         bridge.configure(policy: nil)
         requestWebSession = nil
@@ -277,6 +280,7 @@ extension WebController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         endRefreshing()
         loadError = nil
+        hasLoaded = true
         checkSession()
     }
 

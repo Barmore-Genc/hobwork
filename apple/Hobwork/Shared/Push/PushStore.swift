@@ -54,6 +54,9 @@ struct StoredRelayRegistration: Codable, Equatable, Sendable {
     var token: String
     var environment: PushEnvironment
     var status: RelayRegistrationStatus
+    /// The hob app's bundle ID it was made for, nil for the Hobwork app. A relay older than
+    /// hob apps ignored it and registered the hob app as the Hobwork app.
+    var app: String?
 
     var auth: RelayAuth {
         RelayAuth(id: id, secret: secret, attestKeyId: attestKeyId)

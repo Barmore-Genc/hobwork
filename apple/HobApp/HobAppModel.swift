@@ -1,6 +1,9 @@
 import Foundation
 import Observation
+import os
 import UIKit
+
+private let log = Logger(subsystem: "dev.bgenc.hobwork", category: "push")
 
 @MainActor
 @Observable
@@ -37,6 +40,12 @@ final class HobAppModel {
         notifier.onResponse = { [weak self] response in await self?.handle(response) }
         notifier.onProof = { [weak self] nonce in self?.push.proofArrived(nonce: nonce) }
         push.onGrantChange = { [weak self] host, grant in await self?.sendGrant(grant, to: host) }
+        // The hob's background behind the page, not white, while it draws.
+        if let background = UIColor(named: "LaunchBackground") {
+            web.webView.isOpaque = false
+            web.webView.backgroundColor = background
+            web.webView.scrollView.backgroundColor = background
+        }
         registerBridge()
         reload()
     }
@@ -82,7 +91,14 @@ final class HobAppModel {
     /// this app has no socket.
     private func setUpPush(api: HostAPI, host: URL) async {
         await notifier.requestAuthorization()
-        guard let keys = try? await api.pushKeys() else { return }
+        let keys: HostPushKeys?
+        do {
+            keys = try await api.pushKeys()
+        } catch {
+            log.error("Reading the host's push keys failed: \(error, privacy: .public)")
+            return
+        }
+        if keys == nil { log.error("The host sends no pushes") }
         await push.hostKeysChanged(host: host, keys: keys).value
         // The host forgets a grant it never heard of, for example after the relay said it
         // was gone, so it is sent again on every launch.
@@ -110,10 +126,12 @@ final class HobAppModel {
         guard let api, pairing?.host == host else { return }
         do {
             try await api.updatePush(grant)
+            log.notice("Sent the host this app's grant")
         } catch HostError.unauthorized {
             unauthorized()
         } catch {
             // Sent again on the next launch.
+            log.error("Sending the host this app's grant failed: \(error, privacy: .public)")
         }
     }
 

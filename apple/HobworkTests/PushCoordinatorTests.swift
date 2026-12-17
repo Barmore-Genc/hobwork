@@ -12,12 +12,18 @@ final class PushHarness {
     var told: [(URL, HostPushGrant?)] = []
     let host = URL(string: "https://h.example.com")!
 
-    init(attest: FakeAttest? = nil, timing: PushCoordinator.Timing = PushCoordinator.Timing(poll: .milliseconds(1), pollsBeforeProofPush: 5, maxPolls: 40)) {
+    init(
+        attest: FakeAttest? = nil,
+        app: String? = nil,
+        timing: PushCoordinator.Timing = PushCoordinator.Timing(poll: .milliseconds(1), pollsBeforeProofPush: 5, maxPolls: 40)
+    ) {
         self.attest = attest
         relay.inbox = inbox
         let relay = self.relay
+        var client = RelayClient(transport: relay, asserter: attest, gate: SerialGate())
+        client.app = app
         coordinator = PushCoordinator(
-            relay: RelayClient(transport: relay, asserter: attest, gate: SerialGate()),
+            relay: client,
             store: store,
             attester: attest,
             proofInbox: inbox,
@@ -240,6 +246,25 @@ struct PushCoordinatorTests {
         #expect(new.id != registration.id)
         #expect(new.status == .active)
         #expect(harness.store.pairing(for: harness.host)?.grant != nil)
+    }
+
+    /// A hob app that registered while the relay ignored `app` had the Hobwork app's
+    /// registration, which the relay pushes to the Hobwork app.
+    @Test func aHobAppReplacesARegistrationMadeForAnotherApp() async throws {
+        let harness = PushHarness(app: "dev.bgenc.hob.spools")
+        var old = StoredRelayRegistration(id: "old", secret: "s", attestKeyId: nil, token: "aabbccdd", environment: .sandbox, status: .active)
+        old.app = nil
+        try harness.store.save(old)
+        await harness.setUp()
+        let registration = try #require(harness.store.registration())
+        #expect(registration.id != "old")
+        #expect(registration.app == "dev.bgenc.hob.spools")
+        #expect(registration.status == .active)
+        #expect(harness.relay.requests("DELETE", "").count == 1)
+        #expect(harness.store.pairing(for: harness.host)?.grant != nil)
+        // Its own registration stays.
+        await harness.coordinator.refresh().value
+        #expect(harness.store.registration()?.id == registration.id)
     }
 
     @Test func forgetsAPairing() async throws {

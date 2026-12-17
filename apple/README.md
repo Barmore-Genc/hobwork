@@ -87,13 +87,16 @@ HOB_APP_HOB=spools
 HOB_APP_NAME=Spools
 HOB_APP_BUNDLE_ID=dev.bgenc.hob.spools
 HOB_APP_LINKS_HOST=spools.apps.<host>
+HOB_APP_BACKGROUND=#050b14   # optional: the page's background, shown while the app starts
 ```
 
-and its icon as `hob-apps/spools.png` (1024x1024). Then:
+and its icon as `hob-apps/spools.png` (1024x1024). The app starts on its icon over
+`HOB_APP_BACKGROUND` and keeps it until the page has loaded, so it never flashes white. iOS
+keeps an app's old launch screen until the app is reinstalled or the phone restarts. Then:
 
 ```sh
 just hob-app spools                   # build, put on the first connected iPhone, open it
-just hob-app spools "Kaan's iPhone"   # a named one
+just hob-app spools "<iPhone name>"   # a named one
 ```
 
 It is a Debug build signed with the Apple account in Xcode, which makes the app IDs (the app

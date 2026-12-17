@@ -93,6 +93,10 @@ struct HobAppView: View {
             ZStack {
                 HobWebView(webView: model.web.webView)
                     .ignoresSafeArea(edges: .bottom)
+                if !model.web.hasLoaded, model.web.loadError == nil {
+                    HobLoadingView(name: model.name)
+                        .transition(.opacity)
+                }
                 if let error = model.web.loadError {
                     ContentUnavailableView {
                         Label("Couldn't open \(model.name)", systemImage: "wifi.exclamationmark")
@@ -106,6 +110,7 @@ struct HobAppView: View {
                     .background(.background)
                 }
             }
+            .animation(.easeOut(duration: 0.2), value: model.web.hasLoaded)
             .alert(model.notice ?? "", isPresented: noticeShown) {
                 Button("OK", role: .cancel) {}
             }
@@ -114,6 +119,32 @@ struct HobAppView: View {
 
     private var noticeShown: Binding<Bool> {
         Binding(get: { model.notice != nil }, set: { if !$0 { model.notice = nil } })
+    }
+}
+
+/// Until the hob's page has drawn: its icon on its background, like the launch screen it
+/// follows, so opening the app never flashes white.
+struct HobLoadingView: View {
+    let name: String
+
+    var body: some View {
+        ZStack {
+            // The size and place the launch screen shows it at (the middle of the screen), so
+            // one follows the other without a jump.
+            Image("LaunchIcon")
+                .resizable()
+                .scaledToFit()
+                .frame(width: 96, height: 96)
+                .accessibilityHidden(true)
+            ProgressView()
+                .tint(.white)
+                .controlSize(.large)
+                .accessibilityLabel("Opening \(name)")
+                .offset(y: 96)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color("LaunchBackground"))
+        .ignoresSafeArea()
     }
 }
 

@@ -101,6 +101,35 @@ install-device name="": generate
 run-device name="": (install-device name)
     xcrun devicectl device process launch --device "$(just _device {{quote(name)}})" {{bundle_id}}
 
+# Build one hob's own app from `hob-apps/<hob>.env` and `hob-apps/<hob>.png` (see README, "Hob apps")
+# and put it on a connected iPhone or iPad, e.g. `just hob-app spools`. No TestFlight: it is
+# signed for your devices and runs for a year, and the hob's pages update without a new build.
+hob-app hob name="": generate
+    #!/usr/bin/env bash
+    set -euo pipefail
+    settings="hob-apps/{{hob}}.env"
+    icon="hob-apps/{{hob}}.png"
+    if [ ! -f "$settings" ] || [ ! -f "$icon" ]; then
+        echo "Make $settings and $icon first (see README, \"Hob apps\")." >&2
+        exit 1
+    fi
+    set -a; . "$settings"; set +a
+    for key in HOB_APP_HOB HOB_APP_NAME HOB_APP_BUNDLE_ID HOB_APP_LINKS_HOST; do
+        [ -n "${!key:-}" ] || { echo "$settings has no $key." >&2; exit 1; }
+    done
+    cp "$icon" HobApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+    derived="build/hob-apps/{{hob}}"
+    device="$(just _device {{quote(name)}})"
+    # Signs with the Apple account in Xcode, like install-device: a new hob's app ID is made
+    # on its first build, which the App Store Connect key in `.env` may not be allowed to do.
+    xcodebuild -scheme HobApp -configuration Release -destination "id=$(just _device {{quote(name)}} udid)" \
+        -derivedDataPath "$derived" -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
+        HOB_APP_HOB="$HOB_APP_HOB" HOB_APP_NAME="$HOB_APP_NAME" \
+        HOB_APP_BUNDLE_ID="$HOB_APP_BUNDLE_ID" HOB_APP_LINKS_HOST="$HOB_APP_LINKS_HOST" \
+        CURRENT_PROJECT_VERSION="$(date -u +%Y%m%d%H%M)" build
+    xcrun devicectl device install app --device "$device" "$derived/Build/Products/Release-iphoneos/HobApp.app"
+    xcrun devicectl device process launch --device "$device" "$HOB_APP_BUNDLE_ID"
+
 # With an App Store Connect API key in `.env` (see README, "TestFlight") it signs in with the key,
 # waits until the build is ready in TestFlight and sets its What to Test notes (`NOTES="..."`).
 # Archive a release build and upload it to App Store Connect for TestFlight, with any build settings

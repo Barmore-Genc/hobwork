@@ -23,18 +23,20 @@ export function linkRules(appLinks: AppLinks | undefined, mounts: StaticMount[])
 }
 
 // The first component that matches decides, so exclusions come first.
-export function aasaFile(appleAppId: string, rules: LinkRules) {
-  return {
-    applinks: {
-      details: [
-        {
-          appIDs: [appleAppId],
-          components: [
-            ...rules.exclude.map((path) => ({ '/': path, exclude: true })),
-            ...rules.include.map((path) => ({ '/': path })),
-          ],
-        },
-      ],
-    },
-  }
+// `hobAppId` is the hob's own iPhone app (`apple/HobApp`). iOS tries the
+// entries in order, so a link opens the hob's app when it is installed and
+// the Hobwork app otherwise.
+export function aasaFile(appleAppId: string, rules: LinkRules, hobAppId?: string) {
+  const components = [
+    ...rules.exclude.map((path) => ({ '/': path, exclude: true })),
+    ...rules.include.map((path) => ({ '/': path })),
+  ]
+  const apps = hobAppId ? [hobAppId, appleAppId] : [appleAppId]
+  return { applinks: { details: apps.map((appId) => ({ appIDs: [appId], components })) } }
+}
+
+// `63QQLP356Q.dev.bgenc.hob.` + `spools`. Only a hob's main version has an app:
+// a branch preview's links open the Hobwork app.
+export function hobAppId(prefix: string | undefined, hob: string, branch: string | undefined): string | undefined {
+  return prefix && branch === undefined ? `${prefix}${hob}` : undefined
 }

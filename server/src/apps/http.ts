@@ -27,7 +27,7 @@ import { HttpError, readJson } from '../http.ts'
 import { createUploads, isUploadToken, runUploadTriggers, uploadOfToken, type Completed, type UploadTarget } from '../runtime/uploads.ts'
 import { UPLOAD_FILES_PATH, UPLOADS_PATH } from '../../../packages/sdk/src/uploads.ts'
 import { decodeFilePath } from '../runtime/files.ts'
-import { AASA_PATH, aasaFile, linkRules } from './app-links.ts'
+import { AASA_PATH, aasaFile, hobAppId, linkRules } from './app-links.ts'
 import { DEFAULT_APPLE_APP_ID } from '../config.ts'
 
 // On the Hobwork origin: turns the Hobwork session into a code for one app origin.
@@ -85,6 +85,8 @@ export function createAppHttp(options: {
   runtime?: Runtime
   devices?: Devices
   appleAppId?: string
+  // Each hob's own iPhone app is this plus the hob's name (see `hobAppId`).
+  hobAppIdPrefix?: string
   // Serves /theme/theme.css and its fonts, which project UIs load from their own origin.
   serveTheme: (req: IncomingMessage, res: ServerResponse, pathname: string) => boolean
 }) {
@@ -102,15 +104,19 @@ export function createAppHttp(options: {
   const uploads = createUploads(host)
   const appleAppId = options.appleAppId ?? DEFAULT_APPLE_APP_ID
 
-  function sendAasa(res: ServerResponse, rules: ReturnType<typeof linkRules>) {
+  function sendAasa(res: ServerResponse, rules: ReturnType<typeof linkRules>, hobApp?: string) {
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600', 'x-content-type-options': 'nosniff' })
-    res.end(JSON.stringify(aasaFile(appleAppId, rules)))
+    res.end(JSON.stringify(aasaFile(appleAppId, rules, hobApp)))
   }
 
   // Each hob's own rules. A version whose hobwork.json cannot be read gets the defaults.
   async function appLinks(res: ServerResponse, app: Resolved) {
     const declared = await runtime?.appLinks(app.target.project, app.target.branch).catch(() => undefined)
-    sendAasa(res, linkRules(declared?.appLinks, declared?.static ?? []))
+    sendAasa(
+      res,
+      linkRules(declared?.appLinks, declared?.static ?? []),
+      hobAppId(options.hobAppIdPrefix, app.target.project, app.target.branch),
+    )
   }
 
   async function resolve(target: AppTarget): Promise<Resolved | undefined> {

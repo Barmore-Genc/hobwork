@@ -11,16 +11,21 @@ function hashToken(token: string): string {
 }
 
 // With deviceId, the session belongs to that device's web view and replaces
-// the one it had before.
-export function createSession(db: DatabaseSync, userId: number, now = Date.now(), deviceId?: number): string {
+// the one it had before. `client` is the hob of a hob app on the device (left
+// out for the Hobwork app): each app keeps its own session, so signing one in
+// does not sign the other out.
+export function createSession(db: DatabaseSync, userId: number, now = Date.now(), deviceId?: number, client?: string): string {
   db.prepare('DELETE FROM sessions WHERE expires_at <= ?').run(new Date(now).toISOString())
-  if (deviceId !== undefined) db.prepare('DELETE FROM sessions WHERE device_id = ?').run(deviceId)
+  if (deviceId !== undefined) {
+    db.prepare('DELETE FROM sessions WHERE device_id = ? AND device_client IS ?').run(deviceId, client ?? null)
+  }
   const token = randomBytes(32).toString('base64url')
-  db.prepare('INSERT INTO sessions (user_id, token_hash, expires_at, device_id) VALUES (?, ?, ?, ?)').run(
+  db.prepare('INSERT INTO sessions (user_id, token_hash, expires_at, device_id, device_client) VALUES (?, ?, ?, ?, ?)').run(
     userId,
     hashToken(token),
     new Date(now + SESSION_TTL_SECONDS * 1000).toISOString(),
     deviceId ?? null,
+    deviceId === undefined ? null : (client ?? null),
   )
   return token
 }

@@ -251,6 +251,7 @@ const server = createApp(host, {
     oidc: config.oidc,
     webDist: config.webDist,
     appleAppId: config.appleAppId,
+    ...(config.hobAppIdPrefix ? { hobAppIdPrefix: config.hobAppIdPrefix } : {}),
     trustedProxies: config.trustedProxies,
     privateEgress: config.privateEgress,
   },

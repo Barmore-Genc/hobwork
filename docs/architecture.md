@@ -628,6 +628,10 @@ The host ships as a tarball built by `.github/workflows/release.yml`. Pull reque
 
 Changes that need action from people or agents when a host is upgraded across them. Newest first.
 
+**Hob apps (2026-12-17)**
+
+- **Nothing to do for existing hosts.** Migration `0049_device_session_clients.sql` adds `sessions.device_client` and `device_sign_in_links.client`. Hob association files gain a second entry for the hob's own iPhone app (see Links to hob pages); hosts with another `HOBWORK_APPLE_APP_ID` set `HOBWORK_HOB_APP_ID_PREFIX` to use hob apps.
+
 **Links to hob pages open the app (2026-10-10)**
 
 - **Apps host.** For links to hob pages (`https://<hob>.<apps host>/...`) to open the iOS app, `https://apps.<host>/.well-known/apple-app-site-association` must reach the host: point DNS for the apps host itself at it, add the name to the TLS certificate (`*.apps.<host>` does not cover it) and route it in the reverse proxy. Without that, those links keep opening in Safari. The app also needs a build with the apps host in Associated Domains (`HOBWORK_APPS_HOST` in `apple/README.md`).
@@ -913,6 +917,7 @@ A hob shows something that runs (a print, a dryer, a timer, what someone holds i
 - **Paths**: `components` exclude `/api/*`, `/_hobwork/*` (the sign-in callback must stay in the browser), `/theme/*` and `/.well-known/*`, then (on a hob origin) the hob's `static` directories and its `appLinks.exclude`, and include its `appLinks.include` (default `/*`). `"appLinks": { "include": ["/spool/*", "/bin/*"], "exclude": ["/print/*"] }` in `hobwork.json`, patterns with `*` and `?` as in the association file, at most 32 each. iOS only reads the apps host's file, which no hob's rules can be in, so `GET /api/devices/hobs` lists each hob's rules (`appLinks`) and the app applies them: a link to an excluded path opens in an in-app Safari view (`SFSafariViewController`, which never hands it back as a universal link). The app keeps the rules for 5 minutes and waits at most 5 seconds for them, then uses the defaults.
 - **In the app**: a link to a hob origin goes to an open page of that hob (same origin, so the same branch) that listens for `link.opened`, as `{ url, path }` (`path` with the query), and the app stays on that page; to a page that only listens for `nfc.scanned` as a scan (the triggers run, as before links opened the app); otherwise the web view loads it, signing in as for any hob page. So `/spool/78` from an NFC tag read in the background reaches the open page, which decides what to show. Query forms such as `/?spool=78` are the hob's to handle.
 - The redirect from old links on other sites (for example Home Assistant dashboard URLs on existing tags) to a hob is set up on that site, not in Hobwork.
+- **Hob apps**: a hob can also be its own iPhone app (`apple/HobApp`, built with `just hob-app <hob>`), bundle ID `<prefix><hob>`. On a hob's main origin the association file lists that app first and the Hobwork app second, so iOS opens the hob's app when it is installed. Branch previews and the apps host list the Hobwork app alone. The prefix is `HOBWORK_HOB_APP_ID_PREFIX` (`<team ID>.<bundle ID start>.`), `63QQLP356Q.dev.bgenc.hob.` with the default `HOBWORK_APPLE_APP_ID`; empty turns it off.
 
 #### Host implementation
 

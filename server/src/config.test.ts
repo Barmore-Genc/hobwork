@@ -114,6 +114,14 @@ test('the Apple app ID for universal links has a default and must be <team ID>.<
   expect(loadConfig({}).appleAppId).toBe('63QQLP356Q.dev.bgenc.hobwork')
   expect(loadConfig({ HOBWORK_APPLE_APP_ID: 'ABCDE12345.example.app' }).appleAppId).toBe('ABCDE12345.example.app')
   expect(() => loadConfig({ HOBWORK_APPLE_APP_ID: 'dev.bgenc.hobwork' })).toThrow('<team ID>.<bundle ID>')
+  // Each hob's own iPhone app: on by default with the default app, off with another unless set.
+  expect(loadConfig({}).hobAppIdPrefix).toBe('63QQLP356Q.dev.bgenc.hob.')
+  expect(loadConfig({ HOBWORK_HOB_APP_ID_PREFIX: '' }).hobAppIdPrefix).toBeUndefined()
+  expect(loadConfig({ HOBWORK_APPLE_APP_ID: 'ABCDE12345.example.app' }).hobAppIdPrefix).toBeUndefined()
+  expect(
+    loadConfig({ HOBWORK_APPLE_APP_ID: 'ABCDE12345.example.app', HOBWORK_HOB_APP_ID_PREFIX: 'ABCDE12345.example.hob.' }).hobAppIdPrefix,
+  ).toBe('ABCDE12345.example.hob.')
+  expect(() => loadConfig({ HOBWORK_HOB_APP_ID_PREFIX: 'ABCDE12345.example.hob' })).toThrow('<bundle ID start>.')
 })
 
 test('AI models have defaults, and the environment picks others or turns decision models off', () => {

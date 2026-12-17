@@ -1,2 +1,5 @@
 build/
 *.xcodeproj
+
+# Each hob app's settings and icon (see `just hob-app`)
+hob-apps/

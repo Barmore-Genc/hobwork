@@ -69,6 +69,14 @@ struct HostRequestTests {
         #expect(try body(request) == .object(["returnTo": .string("/auth/app?project=filament")]))
     }
 
+    /// A hob app names its hob, so the host keeps its web session apart from the Hobwork app's.
+    @Test func aHobAppAsksForItsOwnWebSession() throws {
+        var spools = api
+        spools.client = "spools"
+        let request = spools.webSessionRequest(returnTo: "/p/spools/")
+        #expect(try body(request) == .object(["returnTo": .string("/p/spools/"), "app": .string("spools")]))
+    }
+
     @Test func updatesAndClearsThePushGrant() throws {
         let set = api.pushRequest(HostPushGrant(grant: "g1", key: "a2V5"))
         #expect(set.httpMethod == "PUT")

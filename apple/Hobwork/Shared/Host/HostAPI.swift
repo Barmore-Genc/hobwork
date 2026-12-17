@@ -127,6 +127,9 @@ struct HostAPI: Sendable {
     let host: URL
     var token: String?
     var session: URLSession = .shared
+    /// The hob a hob app shows (see `HobApp/`). Its web session is kept apart from the
+    /// Hobwork app's on the same device, so signing one in does not sign the other out.
+    var client: String? = nil
 
     /// Checks that the address is a Hobwork host this app can talk to.
     func probe() async throws(HostProbeError) -> HostInfo {
@@ -211,7 +214,9 @@ struct HostAPI: Sendable {
     }
 
     func webSessionRequest(returnTo: String) -> URLRequest {
-        request(method: "POST", path: "api/devices/web-session", body: ["returnTo": returnTo])
+        var body = ["returnTo": returnTo]
+        if let client { body["app"] = client }
+        return request(method: "POST", path: "api/devices/web-session", body: body)
     }
 
     func pushRequest(_ grant: HostPushGrant?) -> URLRequest {

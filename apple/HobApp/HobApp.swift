@@ -115,42 +115,56 @@ struct HobAppView: View {
     }
 
     var body: some View {
-        if model.pairing == nil {
-            // Scrolls only when it does not fit, for example with the largest text sizes.
-            ViewThatFits(in: .vertical) {
-                signIn
-                ScrollView { signIn }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color("LaunchBackground"))
-            .foregroundStyle(.white)
-            .environment(\.colorScheme, .dark)
-        } else {
-            ZStack {
-                HobWebView(webView: model.web.webView)
-                    .ignoresSafeArea(edges: .bottom)
-                if !model.web.hasLoaded, model.web.loadError == nil {
-                    HobLoadingView(name: model.name)
-                        .transition(.opacity)
+        Group {
+            if model.pairing == nil {
+                // Scrolls only when it does not fit, for example with the largest text sizes.
+                ViewThatFits(in: .vertical) {
+                    signIn
+                    ScrollView { signIn }
                 }
-                if let error = model.web.loadError {
-                    ContentUnavailableView {
-                        Label("Couldn't open \(model.name)", systemImage: "wifi.exclamationmark")
-                    } description: {
-                        Text(error)
-                    } actions: {
-                        Button("Try Again") { model.web.refresh() }
-                            .buttonStyle(.borderedProminent)
-                            .controlSize(.large)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color("LaunchBackground"))
+                .foregroundStyle(.white)
+                .environment(\.colorScheme, .dark)
+            } else {
+                ZStack {
+                    HobWebView(webView: model.web.webView)
+                        .ignoresSafeArea(edges: .bottom)
+                    if !model.web.hasLoaded, model.web.loadError == nil {
+                        HobLoadingView(name: model.name)
+                            .transition(.opacity)
                     }
-                    .background(.background)
+                    if let error = model.web.loadError {
+                        ContentUnavailableView {
+                            Label("Couldn't open \(model.name)", systemImage: "wifi.exclamationmark")
+                        } description: {
+                            Text(error)
+                        } actions: {
+                            Button("Try Again") { model.web.refresh() }
+                                .buttonStyle(.borderedProminent)
+                                .controlSize(.large)
+                        }
+                        .background(.background)
+                    }
                 }
-            }
-            .animation(.easeOut(duration: 0.3), value: model.web.hasLoaded)
-            .alert(model.notice ?? "", isPresented: noticeShown) {
-                Button("OK", role: .cancel) {}
+                .background(topColor.ignoresSafeArea())
+                .animation(.easeOut(duration: 0.3), value: model.web.hasLoaded)
+                .alert(model.notice ?? "", isPresented: noticeShown) {
+                    Button("OK", role: .cancel) {}
+                }
             }
         }
+        // The web view's prefers-color-scheme follows this too, and the status bar text
+        // turns light on dark.
+        .preferredColorScheme(model.appearance.mode.colorScheme)
+    }
+
+    /// The status bar and Dynamic Island area: the page's theme-color, else what the web view
+    /// shows under the page, else the hob's launch background.
+    private var topColor: Color {
+        if let themeColor = model.themeColor { return Color(uiColor: themeColor) }
+        if model.web.hasLoaded { return Color(uiColor: model.web.webView.underPageBackgroundColor) }
+        return Color("LaunchBackground")
     }
 
     private var noticeShown: Binding<Bool> {
@@ -189,6 +203,17 @@ struct HobLoadingView: View {
             withAnimation(.easeIn(duration: 0.25)) { slow = true }
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { breathing = true }
+        }
+    }
+}
+
+private extension HobAppearance {
+    /// Nil follows the phone.
+    var colorScheme: ColorScheme? {
+        switch self {
+        case .system: nil
+        case .light: .light
+        case .dark: .dark
         }
     }
 }

@@ -14,6 +14,12 @@ export type AppInfo = {
   person: { id: number; name: string } | null
 }
 
+// A hob app's appearance. Dark is the default, since the hobs are designed dark.
+export type AppearanceMode = 'system' | 'light' | 'dark'
+
 export const app = {
   info: () => call<AppInfo>('app', 'info'),
+  // Hob apps only: has('app', 'setAppearance') is false in the Hobwork app.
+  appearance: () => call<{ mode: AppearanceMode }>('app', 'appearance'),
+  setAppearance: (mode: AppearanceMode) => call<void>('app', 'setAppearance', { mode }),
 }

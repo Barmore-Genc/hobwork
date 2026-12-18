@@ -434,6 +434,7 @@ final class AppModel {
             person: { [weak self] in await self?.ownerOfDevice() }
         ))
         router.register(ClipboardBridge())
+        router.register(TextBridge())
         router.register(LocalNotificationsBridge())
         router.register(PrintBridge(memory: printers))
         router.register(ShareBridge())

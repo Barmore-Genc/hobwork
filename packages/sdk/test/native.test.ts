@@ -450,3 +450,12 @@ test('shortcuts.set sends the list under one key, and has() tells whether the ap
   await native.shortcuts.set([{ id: 'light', title: 'Light a candle', url: '/#light' }])
   expect(seen).toEqual([{ shortcuts: [{ id: 'light', title: 'Light a candle', url: '/#light' }] }])
 })
+
+test('text.read sends the picture as base64 and the words, and has() tells whether the app offers it', async () => {
+  const seen: unknown[] = []
+  bridge = createFakeBridge({ 'text.read': (args) => (seen.push(args), { text: 'A\nB', lines: [], codes: [] }) })
+  expect(native.has('text', 'read')).toBe(true)
+  const answer = await native.text.read(new Blob([new Uint8Array([1, 2, 3])]), ['Wickula'])
+  expect(seen).toEqual([{ data: 'AQID', customWords: ['Wickula'] }])
+  expect(answer.text).toBe('A\nB')
+})

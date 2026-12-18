@@ -223,6 +223,7 @@ final class HobAppModel {
             appearance: appearance
         ))
         router.register(ClipboardBridge())
+        router.register(TextBridge())
         router.register(LocalNotificationsBridge())
         router.register(PrintBridge(memory: printers))
         router.register(ShareBridge())

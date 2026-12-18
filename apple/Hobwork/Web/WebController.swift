@@ -41,11 +41,34 @@ final class WebController: NSObject {
     override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
+        #if os(iOS)
+            // Page text follows the phone's text size (rule 5.14, native-feel A3).
+            configuration.userContentController.addUserScript(
+                WKUserScript(
+                    source: Self.textSizeScript(percent: Self.textSizePercent(for: UIApplication.shared.preferredContentSizeCategory)),
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true
+                )
+            )
+        #endif
         let gatekeeper = BridgeGatekeeper(store: DefaultsPermissionStore(), prompter: AlertPrompter())
         bridge = NativeBridge(controller: configuration.userContentController, gatekeeper: gatekeeper)
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
+        #if os(iOS)
+            // Pinch-zoom of the page is off inside the app; Safari and home-screen shortcuts keep it (rule 5.14).
+            webView.scrollView.pinchGestureRecognizer?.isEnabled = false
+            webView.scrollView.bouncesZoom = false
+        #endif
         super.init()
+        #if os(iOS)
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(textSizeChanged),
+                name: UIContentSizeCategory.didChangeNotification,
+                object: nil
+            )
+        #endif
         bridge.attach(to: webView, presenter: self)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -120,6 +143,38 @@ final class WebController: NSObject {
     func goHome() {
         startOpening(home)
     }
+
+    #if os(iOS)
+        /// The page's text scale in percent for the phone's text size (rule 5.14).
+        nonisolated static func textSizePercent(for category: UIContentSizeCategory) -> Int {
+            switch category {
+            case .extraSmall: 82
+            case .small: 88
+            case .medium: 94
+            case .large: 100
+            case .extraLarge: 112
+            case .extraExtraLarge: 124
+            case .extraExtraExtraLarge: 135
+            case .accessibilityMedium: 160
+            case .accessibilityLarge: 190
+            case .accessibilityExtraLarge: 235
+            case .accessibilityExtraExtraLarge: 275
+            case .accessibilityExtraExtraExtraLarge: 310
+            default: 100
+            }
+        }
+
+        /// The script that sets the page's text scale.
+        nonisolated static func textSizeScript(percent: Int) -> String {
+            "document.documentElement.style.webkitTextSizeAdjust = \"\(percent)%\""
+        }
+
+        /// The person changed the phone's text size while a page is open.
+        @objc private func textSizeChanged() {
+            let percent = Self.textSizePercent(for: UIApplication.shared.preferredContentSizeCategory)
+            webView.evaluateJavaScript(Self.textSizeScript(percent: percent))
+        }
+    #endif
 
     func goBack() {
         webView.goBack()

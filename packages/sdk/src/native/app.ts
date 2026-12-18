@@ -1,4 +1,4 @@
-import { call, type NativePlatform } from './bridge.ts'
+import { call, on, type NativePlatform } from './bridge.ts'
 
 export type AppInfo = {
   platform: NativePlatform
@@ -18,6 +18,11 @@ export type AppInfo = {
 export type AppearanceMode = 'system' | 'light' | 'dark'
 
 export const app = {
+  // Called when the person pulls the page down in the app. A page that
+  // listens refreshes its own data (the app shows its spinner for a moment
+  // and does not reload); a page that does not listen is reloaded. Returns a
+  // function that stops listening.
+  onRefresh: (listener: () => void) => on<null>('app.refresh', () => listener()),
   info: () => call<AppInfo>('app', 'info'),
   // Hob apps only: has('app', 'setAppearance') is false in the Hobwork app.
   appearance: () => call<{ mode: AppearanceMode }>('app', 'appearance'),

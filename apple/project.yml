@@ -223,6 +223,7 @@ targets:
           NSAllowsLocalNetworking: true
         NFCReaderUsageDescription: $(HOB_APP_NAME) reads and writes NFC tags when you ask it to.
         NSCameraUsageDescription: $(HOB_APP_NAME) scans barcodes and takes photos when you ask it to.
+        NSAlarmKitUsageDescription: $(HOB_APP_NAME) sets alarms and timers when you ask it to.
         com.apple.developer.nfc.readersession.iso7816.select-identifiers: [D2760000850101]
     settings:
       base:

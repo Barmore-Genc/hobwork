@@ -27,6 +27,7 @@ final class HobAppModel {
 
     @ObservationIgnored let web = WebController()
     @ObservationIgnored private let nfc = CoreNFCTagSession()
+    @ObservationIgnored private let alarms = AlarmKitScheduler()
     @ObservationIgnored private let printers = PrinterMemory()
     @ObservationIgnored private var owner: AppInfoBridge.Person?
     /// This hob's notifications, which the host sends here instead of to the Hobwork app once
@@ -216,6 +217,15 @@ final class HobAppModel {
             return try await api.handoff(hob: hob, device: device, capability: "nfc", method: method, args: args)
         }
         router.register(NFCBridge(session: nfc, host: { [weak self] in self?.pairing?.host }, handoff: handoff))
+        router.register(AlarmsBridge(capability: AlarmsCapability(scheduler: alarms)) { [weak self] in
+            await self?.authorizeAlarms() ?? false
+        })
+    }
+
+    private func authorizeAlarms() async -> Bool {
+        if alarms.isAuthorized { return true }
+        _ = await alarms.requestAuthorization()
+        return alarms.isAuthorized
     }
 
     private func ownerOfDevice() async -> AppInfoBridge.Person? {

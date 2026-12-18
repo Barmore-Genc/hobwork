@@ -1,0 +1,62 @@
+import SwiftUI
+
+/// The family look for the iPhone apps (hob-family-design.md, section 5): sizes and the three shared pieces.
+enum Family {
+    static let cardRadius: CGFloat = 22
+    static let buttonRadius: CGFloat = 12
+    static let pagePadding: CGFloat = 16
+    static let cardPadding: CGFloat = 16
+    static let gap: CGFloat = 8
+    static let minTap: CGFloat = 44
+}
+
+/// The one big button on a screen: 50 high, radius 12, the accent behind `OnAccent` text.
+struct FamilyPrimaryButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.headline)
+            .foregroundStyle(Color("OnAccent"))
+            .frame(maxWidth: .infinity, minHeight: 50)
+            .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Family.buttonRadius, style: .continuous))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)
+            .contentShape(.rect)
+    }
+}
+
+/// Other full width buttons: 44 high, radius 12, a raised surface with accent text.
+struct FamilySecondaryButton: ButtonStyle {
+    @Environment(\.isEnabled) private var isEnabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(Color.accentColor)
+            .frame(maxWidth: .infinity, minHeight: Family.minTap)
+            .background(Color.accentColor.opacity(0.16), in: RoundedRectangle(cornerRadius: Family.buttonRadius, style: .continuous))
+            .opacity(isEnabled ? (configuration.isPressed ? 0.7 : 1) : 0.4)
+            .contentShape(.rect)
+    }
+}
+
+#if canImport(UIKit)
+extension View {
+    /// A card or tile that is not a `List` row: the neon outline and a soft glow, dropped with Reduce Transparency or Increase Contrast.
+    func familyCard() -> some View { modifier(FamilyCard()) }
+}
+
+private struct FamilyCard: ViewModifier {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    func body(content: Content) -> some View {
+        let quiet = reduceTransparency || contrast == .increased
+        content
+            .padding(Family.cardPadding)
+            .background(Color(.secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: Family.cardRadius, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: Family.cardRadius, style: .continuous).stroke(Color.accentColor.opacity(0.72), lineWidth: 1))
+            .shadow(color: quiet ? .clear : Color.accentColor.opacity(0.3), radius: 8)
+    }
+}
+#endif

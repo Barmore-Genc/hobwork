@@ -61,10 +61,14 @@ private struct UncheckedUserInfo: @unchecked Sendable {
 struct HobAppView: View {
     let model: HobAppModel
     @Environment(\.openURL) private var openURL
+    @State private var missing = false
 
-    /// The Hobwork app signs this iPhone in; coming back here picks the sign-in up.
+    /// The Hobwork app signs this iPhone in; coming back here picks the sign-in up. Without the app, say so.
     private func openHobwork() {
-        if let url = URL(string: "hobwork://") { openURL(url) }
+        guard let url = URL(string: "hobwork://") else { return }
+        openURL(url) { accepted in
+            if !accepted { missing = true }
+        }
     }
 
     /// Laid out like the Pocket ID sign-in the hob pages use: logo, a serif title, one
@@ -72,7 +76,7 @@ struct HobAppView: View {
     private var signIn: some View {
         VStack(spacing: 0) {
             Spacer(minLength: 48)
-            Image("HobworkLogo")
+            Image("LaunchIcon")
                 .resizable()
                 .scaledToFit()
                 .frame(width: 80, height: 80)
@@ -80,8 +84,7 @@ struct HobAppView: View {
                 .accessibilityHidden(true)
                 .padding(.bottom, 28)
             Text("Sign in to \(model.name)")
-                .font(.largeTitle.weight(.bold))
-                .fontDesign(.serif)
+                .font(.title2.bold())
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 12)
             Text("\(model.name) uses your Hobwork sign-in. Open Hobwork to connect this \(UIDevice.current.model), then come back.")
@@ -89,14 +92,9 @@ struct HobAppView: View {
                 .foregroundStyle(.white.opacity(0.65))
                 .multilineTextAlignment(.center)
                 .padding(.bottom, 36)
-            Button(action: openHobwork) {
-                Text("Open Hobwork")
-                    .font(.headline)
-                    .foregroundStyle(.black)
-                    .frame(maxWidth: 320, minHeight: 50)
-                    .background(.white.opacity(0.92), in: .capsule)
-            }
-            .buttonStyle(.plain)
+            Button("Open Hobwork", action: openHobwork)
+                .buttonStyle(FamilyPrimaryButton())
+                .frame(maxWidth: 320)
             Spacer(minLength: 48)
             Button { model.reload() } label: {
                 Text("Signed in already? Check again")
@@ -126,12 +124,17 @@ struct HobAppView: View {
                 .background(Color("LaunchBackground"))
                 .foregroundStyle(.white)
                 .environment(\.colorScheme, .dark)
+                .alert("Hobwork is not on this \(UIDevice.current.model)", isPresented: $missing) {
+                    Button("OK", role: .cancel) {}
+                } message: {
+                    Text("Install the Hobwork app, connect it, then come back.")
+                }
             } else {
                 ZStack {
                     HobWebView(webView: model.web.webView)
                         .ignoresSafeArea(edges: .bottom)
                     if !model.web.hasLoaded, model.web.loadError == nil {
-                        HobLoadingView(name: model.name)
+                        HobLoadingView(name: model.name, retry: { model.web.refresh() })
                             .transition(.opacity)
                     }
                     if let error = model.web.loadError {
@@ -178,7 +181,9 @@ struct HobAppView: View {
 /// view fades out once the page is ready.
 struct HobLoadingView: View {
     let name: String
+    let retry: () -> Void
     @State private var slow = false
+    @State private var verySlow = false
     @State private var breathing = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -196,6 +201,19 @@ struct HobLoadingView: View {
                 .opacity(slow ? 1 : 0)
                 .offset(y: 96)
                 .accessibilityLabel("Opening \(name)")
+            if verySlow {
+                VStack(spacing: 12) {
+                    Text("Still opening \(name)")
+                        .font(.subheadline)
+                        .foregroundStyle(.white.opacity(0.65))
+                        .multilineTextAlignment(.center)
+                    Button("Try Again", action: retry)
+                        .buttonStyle(FamilySecondaryButton())
+                        .frame(width: 200)
+                }
+                .offset(y: 160)
+                .transition(.opacity)
+            }
         }
         .ignoresSafeArea()
         .task {
@@ -203,6 +221,10 @@ struct HobLoadingView: View {
             withAnimation(.easeIn(duration: 0.25)) { slow = true }
             guard !reduceMotion else { return }
             withAnimation(.easeInOut(duration: 1.1).repeatForever(autoreverses: true)) { breathing = true }
+        }
+        .task {
+            try? await Task.sleep(for: .seconds(10.6))
+            withAnimation(.easeIn(duration: 0.25)) { verySlow = true }
         }
     }
 }

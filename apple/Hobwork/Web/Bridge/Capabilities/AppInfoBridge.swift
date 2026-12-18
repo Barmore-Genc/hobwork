@@ -1,6 +1,7 @@
 import Foundation
 
-/// `app.info`: which app, device and person a hob page runs for.
+/// `app.info`, and in hob apps `app.appearance` and `app.setAppearance`: which app, device
+/// and person a hob page runs for, and the hob app's appearance.
 @MainActor
 final class AppInfoBridge: BridgeCapability {
     struct Person: Equatable, Sendable {
@@ -9,14 +10,23 @@ final class AppInfoBridge: BridgeCapability {
     }
 
     let name = "app"
-    let methods = ["info"]
+    let methods: [String]
     private let deviceName: () -> String?
     private let person: () async -> Person?
+    /// The hob app's appearance. Nil in the Hobwork app, which has none, so `has` leaves the
+    /// methods out there.
+    private let appearance: HobAppearanceSetting?
 
     /// `deviceName` is the name hobs use for this device, `person` its owner on the host.
-    init(deviceName: @escaping () -> String?, person: @escaping () async -> Person?) {
+    init(
+        deviceName: @escaping () -> String?,
+        person: @escaping () async -> Person?,
+        appearance: HobAppearanceSetting? = nil
+    ) {
         self.deviceName = deviceName
         self.person = person
+        self.appearance = appearance
+        methods = appearance == nil ? ["info"] : ["info", "appearance", "setAppearance"]
     }
 
     /// `0.1.0 (202612170000)`, from the running app's Info.plist (the Hobwork app or a hob app).
@@ -28,6 +38,21 @@ final class AppInfoBridge: BridgeCapability {
     }
 
     func call(_ method: String, args: JSONValue, context: BridgeContext) async throws -> JSONValue {
+        switch method {
+        case "appearance":
+            guard let appearance else { throw BridgeError.unavailable("This app has no app.appearance") }
+            return .object(["mode": .string(appearance.mode.rawValue)])
+        case "setAppearance":
+            guard let appearance else { throw BridgeError.unavailable("This app has no app.setAppearance") }
+            let raw = try args.requiredString("mode")
+            guard let mode = HobAppearance(rawValue: raw) else {
+                throw BridgeError.failed("mode must be system, light or dark")
+            }
+            appearance.mode = mode
+            return .null
+        default:
+            break
+        }
         let person = await person()
         return .object([
             "platform": .string(Hello.platform),

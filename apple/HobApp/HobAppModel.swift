@@ -20,6 +20,10 @@ final class HobAppModel {
     private(set) var pairing: Pairing?
     /// Shown over the page, for example after a scanned tag no page took.
     var notice: String?
+    /// The hob's appearance, applied at the root view; `app.setAppearance` changes it.
+    let appearance = HobAppearanceSetting()
+    /// The page's `<meta name="theme-color">`, behind the status bar and Dynamic Island.
+    private(set) var themeColor: UIColor?
 
     @ObservationIgnored let web = WebController()
     @ObservationIgnored private let nfc = CoreNFCTagSession()
@@ -32,6 +36,7 @@ final class HobAppModel {
         relay: RelayClient(asserter: SystemAppAttest()),
         attester: SystemAppAttest()
     )
+    @ObservationIgnored private var themeObservation: NSKeyValueObservation?
 
     init(bundle: Bundle = .main) {
         let info = bundle.infoDictionary ?? [:]
@@ -45,6 +50,10 @@ final class HobAppModel {
             web.webView.isOpaque = false
             web.webView.backgroundColor = background
             web.webView.scrollView.backgroundColor = background
+        }
+        // The page's theme-color can change as it loads and navigates.
+        themeObservation = web.webView.observe(\.themeColor) { [weak self] webView, _ in
+            MainActor.assumeIsolated { self?.themeColor = webView.themeColor }
         }
         registerBridge()
         reload()
@@ -193,7 +202,8 @@ final class HobAppModel {
         let router = web.bridge.router
         router.register(AppInfoBridge(
             deviceName: { [weak self] in self?.pairing?.credentials.name },
-            person: { [weak self] in await self?.ownerOfDevice() }
+            person: { [weak self] in await self?.ownerOfDevice() },
+            appearance: appearance
         ))
         router.register(ClipboardBridge())
         router.register(LocalNotificationsBridge())

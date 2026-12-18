@@ -24,7 +24,7 @@ import { share } from './share.ts'
 
 export { NativeError } from './bridge.ts'
 export type { NativeBridge, NativeData, NativeErrorCode, NativePlatform, NativeReply } from './bridge.ts'
-export type { AppInfo } from './app.ts'
+export type { AppInfo, AppearanceMode } from './app.ts'
 export type {
   CameraButton,
   CameraCode,

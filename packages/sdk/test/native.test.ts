@@ -74,6 +74,27 @@ test('calls send their arguments and resolve with the value', async () => {
   ])
 })
 
+test('appearance is read and set through the app capability', async () => {
+  let mode = 'dark'
+  bridge = createFakeBridge({
+    'app.appearance': () => ({ mode }),
+    'app.setAppearance': (args) => {
+      mode = (args as { mode: string }).mode
+      return null
+    },
+  })
+  expect(native.has('app', 'appearance')).toBe(true)
+  expect(native.has('app', 'setAppearance')).toBe(true)
+  expect(await native.app.appearance()).toEqual({ mode: 'dark' })
+  await native.app.setAppearance('system')
+  expect(await native.app.appearance()).toEqual({ mode: 'system' })
+  expect(bridge.calls).toEqual([
+    { capability: 'app', method: 'appearance', args: null },
+    { capability: 'app', method: 'setAppearance', args: { mode: 'system' } },
+    { capability: 'app', method: 'appearance', args: null },
+  ])
+})
+
 test('errors keep the code the app sent, and unknown codes become failed', async () => {
   bridge = createFakeBridge({
     'clipboard.read': () => {

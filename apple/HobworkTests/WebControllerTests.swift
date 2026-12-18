@@ -24,6 +24,12 @@ struct WebControllerTests {
         )
     }
 
+    /// Swipe from the left edge goes back, and a long press on a link shows no Safari preview.
+    @Test func feelsLikeAnAppNotABrowser() {
+        #expect(web.webView.allowsBackForwardNavigationGestures)
+        #expect(!web.webView.allowsLinkPreview)
+    }
+
     @Test func startsOnTheHobs() async throws {
         connect()
         for _ in 0 ..< 100 where sessions.paths.isEmpty {

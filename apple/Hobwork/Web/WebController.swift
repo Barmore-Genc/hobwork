@@ -216,7 +216,7 @@ final class WebController: NSObject {
     func refresh() {
         signInAttempts = 0
         if loadError != nil || webView.url == nil {
-            startOpening(currentPath ?? "/")
+            startOpening(currentPath ?? home)
         } else {
             webView.reload()
         }

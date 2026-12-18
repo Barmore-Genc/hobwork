@@ -13,9 +13,10 @@ struct WebControllerTests {
     let web = WebController()
     let sessions = Sessions()
 
-    func connect() {
+    func connect(home: String = "/") {
         web.configure(
             host: URL(string: "https://hobwork.invalid")!,
+            home: home,
             requestWebSession: { [sessions] path in
                 sessions.paths.append(path)
                 throw URLError(.cannotFindHost)
@@ -57,6 +58,20 @@ struct WebControllerTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(sessions.paths == ["/"])
+    }
+
+    /// "Try Again" on a hob app's error screen opens that hob again, not Hobwork's own home page.
+    @Test func tryAgainOpensTheHobAgain() async throws {
+        connect(home: "/p/spools/")
+        for _ in 0 ..< 100 where sessions.paths.isEmpty || web.loadError == nil {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(web.loadError != nil)
+        web.refresh()
+        for _ in 0 ..< 100 where sessions.paths.count < 2 {
+            try await Task.sleep(for: .milliseconds(50))
+        }
+        #expect(sessions.paths == ["/p/spools/", "/p/spools/"])
     }
 
     /// A tapped notification, Live Activity or icon that starts the app.

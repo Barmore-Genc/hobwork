@@ -117,7 +117,34 @@ struct CameraBridgeTests {
         #expect(prompter.questions == ["Let “filament” use the camera?"])
     }
 
+    @Test func guideFramesAreCentredAndSizedForBarcodesAndLabels() {
+        #expect(CameraGuide.barcode.frame.width == 0.8)
+        #expect(CameraGuide.barcode.frame.height == 0.25)
+        #expect(CameraGuide.label.frame.width == 0.85)
+        #expect(CameraGuide.label.frame.height == 0.55)
+        for guide in [CameraGuide.barcode, .label] {
+            #expect(abs(guide.frame.midX - 0.5) < 1e-9)
+            #expect(abs(guide.frame.midY - 0.5) < 1e-9)
+        }
+    }
+
+    @Test func aGuideSetsTheRegionAndDefaultGuidanceUnlessThePageGivesOwn() async throws {
+        #expect(await call(router(), "startScan", #"{"guide":"label"}"#)["ok"] == .bool(true))
+        var options = try #require(camera.started.last)
+        #expect(options.guide == .label)
+        #expect(options.viewfinder == CameraGuide.label.frame)
+        #expect(options.guidance == "Fit the whole label inside the frame")
+        #expect(await call(router(), "startScan", #"{"guide":"barcode","guidance":"Mine","regionOfInterest":{"x":0.1,"y":0.1,"width":0.5,"height":0.5}}"#)["ok"] == .bool(true))
+        options = try #require(camera.started.last)
+        #expect(options.guidance == "Mine")
+        #expect(options.viewfinder == CGRect(x: 0.1, y: 0.1, width: 0.5, height: 0.5))
+        #expect(await call(router(), "startScan", #"{}"#)["ok"] == .bool(true))
+        #expect(try #require(camera.started.last).guide == nil)
+        #expect(try #require(camera.started.last).viewfinder == nil)
+    }
+
     @Test(arguments: [
+        #"{"guide":"qr"}"#,
         #"{"symbologies":["barcode"]}"#,
         #"{"regionOfInterest":{"x":0.5,"y":0,"width":0.8,"height":1}}"#,
         #"{"buttons":[{"id":"a","label":"A"},{"id":"b","label":"B"},{"id":"c","label":"C"},{"id":"d","label":"D"}]}"#,

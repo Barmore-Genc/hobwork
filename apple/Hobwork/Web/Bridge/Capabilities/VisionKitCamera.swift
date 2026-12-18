@@ -115,6 +115,54 @@
 
     /// The scanner: VisionKit's live viewfinder with close and torch buttons, the page's
     /// status text and buttons, and a shutter.
+    /// Dims the camera outside the frame and draws the frame's corners.
+    private final class GuideOverlay: UIView {
+        var frameFraction = CGRect.zero { didSet { setNeedsDisplay() } }
+        var confirming = false { didSet { setNeedsDisplay() } }
+
+        override init(frame: CGRect) {
+            super.init(frame: frame)
+            backgroundColor = .clear
+            contentMode = .redraw
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+        override func draw(_ rect: CGRect) {
+            let hole = CGRect(
+                x: frameFraction.minX * bounds.width, y: frameFraction.minY * bounds.height,
+                width: frameFraction.width * bounds.width, height: frameFraction.height * bounds.height
+            )
+            let radius: CGFloat = 20
+            let dim = UIBezierPath(rect: bounds)
+            dim.append(UIBezierPath(roundedRect: hole, cornerRadius: radius))
+            dim.usesEvenOddFillRule = true
+            UIColor.black.withAlphaComponent(0.5).setFill()
+            dim.fill()
+
+            (confirming ? UIColor.systemGreen : tintColor).setStroke()
+            let arm: CGFloat = 28
+            let corners = UIBezierPath()
+            corners.lineWidth = 4
+            corners.lineCapStyle = .round
+            let r = hole.insetBy(dx: 0, dy: 0)
+            corners.move(to: CGPoint(x: r.minX, y: r.minY + arm)); corners.addLine(to: CGPoint(x: r.minX, y: r.minY + radius))
+            corners.addArc(withCenter: CGPoint(x: r.minX + radius, y: r.minY + radius), radius: radius, startAngle: .pi, endAngle: .pi * 1.5, clockwise: true)
+            corners.addLine(to: CGPoint(x: r.minX + arm, y: r.minY))
+            corners.move(to: CGPoint(x: r.maxX - arm, y: r.minY)); corners.addLine(to: CGPoint(x: r.maxX - radius, y: r.minY))
+            corners.addArc(withCenter: CGPoint(x: r.maxX - radius, y: r.minY + radius), radius: radius, startAngle: .pi * 1.5, endAngle: 0, clockwise: true)
+            corners.addLine(to: CGPoint(x: r.maxX, y: r.minY + arm))
+            corners.move(to: CGPoint(x: r.maxX, y: r.maxY - arm)); corners.addLine(to: CGPoint(x: r.maxX, y: r.maxY - radius))
+            corners.addArc(withCenter: CGPoint(x: r.maxX - radius, y: r.maxY - radius), radius: radius, startAngle: 0, endAngle: .pi / 2, clockwise: true)
+            corners.addLine(to: CGPoint(x: r.maxX - arm, y: r.maxY))
+            corners.move(to: CGPoint(x: r.minX + arm, y: r.maxY)); corners.addLine(to: CGPoint(x: r.minX + radius, y: r.maxY))
+            corners.addArc(withCenter: CGPoint(x: r.minX + radius, y: r.maxY - radius), radius: radius, startAngle: .pi / 2, endAngle: .pi, clockwise: true)
+            corners.addLine(to: CGPoint(x: r.minX, y: r.maxY - arm))
+            corners.stroke()
+        }
+    }
+
     private final class ScannerController: UIViewController, DataScannerViewControllerDelegate {
         /// Position changes of codes in view are reported at most this often.
         private static let updateInterval: TimeInterval = 0.2
@@ -130,6 +178,7 @@
         private let torchButton = UIButton(configuration: .glass())
         private let shutterButton = UIButton(type: .custom)
         private let guidanceLabel = UILabel()
+        private let guideOverlay = GuideOverlay()
         private let guidancePill = UIVisualEffectView(effect: UIGlassEffect())
 
         var guidance: String? {
@@ -170,6 +219,14 @@
             scanner.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
             view.addSubview(scanner.view)
             scanner.didMove(toParent: self)
+            if let frame = options.guide?.frame {
+                guideOverlay.frameFraction = frame
+                guideOverlay.frame = view.bounds
+                guideOverlay.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+                guideOverlay.isUserInteractionEnabled = false
+                guideOverlay.isAccessibilityElement = false
+                view.addSubview(guideOverlay)
+            }
             layOutControls()
         }
 
@@ -187,7 +244,7 @@
 
         override func viewDidLayoutSubviews() {
             super.viewDidLayoutSubviews()
-            guard let region = options.regionOfInterest else { return }
+            guard let region = options.viewfinder else { return }
             let size = scanner.view.bounds.size
             scanner.regionOfInterest = CGRect(
                 x: region.minX * size.width, y: region.minY * size.height,
@@ -347,6 +404,14 @@
             return photo
         }
 
+        /// The frame turns green for 0.3 s and a success haptic plays. A colour change only, so Reduce Motion needs nothing more.
+        private func confirmRead() {
+            guard !guideOverlay.confirming else { return }
+            guideOverlay.confirming = true
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.guideOverlay.confirming = false }
+        }
+
         private func flash() {
             let cover = UIView(frame: view.bounds)
             cover.backgroundColor = .white
@@ -392,7 +457,9 @@
             let now = Date()
             guard force || now.timeIntervalSince(lastReport) >= Self.updateInterval else { return }
             lastReport = now
-            events.codes(items.compactMap(code))
+            let codes = items.compactMap(code)
+            if !codes.isEmpty, options.guide != nil { confirmRead() }
+            events.codes(codes)
         }
 
         private func code(_ item: RecognizedItem) -> CameraCode? {

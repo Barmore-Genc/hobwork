@@ -66,6 +66,9 @@ export type CameraScanOptions = {
   guidance?: string
   // Only read codes inside this part of the view.
   regionOfInterest?: CameraRect
+  // Draws a frame to line the barcode or label up in, dims the rest, and reads
+  // only inside it (unless regionOfInterest is given). Without one, no frame.
+  guide?: 'barcode' | 'label'
   // A shutter button that takes a photo (onPhoto) without ending the scan.
   shutter?: boolean
   // Size and quality of the shutter's photos.

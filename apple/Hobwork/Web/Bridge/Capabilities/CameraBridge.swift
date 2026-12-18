@@ -17,6 +17,22 @@
         var quality = 0.8
     }
 
+    /// A frame drawn over the camera view to line a barcode or a label up in.
+    enum CameraGuide: String, Sendable {
+        case barcode
+        case label
+
+        /// Fractions of the camera view, centred.
+        var frame: CGRect {
+            let (width, height): (Double, Double) = self == .barcode ? (0.8, 0.25) : (0.85, 0.55)
+            return CGRect(x: (1 - width) / 2, y: (1 - height) / 2, width: width, height: height)
+        }
+
+        var defaultGuidance: String {
+            self == .barcode ? "Line up the barcode inside the frame" : "Fit the whole label inside the frame"
+        }
+    }
+
     struct CameraButton: Equatable, Sendable {
         var id: String
         var label: String
@@ -32,9 +48,13 @@
         var guidance: String?
         /// Fractions of the camera view.
         var regionOfInterest: CGRect?
+        var guide: CameraGuide?
         var shutter = false
         var photo = CameraPhotoOptions()
         var buttons: [CameraButton] = []
+
+        /// The part of the view codes are read in: the page's region, else the guide's frame.
+        var viewfinder: CGRect? { regionOfInterest ?? guide?.frame }
     }
 
     /// A code in view, as the scanner reports it.
@@ -293,7 +313,11 @@
             }
             options.multiple = try args.bool("multiple") ?? false
             options.torch = try args.bool("torch") ?? false
-            options.guidance = try guidance(args)
+            if let name = try args.string("guide") {
+                guard let guide = CameraGuide(rawValue: name) else { throw .failed("guide must be barcode or label") }
+                options.guide = guide
+            }
+            options.guidance = try guidance(args) ?? options.guide?.defaultGuidance
             options.shutter = try args.bool("shutter") ?? false
             if let photo = args["photo"], photo != .null { options.photo = try photoOptions(photo) }
             if let region = args["regionOfInterest"], region != .null {

@@ -442,3 +442,11 @@ test('Apple Home discovers characteristic metadata and reads and writes raw IDs'
     { capability: 'homekit', method: 'set', args: { accessory: 'A1', characteristic: 'C1', value: true } },
   ])
 })
+
+test('shortcuts.set sends the list under one key, and has() tells whether the app offers it', async () => {
+  const seen: unknown[] = []
+  bridge = createFakeBridge({ 'shortcuts.set': (args) => void seen.push(args) })
+  expect(native.has('shortcuts')).toBe(true)
+  await native.shortcuts.set([{ id: 'light', title: 'Light a candle', url: '/#light' }])
+  expect(seen).toEqual([{ shortcuts: [{ id: 'light', title: 'Light a candle', url: '/#light' }] }])
+})

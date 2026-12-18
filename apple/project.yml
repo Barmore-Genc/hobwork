@@ -10,6 +10,11 @@ options:
 settings:
   base:
     SWIFT_VERSION: "6.0"
+    # The public build passes HOBWORK_EDITION_CONDITIONS=PUBLIC to xcodebuild, which
+    # compiles Edition.swift's `#if PUBLIC`. Targets that add their own conditions keep
+    # `$(inherited)` so these reach them too.
+    HOBWORK_EDITION_CONDITIONS: ""
+    SWIFT_ACTIVE_COMPILATION_CONDITIONS: "$(inherited) $(HOBWORK_EDITION_CONDITIONS)"
     DEVELOPMENT_TEAM: 63QQLP356Q
     CODE_SIGN_STYLE: Automatic
     MARKETING_VERSION: "0.1.0"

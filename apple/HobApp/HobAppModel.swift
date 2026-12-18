@@ -1,3 +1,4 @@
+import AppIntents
 import Foundation
 import Observation
 import os
@@ -164,6 +165,21 @@ final class HobAppModel {
         reload()
         web.checkSession()
         if pairing != nil { push.refresh() }
+        if let path = HobShortcutHandoff.pending {
+            HobShortcutHandoff.pending = nil
+            openShortcut(path)
+        }
+    }
+
+    /// A page asked for by Siri or the Shortcuts app: a path on this hob's own origin.
+    private func openShortcut(_ path: String) {
+        guard pairing != nil, let policy = web.linkPolicy else { return }
+        if let current = web.webView.url, policy.hobOrigin(of: current)?.hob == hob, let scheme = current.scheme, let host = current.host() {
+            let port = current.port.map { ":\($0)" } ?? ""
+            web.open(link: "\(scheme)://\(host)\(port)\(path)")
+        } else {
+            web.open(link: "/p/\(hob)\(path)")
+        }
     }
 
     /// A link to this hob's origin (a tag, a QR code, a link elsewhere) goes to an open page
@@ -217,6 +233,7 @@ final class HobAppModel {
             return try await api.handoff(hob: hob, device: device, capability: "nfc", method: method, args: args)
         }
         router.register(NFCBridge(session: nfc, host: { [weak self] in self?.pairing?.host }, handoff: handoff))
+        router.register(ShortcutsBridge(hob: hob) { HobAppShortcuts.updateAppShortcutParameters() })
         router.register(AlarmsBridge(capability: AlarmsCapability(scheduler: alarms)) { [weak self] in
             await self?.authorizeAlarms() ?? false
         })

@@ -99,3 +99,18 @@ struct HobAppearanceTests {
         #expect(get["error"]?["code"] == .string("unavailable"))
     }
 }
+
+/// The hob apps carry the Hobwork app's alarms: the bridge is registered and iOS has its purpose string.
+struct HobAppAlarmsWiringTests {
+    private func read(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appending(path: path), encoding: .utf8)
+    }
+
+    @Test func hobAppsRegisterAlarmsAndExplainTheirUse() throws {
+        #expect(try read("HobApp/HobAppModel.swift").contains("router.register(AlarmsBridge("))
+        let project = try read("project.yml")
+        let hobApp = try #require(project.range(of: "\n  HobApp:\n"))
+        #expect(project[hobApp.upperBound...].contains("NSAlarmKitUsageDescription: $(HOB_APP_NAME)"))
+    }
+}

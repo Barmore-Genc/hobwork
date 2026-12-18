@@ -26,6 +26,8 @@
 	<false/>
 	<key>NFCReaderUsageDescription</key>
 	<string>$(HOB_APP_NAME) reads and writes NFC tags when you ask it to.</string>
+	<key>NSAlarmKitUsageDescription</key>
+	<string>$(HOB_APP_NAME) sets alarms and timers when you ask it to.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

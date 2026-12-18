@@ -30,6 +30,27 @@ struct WebControllerTests {
         #expect(!web.webView.allowsLinkPreview)
     }
 
+    /// A pull down reloads a page, unless the page listens for `app.refresh`.
+    @Test func aPullReloadsUnlessThePageListens() async throws {
+        connect()
+        let page = URL(string: "https://filament.apps.hobwork.invalid/spools")!
+        #expect(web.pullAction(for: page) == .reload)
+        #expect(web.pullAction(for: nil) == .reload)
+
+        let origin = try #require(web.linkPolicy?.hobOrigin(of: page))
+        let subscribe: JSONValue = .object([
+            "capability": .string("bridge"),
+            "method": .string("subscribe"),
+            "args": .object(["event": .string("app.refresh")]),
+            "page": .string("p1"),
+        ])
+        _ = await web.bridge.router.handle(body: subscribe, origin: origin, frame: Frame(), presenter: FakePresenter())
+        #expect(web.pullAction(for: page) == .page(origin))
+        // Another hob's page, and a Hobwork page, still reload.
+        #expect(web.pullAction(for: URL(string: "https://sleep.apps.hobwork.invalid/")!) == .reload)
+        #expect(web.pullAction(for: URL(string: "https://hobwork.invalid/")!) == .reload)
+    }
+
     @Test func startsOnTheHobs() async throws {
         connect()
         for _ in 0 ..< 100 where sessions.paths.isEmpty {

@@ -75,7 +75,7 @@ final class WebController: NSObject {
         webView.uiDelegate = self
         #if os(iOS)
             let refresh = UIRefreshControl()
-            refresh.addAction(UIAction { [weak self] _ in self?.refresh() }, for: .valueChanged)
+            refresh.addAction(UIAction { [weak self] _ in self?.pull() }, for: .valueChanged)
             webView.scrollView.refreshControl = refresh
         #endif
         observations.append(webView.observe(\.canGoBack) { [weak self] webView, _ in
@@ -179,6 +179,38 @@ final class WebController: NSObject {
 
     func goBack() {
         webView.goBack()
+    }
+
+    /// What a pull down does: a page that listens for `app.refresh` (`native.app.onRefresh`)
+    /// is told and refreshes itself; any other page reloads.
+    enum PullAction: Equatable {
+        case reload
+        case page(HobOrigin)
+    }
+
+    /// How long the spinner stays after the page was told, since a page does not answer.
+    static let pullSpinnerTime: Duration = .milliseconds(1500)
+
+    @ObservationIgnored private var pullSpinner: Task<Void, Never>?
+
+    func pullAction(for url: URL?) -> PullAction {
+        guard let url, let origin = policy?.hobOrigin(of: url),
+              bridge.router.listens("app.refresh", origin: origin) else { return .reload }
+        return .page(origin)
+    }
+
+    func pull() {
+        switch pullAction(for: webView.url) {
+        case .reload:
+            refresh()
+        case let .page(origin):
+            bridge.router.emit("app.refresh", data: .null, to: origin)
+            pullSpinner?.cancel()
+            pullSpinner = Task { [weak self] in
+                try? await Task.sleep(for: Self.pullSpinnerTime)
+                if !Task.isCancelled { self?.endRefreshing() }
+            }
+        }
     }
 
     func refresh() {

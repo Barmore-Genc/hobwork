@@ -366,6 +366,16 @@ test('links opened while a page listens arrive as link.opened', async () => {
   expect(opened).toEqual([{ url: 'https://filament.apps.example.com/spool/78', path: '/spool/78' }])
 })
 
+test('a pull down reaches the page as app.refresh until it stops listening', () => {
+  bridge = createFakeBridge({})
+  let pulls = 0
+  const stop = native.app.onRefresh(() => pulls++)
+  bridge.emit('app.refresh', null)
+  stop()
+  bridge.emit('app.refresh', null)
+  expect(pulls).toBe(1)
+})
+
 test('Apple Home calls send the IDs and the new room or name, and accept the objects they came from', async () => {
   const home = { id: 'H1', name: 'Our House', primary: true }
   const lamp = { id: 'A1', name: 'Lamp', room: 'Default Room', serialNumber: 'light.lamp', bridge: 'HASS Bridge' }

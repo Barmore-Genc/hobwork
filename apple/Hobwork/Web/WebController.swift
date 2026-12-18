@@ -55,6 +55,7 @@ final class WebController: NSObject {
         bridge = NativeBridge(controller: configuration.userContentController, gatekeeper: gatekeeper)
         webView = WKWebView(frame: .zero, configuration: configuration)
         webView.allowsBackForwardNavigationGestures = true
+        webView.allowsLinkPreview = false
         #if os(iOS)
             // Pinch-zoom of the page is off inside the app; Safari and home-screen shortcuts keep it (rule 5.14).
             webView.scrollView.pinchGestureRecognizer?.isEnabled = false

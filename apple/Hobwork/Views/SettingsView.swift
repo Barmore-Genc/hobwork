@@ -112,6 +112,25 @@ struct SettingsView: View {
                     }
                 }
 
+                Section("Help") {
+                    Link(destination: AppLinks.support) {
+                        LabeledContent {
+                            Image(systemName: "arrow.up.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                        } label: {
+                            Text("Support")
+                        }
+                        .frame(minHeight: 44)
+                    }
+                    Link(destination: AppLinks.privacyPolicy) {
+                        LabeledContent {
+                            Image(systemName: "arrow.up.right").foregroundStyle(.secondary).accessibilityHidden(true)
+                        } label: {
+                            Text("Privacy policy")
+                        }
+                        .frame(minHeight: 44)
+                    }
+                }
+
                 Section {
                     LabeledContent("Version", value: AppModel.appVersion)
                 }

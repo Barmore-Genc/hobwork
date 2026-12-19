@@ -179,7 +179,7 @@ export function HobList({
           data-handle={hob.name}
           aria-label={`Move ${hob.name}`}
           aria-describedby="hob-move-help"
-          className="-ml-2 flex size-10 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted select-none hover:bg-surface hover:text-fg active:cursor-grabbing"
+          className="-ml-2 flex size-11 shrink-0 cursor-grab touch-none items-center justify-center rounded-md text-muted select-none hover:bg-surface hover:text-fg active:cursor-grabbing"
           onPointerDown={(e) => {
             if (e.button !== 0) return
             e.preventDefault()
@@ -215,7 +215,7 @@ export function HobList({
           aria-label={`Star ${hob.name}`}
           title={hob.starred ? 'Starred' : 'Star'}
           onClick={() => toggleStar(hob)}
-          className={`flex size-10 shrink-0 items-center justify-center rounded-md hover:bg-surface ${
+          className={`flex size-11 shrink-0 items-center justify-center rounded-md hover:bg-surface ${
             hob.starred ? 'text-accent-fg' : 'text-muted hover:text-fg'
           }`}
         >
@@ -225,7 +225,7 @@ export function HobList({
     )
   }
 
-  const listClass = 'divide-y divide-border border-y border-border'
+  const listClass = 'grid grid-cols-1 auto-rows-fr divide-y divide-border border-y border-border sm:block'
   return (
     <div className="space-y-8">
       <p id="hob-move-help" className="sr-only">

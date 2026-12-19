@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import WidgetKit
 import Observation
 import os
 import UIKit
@@ -224,6 +225,7 @@ final class HobAppModel {
         ))
         router.register(ClipboardBridge())
         router.register(TextBridge())
+        router.register(WidgetsBridge(hob: hob) { WidgetCenter.shared.reloadAllTimelines() })
         router.register(LocalNotificationsBridge())
         router.register(PrintBridge(memory: printers))
         router.register(ShareBridge())

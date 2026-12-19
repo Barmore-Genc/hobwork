@@ -344,6 +344,23 @@ test('the button runs its route as the person who tapped it', async () => {
   ])
 })
 
+test('a second button runs its own route, and a flag that is not true or false is refused', async () => {
+  const device = pair('kaan-iphone')
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', {
+    ...dryer,
+    secondButton: { title: 'Blow out', route: '/dryer/stop' },
+    countsUp: true,
+  })
+  const id = (pushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { id: string }).id
+  await report(device, { id, activity: 'ak-1', state: 'active', token: 'update-1' })
+  const state = (pushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { state: Record<string, unknown> }).state
+  expect(state).toMatchObject({ button: { title: '+2 h' }, secondButton: { title: 'Blow out' }, countsUp: true })
+  await devices.handleEvent(device.id, { capability: 'liveActivities', name: 'action', data: { id, which: 'second' } })
+  await devices.handleEvent(device.id, { capability: 'liveActivities', name: 'action', data: { id } })
+  expect(routed.map((r) => (r as { request: { path: string } }).request.path)).toEqual(['/dryer/stop', '/dryer/extend'])
+  await expect(devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { ...dryer, id: 'x', countsUp: 'yes' as never })).rejects.toThrow('countsUp must be')
+})
+
 // Noise, so compression cannot make it smaller than a real picture.
 const image = `/9j/${randomBytes(1797).toString('base64')}`
 

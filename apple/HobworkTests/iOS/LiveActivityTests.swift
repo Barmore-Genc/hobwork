@@ -69,6 +69,25 @@ struct LiveLiveStateTests {
         return decoder
     }
 
+    @Test func decodesASecondButtonAndCountingUp() throws {
+        let text = ##"{"title":"Vanilla Bean","startedAt":1790841600,"endsAt":1790856000,"button":{"title":"+30 min"},"secondButton":{"title":"Blow out"},"countsUp":true}"##
+        let state = try JSONDecoder().decode(LiveState.self, from: Data(text.utf8))
+        #expect(state.secondButton == LiveState.Action(title: "Blow out"))
+        #expect(state.countsUp == true)
+        #expect(state.startDate == Date(timeIntervalSince1970: 1_790_841_600))
+        let older = try JSONDecoder().decode(LiveState.self, from: Data(##"{"title":"Oven"}"##.utf8))
+        #expect(older.secondButton == nil)
+    }
+
+    @MainActor @Test func theSecondButtonSendsWhichButtonWasTapped() async {
+        var sent: [DeviceEvent] = []
+        LiveActivityEvents.send = { sent.append($0) }
+        defer { LiveActivityEvents.send = nil }
+        await LiveActivityEvents.action(id: "A")
+        await LiveActivityEvents.action(id: "A", second: true)
+        #expect(sent.map { $0.data["which"]?.stringValue } == [nil, "second"])
+    }
+
     @Test func decodesAndEncodesPlainState() throws {
         let text = ##"{"title":"Oven","subtitle":"Bread","swatches":["#AA0000"],"icon":"oven","image":"/9j/4AAQ","tint":"#FF8800","endsAt":1790841900,"startedAt":1790841600,"progress":0.5,"value":"220°","valueLabel":"heating","button":{"title":"Stop","opensApp":true},"open":"/oven","stillRunning":false}"##
         let state = try JSONDecoder().decode(LiveState.self, from: Data(text.utf8))

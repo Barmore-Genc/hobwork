@@ -47,6 +47,8 @@ const CONTENT_FIELDS = [
   'value',
   'valueLabel',
   'button',
+  'secondButton',
+  'countsUp',
   'open',
   'data',
   'staleAt',
@@ -74,6 +76,8 @@ export type Content = {
   value?: string
   valueLabel?: string
   button?: Button
+  secondButton?: Button
+  countsUp?: boolean
   open?: string
   data?: unknown
   staleAt?: string
@@ -94,6 +98,8 @@ export type DeviceState = {
   value?: string
   valueLabel?: string
   button?: { title: string; opensApp?: true }
+  secondButton?: { title: string; opensApp?: true }
+  countsUp?: true
   open?: string
   stillRunning?: true
 }
@@ -161,6 +167,12 @@ function parseButton(value: unknown): Button | undefined {
   }
 }
 
+function flag(value: unknown, name: string): boolean | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'boolean') bad(`${name} must be true or false`)
+  return value
+}
+
 export function parseContent(input: Record<string, unknown>): Content {
   const { progress, relevance, data } = input
   if (progress !== undefined && (typeof progress !== 'number' || !Number.isFinite(progress) || progress < 0 || progress > 1)) {
@@ -188,6 +200,8 @@ export function parseContent(input: Record<string, unknown>): Content {
     value: text(input.value, 'value', 16),
     valueLabel: text(input.valueLabel, 'valueLabel', 32),
     button: parseButton(input.button),
+    secondButton: parseButton(input.secondButton),
+    countsUp: flag(input.countsUp, 'countsUp'),
     open: path(input.open, 'open'),
     data,
     staleAt: date(input.staleAt, 'staleAt'),
@@ -236,7 +250,7 @@ export function applyChanges(content: Content, changes: unknown): Content {
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
 
 export function deviceState(content: Content, stillRunning: boolean): DeviceState {
-  const { title, subtitle, swatches, icon, image, tint, endsAt, startedAt, progress, value, valueLabel, button, open } = content
+  const { title, subtitle, swatches, icon, image, tint, endsAt, startedAt, progress, value, valueLabel, button, secondButton, countsUp, open } = content
   return {
     title,
     ...(subtitle !== undefined ? { subtitle } : {}),
@@ -250,6 +264,8 @@ export function deviceState(content: Content, stillRunning: boolean): DeviceStat
     ...(value !== undefined ? { value } : {}),
     ...(valueLabel !== undefined ? { valueLabel } : {}),
     ...(button ? { button: { title: button.title, ...(button.opensApp ? { opensApp: true as const } : {}) } } : {}),
+    ...(secondButton ? { secondButton: { title: secondButton.title, ...(secondButton.opensApp ? { opensApp: true as const } : {}) } } : {}),
+    ...(countsUp ? { countsUp: true as const } : {}),
     ...(open !== undefined ? { open } : {}),
     ...(stillRunning ? { stillRunning: true as const } : {}),
   }
@@ -785,12 +801,13 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
   // The button: runs its route like a notification action. Resolves once the
   // route started, since iOS gives the intent a few seconds.
   function actionEvent(device: Device, data: Record<string, unknown>) {
-    const { id } = data
+    const { id, which } = data
     if (typeof id !== 'string' || !UUID.test(id)) return
     const current = deviceRow(db, id, device.id)
     const row = getActivity(db, id)
-    if (!current || !row || !row.content.button) return
-    const button = row.content.button
+    const second = which === 'second'
+    const button = second ? row?.content.secondButton : row?.content.button
+    if (!current || !row || !button) return
     const request = {
       method: button.method ?? 'POST',
       path: button.route,

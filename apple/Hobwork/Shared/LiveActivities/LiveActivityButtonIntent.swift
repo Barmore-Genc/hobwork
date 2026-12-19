@@ -11,14 +11,19 @@ struct LiveActivityButtonIntent: LiveActivityIntent {
     @Parameter(title: "Activity")
     var id: String
 
+    /// The button beside the first one.
+    @Parameter(title: "Second button", default: false)
+    var second: Bool
+
     init() {}
 
-    init(id: String) {
+    init(id: String, second: Bool = false) {
         self.id = id
+        self.second = second
     }
 
     func perform() async throws -> some IntentResult {
-        await LiveActivityEvents.action(id: id)
+        await LiveActivityEvents.action(id: id, second: second)
         return .result()
     }
 }
@@ -62,8 +67,10 @@ enum LiveActivityEvents {
     /// builds the intents too, and posts to the host directly.
     static var send: ((DeviceEvent) async -> Void)?
 
-    static func action(id: String) async {
-        let event = DeviceEvent(capability: capability, name: "action", data: .object(["id": .string(id)]))
+    static func action(id: String, second: Bool = false) async {
+        var data: [String: JSONValue] = ["id": .string(id)]
+        if second { data["which"] = .string("second") }
+        let event = DeviceEvent(capability: capability, name: "action", data: .object(data))
         if let send {
             await send(event)
         } else {

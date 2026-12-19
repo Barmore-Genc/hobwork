@@ -31,6 +31,9 @@ struct HobworkActivityAttributes: ActivityAttributes {
         var value: String?
         var valueLabel: String?
         var button: Action?
+        var secondButton: Action?
+        /// The figure counts up from `startedAt`.
+        var countsUp: Bool?
         /// A path of the hob's UI.
         var open: String?
         /// The activity outlived what iOS keeps it updating for.
@@ -39,7 +42,7 @@ struct HobworkActivityAttributes: ActivityAttributes {
         init(
             title: String, subtitle: String? = nil, swatches: [String]? = nil, icon: String? = nil, image: String? = nil, tint: String? = nil,
             endsAt: Double? = nil, startedAt: Double? = nil, progress: Double? = nil, value: String? = nil,
-            valueLabel: String? = nil, button: Action? = nil, open: String? = nil, stillRunning: Bool? = nil
+            valueLabel: String? = nil, button: Action? = nil, secondButton: Action? = nil, countsUp: Bool? = nil, open: String? = nil, stillRunning: Bool? = nil
         ) {
             self.title = title
             self.subtitle = subtitle
@@ -53,6 +56,8 @@ struct HobworkActivityAttributes: ActivityAttributes {
             self.value = value
             self.valueLabel = valueLabel
             self.button = button
+            self.secondButton = secondButton
+            self.countsUp = countsUp
             self.open = open
             self.stillRunning = stillRunning
         }
@@ -117,6 +122,8 @@ extension HobworkActivityAttributes.ContentState {
             value: container.decodeIfPresent(String.self, forKey: .value),
             valueLabel: container.decodeIfPresent(String.self, forKey: .valueLabel),
             button: container.decodeIfPresent(Action.self, forKey: .button),
+            secondButton: container.decodeIfPresent(Action.self, forKey: .secondButton),
+            countsUp: container.decodeIfPresent(Bool.self, forKey: .countsUp),
             open: container.decodeIfPresent(String.self, forKey: .open),
             stillRunning: container.decodeIfPresent(Bool.self, forKey: .stillRunning)
         )

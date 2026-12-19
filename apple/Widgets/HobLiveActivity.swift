@@ -149,6 +149,9 @@ struct HobActivityFigure: View {
             Text(value)
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
+        } else if state.countsUp == true, let start = state.startDate {
+            Text(start, style: .timer)
+                .multilineTextAlignment(.trailing)
         } else if let end = state.endDate {
             if state.stillRunning == true {
                 Text(end, style: .time)
@@ -168,6 +171,8 @@ struct HobActivityFigureLabel: View {
     var body: some View {
         if state.value != nil, let label = state.valueLabel {
             Text(label)
+        } else if state.value == nil, state.countsUp == true, state.startDate != nil {
+            Text("burning")
         } else if state.value == nil, let end = state.endDate {
             if state.stillRunning == true {
                 Text("ends")
@@ -203,22 +208,27 @@ struct HobActivityButton: View {
     let tint: Color
 
     var body: some View {
-        if let button = state.button, !attributes.id.isEmpty {
-            Group {
-                if button.opensApp == true {
-                    Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open)) {
-                        Text(button.title).frame(maxWidth: .infinity)
-                    }
-                } else {
-                    Button(intent: LiveActivityButtonIntent(id: attributes.id)) {
-                        Text(button.title).frame(maxWidth: .infinity)
-                    }
-                }
+        if !attributes.id.isEmpty, state.button != nil || state.secondButton != nil {
+            HStack(spacing: 8) {
+                if let button = state.button { control(button, second: false) }
+                if let button = state.secondButton { control(button, second: true) }
             }
             .font(.headline)
             .buttonStyle(.borderedProminent)
             .buttonBorderShape(.capsule)
             .tint(tint)
+        }
+    }
+
+    @ViewBuilder private func control(_ button: HobworkActivityAttributes.ContentState.Action, second: Bool) -> some View {
+        if button.opensApp == true {
+            Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open)) {
+                Text(button.title).frame(maxWidth: .infinity)
+            }
+        } else {
+            Button(intent: LiveActivityButtonIntent(id: attributes.id, second: second)) {
+                Text(button.title).frame(maxWidth: .infinity)
+            }
         }
     }
 }

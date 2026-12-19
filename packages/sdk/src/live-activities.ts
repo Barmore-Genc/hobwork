@@ -51,6 +51,11 @@ export type LiveActivityContent = {
   // Under value, at most 32 characters, e.g. "paused".
   valueLabel?: string
   button?: LiveActivityButton
+  // A second button next to the first, e.g. "Blow out" beside "+30 min".
+  secondButton?: LiveActivityButton
+  // With startedAt: the big figure is the time since startedAt, counting up on
+  // the device. The bar still runs to endsAt.
+  countsUp?: boolean
   // A path of the hob's UI that a tap on the activity opens, e.g. "/dry".
   open?: string
   // Any JSON (up to 4 KB), handed to the button's route. Never sent to devices.

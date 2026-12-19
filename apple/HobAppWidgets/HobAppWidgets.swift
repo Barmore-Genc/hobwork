@@ -5,6 +5,7 @@ import WidgetKit
 struct HobAppWidgets: WidgetBundle {
     var body: some Widget {
         HobAppWidget()
+        HobLiveActivity()
     }
 }
 

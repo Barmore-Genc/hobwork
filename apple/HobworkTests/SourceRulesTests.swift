@@ -37,6 +37,18 @@ struct SourceRulesTests {
         #expect(Self.hits(#"(^|[^.\w])print\("#, excluding: ["PrintBridge", "Tests"]).isEmpty)
     }
 
+    @Test func theHobAppsCanShowLiveActivitiesAndHoldTheSharedGroup() throws {
+        let project = try String(contentsOf: Self.root.appending(path: "project.yml"), encoding: .utf8)
+        let hobApp = try #require(project.range(of: "  HobApp:\n    type: application"))
+        let rest = String(project[hobApp.upperBound...])
+        let end = rest.range(of: "\n  HobAppNotificationService:")?.lowerBound ?? rest.endIndex
+        let section = String(rest[..<end])
+        #expect(section.contains("NSSupportsLiveActivities: true"))
+        #expect(section.contains("target: HobAppWidgets"))
+        let groups = try String(contentsOf: Self.root.appending(path: "HobAppWidgets/HobAppWidgets.entitlements"), encoding: .utf8)
+        #expect(groups.contains("group.dev.bgenc.hobwork"))
+    }
+
     @Test func theScanReadsTheSources() {
         #expect(Self.hits(#"^import Foundation"#).count > 20)
     }

@@ -221,6 +221,8 @@ targets:
           UIImageRespectsSafeAreaInsets: false
         # Renewals and withdrawn notifications come as background pushes.
         UIBackgroundModes: [remote-notification]
+        NSSupportsLiveActivities: true
+        NSSupportsLiveActivitiesFrequentUpdates: true
         NSAppTransportSecurity:
           NSAllowsLocalNetworking: true
         NFCReaderUsageDescription: $(HOB_APP_NAME) reads and writes NFC tags when you ask it to.
@@ -297,6 +299,22 @@ targets:
       - path: Hobwork/Shared/HobAppWidgetData.swift
       - path: Hobwork/Shared/AppGroup.swift
       - path: Hobwork/Shared/SharedFile.swift
+      # The hob's Live Activity: the same view as in the Hobwork app, and its buttons.
+      - path: Widgets/HobLiveActivity.swift
+      - path: Widgets/Assets.xcassets
+      - path: Hobwork/Shared/Alarms/HobworkAlarmMetadata.swift
+      - path: Hobwork/Shared/LiveActivities
+      - path: Hobwork/Shared/Hobs
+      - path: Hobwork/Shared/Encoding.swift
+      - path: Hobwork/Shared/JSONValue.swift
+      - path: Hobwork/Shared/Time.swift
+      - path: Hobwork/Shared/Host/HostAPI.swift
+      - path: Hobwork/Shared/Host/HostProbe.swift
+      - path: Hobwork/Shared/Host/Keychain.swift
+      - path: Hobwork/Shared/Push/PushStore.swift
+      - path: Hobwork/Shared/Push/PushCrypto.swift
+      - path: Hobwork/Shared/Push/RelayClient.swift
+      - path: Hobwork/Shared/Commands/DeviceMessage.swift
     info:
       path: HobAppWidgets/Info.plist
       properties:

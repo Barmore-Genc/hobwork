@@ -87,6 +87,8 @@ test('the hob list has share targets with their upload size, and link rules for 
     hobs: [
       {
         hob: 'filament',
+        starred: false,
+        tags: [],
         widget: false,
         intents: [],
         share: [
@@ -100,6 +102,20 @@ test('the hob list has share targets with their upload size, and link rules for 
       },
     ],
   })
+})
+
+test('PUT starred stars a hob for everyone, first in the list, and a wrong token gets 401', async () => {
+  const names = async () => ((await (await call('/api/devices/hobs')).json()) as { hobs: { hob: string; starred: boolean }[] }).hobs.map((h) => `${h.hob}:${h.starred}`)
+  expect(await names()).toEqual(['filament:false'])
+  const put = (body: unknown, auth = `Bearer ${token}`) =>
+    sendTo(app.base, `${app.base}/api/devices/hobs/filament/starred`, { method: 'PUT', headers: { authorization: auth, 'content-type': 'application/json' }, body: JSON.stringify(body) })
+  expect((await put({ starred: true })).status).toBe(200)
+  expect(await names()).toEqual(['filament:true'])
+  expect((await put({ starred: 'yes' })).status).toBe(400)
+  expect((await put({ starred: false }, 'Bearer nope')).status).toBe(401)
+  expect(await names()).toEqual(['filament:true'])
+  const unknown = await sendTo(app.base, `${app.base}/api/devices/hobs/nothing/starred`, { method: 'PUT', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ starred: true }) })
+  expect(unknown.status).toBe(404)
 })
 
 test('a shared 3MF is uploaded in parts into the target folder, then the route runs with the file and the caller', async () => {

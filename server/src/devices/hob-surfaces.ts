@@ -4,7 +4,7 @@ import type { Caller } from '../../../packages/sdk/src/people.ts'
 import type { WidgetContent, WidgetLine } from '../../../packages/sdk/src/widgets.ts'
 import type { Host } from '../host.ts'
 import { personOf } from '../people.ts'
-import { listProjects } from '../projects.ts'
+import { listHobs, setStarred } from '../project-list.ts'
 import type { IncomingMessage } from 'node:http'
 import type { ShareRequest } from '../../../packages/sdk/src/share-targets.ts'
 import { uploadTypeAllowed, type UploadStatus, type UploadedFile } from '../../../packages/sdk/src/uploads.ts'
@@ -167,14 +167,18 @@ export function createHobSurfaces(deps: HobSurfacesDeps) {
     }
   }
 
-  // Every deployed hob: the app needs the link rules of each.
+  // Every deployed hob, starred first as on the web, with its tags: the app
+  // needs the link rules of each. A hob that declares nothing has no widget,
+  // actions or share targets.
   async function hobs() {
     const out = []
-    for (const { name } of listProjects(host)) {
+    for (const { name, starred, tags } of listHobs(host)) {
       const found = await declared(name)
       if (!found) continue
       out.push({
         hob: name,
+        starred,
+        tags,
         widget: found.widget !== undefined,
         intents: found.intents.map((i) => ({
           id: i.id,
@@ -197,6 +201,11 @@ export function createHobSurfaces(deps: HobSurfacesDeps) {
       })
     }
     return out
+  }
+
+  function star(hob: string, starred: boolean) {
+    if (!getProject(host, hob)) throw new SurfaceError(404, 'unknown_hob', `There is no hob ${JSON.stringify(hob)}`)
+    setStarred(host, hob, starred)
   }
 
   async function route(project: string, device: Device, request: { method: string; path: string; body?: unknown }, what: string): Promise<unknown> {
@@ -418,5 +427,5 @@ export function createHobSurfaces(deps: HobSurfacesDeps) {
     return say ? { say } : {}
   }
 
-  return { hobs, widget, runIntent, reload, startUpload, uploadStatus, uploadChunk, cancelUpload, runShare }
+  return { hobs, star, widget, runIntent, reload, startUpload, uploadStatus, uploadChunk, cancelUpload, runShare }
 }

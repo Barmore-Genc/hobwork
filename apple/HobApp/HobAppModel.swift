@@ -1,5 +1,6 @@
 import AppIntents
 import Foundation
+import WidgetKit
 import Observation
 import os
 import UIKit
@@ -38,6 +39,14 @@ final class HobAppModel {
         relay: RelayClient(asserter: SystemAppAttest()),
         attester: SystemAppAttest()
     )
+    @ObservationIgnored private let liveActivitySystem = ActivityKitSystem()
+    @ObservationIgnored private lazy var liveActivities = LiveActivities(system: liveActivitySystem)
+    /// Registers the activity tokens with the relay under this app's own grant.
+    @ObservationIgnored private lazy var liveActivityTokens = LiveActivityTokens(
+        relay: RelayClient(asserter: SystemAppAttest()),
+        host: { [weak self] in self?.pairing?.host },
+        send: { [weak self] event in try? await self?.api?.send(event) }
+    )
     @ObservationIgnored private var themeObservation: NSKeyValueObservation?
 
     init(bundle: Bundle = .main) {
@@ -58,6 +67,8 @@ final class HobAppModel {
             MainActor.assumeIsolated { self?.themeColor = webView.themeColor }
         }
         registerBridge()
+        LiveActivityEvents.send = { [weak self] event in try? await self?.api?.send(event) }
+        liveActivitySystem.watch(liveActivityTokens)
         reload()
     }
 
@@ -138,6 +149,7 @@ final class HobAppModel {
         do {
             try await api.updatePush(grant)
             log.notice("Sent the host this app's grant")
+            await liveActivityTokens.reportStartToken()
         } catch HostError.unauthorized {
             unauthorized()
         } catch {
@@ -164,7 +176,10 @@ final class HobAppModel {
     func sceneBecameActive() {
         reload()
         web.checkSession()
-        if pairing != nil { push.refresh() }
+        if pairing != nil {
+            push.refresh()
+            Task { await liveActivityTokens.reportStartToken(again: true) }
+        }
         if let path = HobShortcutHandoff.pending {
             HobShortcutHandoff.pending = nil
             openShortcut(path)
@@ -212,8 +227,8 @@ final class HobAppModel {
         web.bridge.router.emit("nfc.scanned", data: .object(["url": .string(url.absoluteString)]), to: origin)
     }
 
-    /// The page's native features that work in an app without a socket or pushes. Alarms,
-    /// Live Activities and Apple Home stay in the Hobwork app; pages already check
+    /// The page's native features that work in an app without a socket. Apple Home stays in
+    /// the Hobwork app; pages already check
     /// `native.has(...)` and fall back.
     private func registerBridge() {
         let router = web.bridge.router
@@ -224,6 +239,7 @@ final class HobAppModel {
         ))
         router.register(ClipboardBridge())
         router.register(TextBridge())
+        router.register(WidgetsBridge(hob: hob) { WidgetCenter.shared.reloadAllTimelines() })
         router.register(LocalNotificationsBridge())
         router.register(PrintBridge(memory: printers))
         router.register(ShareBridge())
@@ -237,6 +253,10 @@ final class HobAppModel {
         router.register(ShortcutsBridge(hob: hob) { HobAppShortcuts.updateAppShortcutParameters() })
         router.register(AlarmsBridge(capability: AlarmsCapability(scheduler: alarms)) { [weak self] in
             await self?.authorizeAlarms() ?? false
+        })
+        router.register(LiveActivitiesBridge(activities: liveActivities) { [weak self] hob, op, id, args in
+            guard let api = self?.api else { throw HostError.unreachable("This device isn't connected to a Hobwork host") }
+            return try await api.liveActivity(hob: hob, op: op, id: id, args: args)
         })
     }
 

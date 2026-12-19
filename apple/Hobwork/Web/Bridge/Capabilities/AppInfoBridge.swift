@@ -16,17 +16,22 @@ final class AppInfoBridge: BridgeCapability {
     /// The hob app's appearance. Nil in the Hobwork app, which has none, so `has` leaves the
     /// methods out there.
     private let appearance: HobAppearanceSetting?
+    /// Opens the Keys screen. Nil where there is none (the hob apps), so `has` leaves
+    /// `openKeys` out there.
+    private let openKeys: (() -> Void)?
 
     /// `deviceName` is the name hobs use for this device, `person` its owner on the host.
     init(
         deviceName: @escaping () -> String?,
         person: @escaping () async -> Person?,
-        appearance: HobAppearanceSetting? = nil
+        appearance: HobAppearanceSetting? = nil,
+        openKeys: (() -> Void)? = nil
     ) {
         self.deviceName = deviceName
         self.person = person
         self.appearance = appearance
-        methods = appearance == nil ? ["info"] : ["info", "appearance", "setAppearance"]
+        self.openKeys = openKeys
+        methods = (appearance == nil ? ["info"] : ["info", "appearance", "setAppearance"]) + (openKeys == nil ? [] : ["openKeys"])
     }
 
     /// `0.1.0 (202612170000)`, from the running app's Info.plist (the Hobwork app or a hob app).
@@ -39,6 +44,10 @@ final class AppInfoBridge: BridgeCapability {
 
     func call(_ method: String, args: JSONValue, context: BridgeContext) async throws -> JSONValue {
         switch method {
+        case "openKeys":
+            guard let openKeys else { throw BridgeError.unavailable("This app has no app.openKeys") }
+            openKeys()
+            return .null
         case "appearance":
             guard let appearance else { throw BridgeError.unavailable("This app has no app.appearance") }
             return .object(["mode": .string(appearance.mode.rawValue)])

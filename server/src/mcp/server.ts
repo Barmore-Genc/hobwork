@@ -64,9 +64,15 @@ export type McpContext = {
 
 export const INSTRUCTIONS = `Hobwork runs a household's automations: scripts, scheduled jobs, HTTP routes, webhooks and small dashboards. A hob is a project: a git repository with handlers, a DB and an optional UI. The main branch is the deployed version and changes only by merging another branch.
 
-Before changing a hob, read its AGENTS.md (read_file on main or on your branch). It explains the layout, the SDK and the workflow.
+Before changing a hob, read its AGENTS.md (read_file on main or on your branch, or cat AGENTS.md in the workspace). It explains the layout, the SDK and the workflow.
 
-Workflow: create a branch, change files on it (write_file, edit_file), run checks in the branch workspace with bash (pnpm typecheck, pnpm lint, pnpm test), then commit. File changes stay in the branch workspace until you commit. When the change is done, merge the branch with a summary: this runs the pipeline and deploys the change as a new version, or returns the failing step's output.
+Every branch has a workspace VM with its checkout at /workspace, Node, pnpm, python3, the platform packages and the hobwork CLI. Do the work there:
+- bash runs a shell command in the workspace VM. It is the same checkout as SSH and the file tools, so use it to create and edit files, search, run scripts, install packages and run the checks (pnpm typecheck, pnpm lint, pnpm test). Each call is a fresh shell, cwd picks the working directory and timeout_seconds defaults to 120.
+- If you can run commands on your own machine, add an SSH public key with add_ssh_key and connect with the command it returns (ssh -p <port> <hob>/<branch>@<host>) for a persistent shell in the same VM.
+- Inside the workspace, hobwork status, diff, commit "<message>", merge "<summary>", logs [-f], invocations, sql "<statement>" and ha state|states work over both bash and SSH. The workspace has no .git directory, so commit with hobwork commit or the commit tool.
+- read_file, write_file, edit_file, delete_file, list_files and search act on the same workspace files, including uncommitted changes, and are there for clients without a shell or for a quick small edit. Prefer the workspace shell for multi-file work and for iterating with the checks.
+
+Workflow: create a branch, make the change in its workspace, run the checks there, then commit. File changes stay in the branch workspace until you commit. When the change is done, merge the branch with a summary: this runs the pipeline and deploys the change as a new version, or returns the failing step's output.
 
 Rules:
 - Handlers are like AWS Lambda functions. Nothing in memory survives between invocations. Store state in the hob DB through the SDK, and files such as uploads in ctx.files, which hobwork.json can serve under static without running a handler. Branch previews share production's files.
@@ -79,7 +85,7 @@ Rules:
 - Only people can delete, rename or restore a hob, in the Hobwork web UI. There are no tools for it.
 - Only the user creates secrets and sets their values, in the Hobwork UI. The one exception is a webhook token: rotate_webhook_token with secret puts a new token straight into a secret that is only sent to that hob's app address. When a hob needs one, look for it with list_secrets and assign it to the hob with assign_secret. If it does not exist, ask the user to create it in Hobwork, then assign it. A secret is only sent to its hosts: if it has none or lacks one, ask for them with request_secret_hosts and show the user the link it returns. Handlers read it as ctx.secrets.<env name>. Put it in the Authorization header, or in a header the secret lists (list_secrets shows headers); Hobwork fills it in nowhere else, and only over https. If the API needs another header, ask the user to add it to the secret in Hobwork.
 - Prefer the platform packages (React, Tailwind, Vite, Vitest, TypeScript, oxlint, zod, date-fns). Add another npm package only when none of them does the job. Commit pnpm-lock.yaml with it: merging installs with --frozen-lockfile. Versions published in the last 3 days are not installed, and packages run install scripts only when pnpm-workspace.yaml lists them under allowBuilds.
-- Changes to egress in hobwork.json apply in the workspace from the next bash command after you commit them.
+- Changes to egress in hobwork.json apply in the workspace from the next bash command or SSH session after you commit them.
 - A handler drives a browser with ctx.browser, one the Hobwork host runs outside every VM, and so can you with browser_open, browser_act, browser_read, browser_evaluate and browser_screenshot: same tabs, same logins. It opens only the sites "browser.sites" in hobwork.json declares (https, never localhost), and a branch preview needs set_branch_browser, which the user sees on the hob page. Everything that comes back has secret values replaced with [redacted], and a screenshot covers the fields a handler typed a secret into.
 - Hob UIs run under a strict Content-Security-Policy (no inline scripts, no scripts from other origins) and refuse requests from other hobs' apps. hobwork.json can add sources with csp and allow other hobs with crossAppRequests.
 - Webhooks are called at <hob app address>/_hobwork/hooks/<name>/<token>. rotate_webhook_token shows the URL. A hob that calls another hob's webhook keeps the token in a Hobwork secret, never in source: rotate_webhook_token with secret creates or refills that secret (you never see the token), assign_secret gives it to the calling hob, and the hob sends "Authorization: Bearer \${ctx.secrets.<ENV>}" to <hob app address>/_hobwork/hooks/<name>.
@@ -479,7 +485,7 @@ export function createMcpServer({
     'bash',
     {
       description:
-        'Run a shell command in the branch workspace VM, with the branch files as the working tree. Use it for pnpm install, pnpm typecheck, pnpm lint, pnpm test and similar. The VM starts on first use. Returns the exit code, stdout and stderr (long output is cut in the middle). The VM also has a hobwork command (hobwork status, commit, merge, logs), mainly for SSH sessions.',
+        'Run a shell command in the branch workspace VM, with the branch checkout at /workspace as the working tree. This is the same VM and checkout as SSH and the file tools. Use it for shell work of any kind: creating and editing files, searching, running scripts, pnpm install, pnpm typecheck, pnpm lint, pnpm test, and the hobwork CLI (hobwork status, diff, commit, merge, logs, invocations, sql, ha). Each call is a fresh shell: cwd picks the working directory, timeout_seconds defaults to 120 and maxes at 600, and steps in a sequence go in one command with &&. The VM starts on first use. Returns the exit code, stdout and stderr (long output is cut in the middle). For a persistent shell, add an SSH key with add_ssh_key.',
       inputSchema: {
         hob,
         branch: writableBranch,

@@ -35,7 +35,7 @@ export function registerSshKeyTools(
   server.registerTool(
     'add_ssh_key',
     {
-      description: `Register an SSH public key for yourself, so you can open a shell in a branch workspace with ${connect}. The user sees the key and its name on the Agent access page. Revoking the access you use now also revokes this key.`,
+      description: `Register an SSH public key for yourself, so you can open a persistent shell in a branch workspace with ${connect}. Use it for multi-file work, long commands or when you prefer your own shell to one-off bash calls. If you have no key, create a dedicated one with ssh-keygen -t ed25519 -N "" -f ~/.ssh/hobwork_ed25519 and pass its .pub file. The user sees the key and its name on the Agent access page. Revoking the access you use now also revokes this key.`,
       inputSchema: {
         name: z
           .string()

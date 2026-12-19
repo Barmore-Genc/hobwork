@@ -49,7 +49,7 @@ final class WebController: NSObject {
             // Page text follows the phone's text size (rule 5.14, native-feel A3).
             configuration.userContentController.addUserScript(
                 WKUserScript(
-                    source: Self.textSizeScript(percent: Self.textSizePercent(for: UIApplication.shared.preferredContentSizeCategory)),
+                    source: Self.textSizeScript(percent: Self.currentTextSizePercent()),
                     injectionTime: .atDocumentStart,
                     forMainFrameOnly: true
                 )
@@ -71,6 +71,12 @@ final class WebController: NSObject {
                 self,
                 selector: #selector(textSizeChanged),
                 name: UIContentSizeCategory.didChangeNotification,
+                object: nil
+            )
+            NotificationCenter.default.addObserver(
+                self,
+                selector: #selector(textSizeChanged),
+                name: TextSizeModel.changed,
                 object: nil
             )
         #endif
@@ -172,6 +178,13 @@ final class WebController: NSObject {
             }
         }
 
+        /// The person's own step if they set one, else the phone's.
+        static func currentTextSizePercent() -> Int {
+            textSizePercent(for: TextSizeSetting.category(
+                phone: UIApplication.shared.preferredContentSizeCategory, setting: .stored()
+            ))
+        }
+
         /// The script that sets the page's text scale.
         nonisolated static func textSizeScript(percent: Int) -> String {
             "document.documentElement.style.webkitTextSizeAdjust = \"\(percent)%\""
@@ -179,7 +192,7 @@ final class WebController: NSObject {
 
         /// The person changed the phone's text size while a page is open.
         @objc private func textSizeChanged() {
-            let percent = Self.textSizePercent(for: UIApplication.shared.preferredContentSizeCategory)
+            let percent = Self.currentTextSizePercent()
             webView.evaluateJavaScript(Self.textSizeScript(percent: percent))
         }
     #endif

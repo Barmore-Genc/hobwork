@@ -14,6 +14,9 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                #if os(iOS)
+                    Section("Text size") { TextSizeControl() }
+                #endif
                 if let pairing = model.pairing {
                     Section("Connection") {
                         LabeledContent("Address", value: pairing.host.absoluteString)

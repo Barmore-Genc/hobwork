@@ -8,8 +8,17 @@ struct AlarmsView: View {
 
     var body: some View {
         List {
-            ForEach(list.items) { item in
-                AlarmRow(item: item) { list.perform($0, on: item) }
+            ForEach(AlarmItem.sections(list.items), id: \.title) { section in
+                Section(section.title) {
+                    ForEach(section.items) { item in
+                        AlarmRow(item: item) { list.perform($0, on: item) }
+                            .swipeActions(edge: .trailing, allowsFullSwipe: false) {
+                                if item.actions.contains(.cancel) {
+                                    Button(AlarmRow.title(.cancel), role: .destructive) { list.perform(.cancel, on: item) }
+                                }
+                            }
+                    }
+                }
             }
         }
         .overlay {
@@ -68,23 +77,14 @@ private struct AlarmRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: item.kind == .timer ? "timer" : "alarm")
-                .font(.title2)
-                .foregroundStyle(item.status == .ringing ? Color.red : Color.accentColor)
-                .frame(width: 32)
-                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
+                detail
+                    .font(.title.monospacedDigit())
+                    .foregroundStyle(.primary)
                 Text(item.title)
                     .font(.headline)
-                HStack(spacing: 4) {
-                    Text(item.kindText)
-                    Text("·")
-                    Text(item.stateText)
-                }
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-                detail
-                    .font(.subheadline.monospacedDigit())
+                Text(item.stateText)
+                    .font(.subheadline)
                     .foregroundStyle(.secondary)
             }
             Spacer(minLength: 8)
@@ -98,6 +98,7 @@ private struct AlarmRow: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
+                .controlSize(.large)
                 .tint(action == .stop ? .red : .accentColor)
             }
             if item.actions.contains(.cancel) {
@@ -110,6 +111,7 @@ private struct AlarmRow: View {
                 }
                 .buttonStyle(.bordered)
                 .buttonBorderShape(.circle)
+                .controlSize(.large)
             }
         }
         .accessibilityElement(children: .combine)

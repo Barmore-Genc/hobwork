@@ -105,6 +105,13 @@ struct HobAppView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
+            HStack(spacing: 20) {
+                Link("Support", destination: AppLinks.support)
+                Link("Privacy policy", destination: AppLinks.privacyPolicy)
+            }
+            .font(.footnote)
+            .foregroundStyle(.white.opacity(0.6))
+            .frame(minHeight: 44)
             .padding(.bottom, 8)
         }
         .padding(.horizontal, 28)

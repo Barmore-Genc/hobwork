@@ -31,6 +31,26 @@ final class AppModel {
 
             var id: String { rawValue }
         }
+
+        enum Tab: Hashable {
+            case hobs, activity, settings
+        }
+
+        /// One screen on the Hobs tab's stack: the hob or page in `web`.
+        struct HobRoute: Hashable {
+            let id = UUID()
+        }
+
+        var tab: Tab = .hobs
+        var hobPath: [HobRoute] = []
+        @ObservationIgnored let activityWeb = WebController()
+        @ObservationIgnored let hobs = HobsModel()
+
+        private func showHobPage() {
+            sheet = nil
+            tab = .hobs
+            if hobPath.isEmpty { hobPath.append(HobRoute()) }
+        }
     #endif
 
     @ObservationIgnored let web = WebController()
@@ -73,6 +93,10 @@ final class AppModel {
         push.onGrantChange = { [weak self] host, grant in await self?.sendGrant(grant, to: host) }
         EventSender.model = self
         registerBridge()
+        #if os(iOS)
+            web.hidesWebHeader = true
+            activityWeb.hidesWebHeader = true
+        #endif
         if let stored = StoredPairing.load() {
             activate(Pairing(host: stored.host, credentials: stored.credentials))
         }
@@ -80,13 +104,32 @@ final class AppModel {
             health.start()
             watchAlarms()
             LiveActivityEvents.send = { [weak self] event in await self?.send(event) }
-            web.onLink = { [weak self] in self?.sheet = nil }
+            web.onLink = { [weak self] in self?.showHobPage() }
             HobPageOpener.setHandler { [weak self] link in self?.open(link.url) }
             liveActivitySystem.watch(liveActivityTokens)
         #endif
         #if HOBWORK_DRIVER
             DriverHook.start(web: web)
         #endif
+    }
+
+    /// A link goes to the Activity tab or shows its page on the Hobs tab.
+    func openLink(_ path: String) {
+        #if os(iOS)
+            switch HobGrid.destination(forPath: path) {
+            case .activity:
+                tab = .activity
+                activityWeb.open(link: path)
+            case .hobs:
+                web.open(link: path)
+            }
+        #else
+            web.open(link: path)
+        #endif
+    }
+
+    func openHob(_ hob: String) {
+        openLink("/p/\(hob)/")
     }
 
     var api: HostAPI? {
@@ -115,6 +158,12 @@ final class AppModel {
         #endif
         pairing = nil
         self.notice = notice
+        #if os(iOS)
+            hobs.clear()
+            hobPath = []
+            tab = .hobs
+            await activityWeb.reset()
+        #endif
         await web.reset()
     }
 
@@ -257,7 +306,7 @@ final class AppModel {
         func open(_ url: URL) {
             guard let pairing else { return }
             if let link = HobLink(url: url) {
-                web.open(link: link.webPath)
+                openLink(link.webPath)
                 return
             }
             if NFCTagLink.tag(from: url, host: pairing.host) != nil {
@@ -278,7 +327,7 @@ final class AppModel {
             case .scanned:
                 web.enterFullScreen()
                 await scanned(url, records: nil)
-            case let .load(url): web.open(link: url.absoluteString)
+            case let .load(url): openLink(url.absoluteString)
             case let .browser(url): web.openInSafari(url)
             }
         }
@@ -378,6 +427,14 @@ final class AppModel {
             requestWebSession: { returnTo in try await api.webSession(returnTo: returnTo) },
             onUnauthorized: { [weak self] in Task { await self?.revoked() } }
         )
+        #if os(iOS)
+            activityWeb.configure(
+                host: pairing.host,
+                home: "/activity",
+                requestWebSession: { returnTo in try await api.webSession(returnTo: returnTo) },
+                onUnauthorized: { [weak self] in Task { await self?.revoked() } }
+            )
+        #endif
         Task {
             capabilities = await CapabilityStatus.current()
             connection.start()
@@ -490,7 +547,7 @@ final class AppModel {
             #if os(macOS)
                 showWindow?()
             #endif
-            web.open(link: path)
+            openLink(path)
         }
         if let command = response.command {
             #if os(iOS)

@@ -1,0 +1,65 @@
+import Foundation
+
+/// The hob list as the Hobs tab shows it.
+enum HobGrid {
+    struct Sections: Equatable {
+        var favorites: [HostHob]
+        var all: [HostHob]
+
+        var isEmpty: Bool { favorites.isEmpty && all.isEmpty }
+    }
+
+    /// Starred hobs go to Favorites, the rest to All Hobs, each in the host's order. A query
+    /// keeps hobs whose name or a tag contains it, ignoring case; a blank query keeps all.
+    static func sections(_ hobs: [HostHob], query: String) -> Sections {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        let kept = needle.isEmpty ? hobs : hobs.filter { hob in
+            hob.hob.localizedCaseInsensitiveContains(needle) || (hob.tags ?? []).contains { $0.localizedCaseInsensitiveContains(needle) }
+        }
+        return Sections(favorites: kept.filter { $0.starred == true }, all: kept.filter { $0.starred != true })
+    }
+
+    static func favoriteTitle(starred: Bool) -> String {
+        starred ? "Remove from Favorites" : "Add to Favorites"
+    }
+
+    /// The hob a page path belongs to: `/p/<hob>/...`.
+    static func hob(inPath path: String) -> String? {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true)
+        guard parts.count >= 2, parts[0] == "p" else { return nil }
+        return String(parts[1])
+    }
+
+    /// The tab and path a link opens, as `/p/spools/` and `/activity`.
+    enum Destination: Equatable {
+        case hobs(path: String)
+        case activity
+    }
+
+    static func destination(forPath path: String) -> Destination {
+        path == "/activity" || path.hasPrefix("/activity?") || path.hasPrefix("/activity/") ? .activity : .hobs(path: path)
+    }
+}
+
+/// The last hob list, kept on the phone so the Hobs tab shows at once and offline.
+struct HobListCache {
+    let defaults: UserDefaults
+    let key = "hobList.v1"
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    func read() -> [HostHob] {
+        guard let data = defaults.data(forKey: key) else { return [] }
+        return (try? JSONDecoder().decode([HostHob].self, from: data)) ?? []
+    }
+
+    func write(_ hobs: [HostHob]) {
+        defaults.set(try? JSONEncoder().encode(hobs), forKey: key)
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: key)
+    }
+}

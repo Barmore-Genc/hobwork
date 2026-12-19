@@ -97,11 +97,6 @@ struct SettingsView: View {
             #if os(iOS)
                 .navigationTitle("This \(DeviceModel.name)")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                }
             #endif
             #if os(macOS)
                 .navigationTitle("Settings")

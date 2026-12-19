@@ -17,6 +17,10 @@ final class WebController: NSObject {
     private(set) var hasLoaded = false
     private(set) var canGoBack = false
     private(set) var title: String?
+    /// The page on screen, for the title and menu of the native frame around a hob.
+    private(set) var currentURL: URL?
+    /// Hides the Hobwork web header, which the app's own tabs and bar replace.
+    @ObservationIgnored var hidesWebHeader = false
     /// A hob opened by a notification, a Live Activity or a link fills the screen, without
     /// Hobwork's bar, until the person leaves the app or goes to a Hobwork page.
     private(set) var fullScreen = false
@@ -80,6 +84,9 @@ final class WebController: NSObject {
         #endif
         observations.append(webView.observe(\.canGoBack) { [weak self] webView, _ in
             MainActor.assumeIsolated { self?.canGoBack = webView.canGoBack }
+        })
+        observations.append(webView.observe(\.url) { [weak self] webView, _ in
+            MainActor.assumeIsolated { self?.currentURL = webView.url }
         })
         observations.append(webView.observe(\.title) { [weak self] webView, _ in
             MainActor.assumeIsolated { self?.title = webView.title.flatMap { $0.isEmpty ? nil : $0 } }
@@ -367,6 +374,12 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         endRefreshing()
+        #if os(iOS)
+            if hidesWebHeader, let name = policy?.host.host() {
+                // A constructable style sheet, since the page's CSP refuses inline styles.
+                webView.evaluateJavaScript("if (location.hostname === '\(name)') { var sheet = new CSSStyleSheet(); sheet.replaceSync('header:has(+ main) { display: none !important }'); document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet] }")
+            }
+        #endif
         loadError = nil
         hasLoaded = true
         checkSession()

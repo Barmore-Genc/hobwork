@@ -6,6 +6,7 @@ struct SettingsView: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openURL) private var openURL
+    @Environment(\.scenePhase) private var scenePhase
     @State private var notifications: UNAuthorizationStatus?
     @State private var confirmingSignOut = false
 
@@ -13,10 +14,18 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 if let pairing = model.pairing {
-                    Section("Host") {
+                    Section("Connection") {
                         LabeledContent("Address", value: pairing.host.absoluteString)
                         LabeledContent("Device name", value: pairing.credentials.name)
-                        LabeledContent("Connection", value: connectionText)
+                        LabeledContent("Connection") {
+                            HStack(spacing: 6) {
+                                Circle()
+                                    .fill(model.connection?.state == .connected ? Color.green : Color.orange)
+                                    .frame(width: 8, height: 8)
+                                    .accessibilityHidden(true)
+                                Text(connectionText)
+                            }
+                        }
                         if model.connection?.state != .connected {
                             Button("Reconnect") { model.connection?.reconnect() }
                         }
@@ -25,7 +34,7 @@ struct SettingsView: View {
 
                 #if os(iOS)
                     if model.pairing != nil {
-                        Section {
+                        Section("Shortcuts") {
                             NavigationLink {
                                 SiriShortcutsView()
                             } label: {
@@ -34,15 +43,6 @@ struct SettingsView: View {
                         }
                     }
                 #endif
-
-                Section {
-                    LabeledContent("Notifications", value: notificationsText)
-                    if notifications == .denied {
-                        Button(Self.openSettingsTitle) {
-                            if let url = Self.notificationSettingsURL { openURL(url) }
-                        }
-                    }
-                }
 
                 #if os(iOS)
                     AlarmsSection(model: model)
@@ -53,7 +53,24 @@ struct SettingsView: View {
                     HealthSection(model: model)
                 #endif
 
-                HobPermissionsSection(router: model.web.bridge.router)
+                Section {
+                    LabeledContent("Notifications", value: Self.notificationsText(notifications))
+                    if notifications == .denied {
+                        Button(Self.openSettingsTitle) {
+                            if let url = Self.notificationSettingsURL { openURL(url) }
+                        }
+                    }
+                }
+
+                Section {
+                    NavigationLink {
+                        HobPermissionsView(router: model.web.bridge.router)
+                    } label: {
+                        Label("Hob Permissions", systemImage: "hand.raised")
+                    }
+                } footer: {
+                    Text("Hobs ask before they use the camera, read your clipboard, write NFC tags or set alarms and timers.")
+                }
 
                 if model.pairing != nil {
                     Section {
@@ -77,8 +94,8 @@ struct SettingsView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Settings")
             #if os(iOS)
+                .navigationTitle("This \(DeviceModel.name)")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
                     ToolbarItem(placement: .confirmationAction) {
@@ -86,9 +103,15 @@ struct SettingsView: View {
                     }
                 }
             #endif
+            #if os(macOS)
+                .navigationTitle("Settings")
+            #endif
             .task {
                 notifications = await model.notifier.authorizationStatus()
                 await model.refreshCapabilities()
+            }
+            .onChange(of: scenePhase) { _, phase in
+                if phase == .active { Task { notifications = await model.notifier.authorizationStatus() } }
             }
             #if os(iOS)
                 .alert(model.nfcNotice ?? "", isPresented: nfcNoticeShown) {
@@ -124,10 +147,10 @@ struct SettingsView: View {
         }
     }
 
-    private var notificationsText: String {
-        guard let notifications else { return "" }
-        if notifications.allowsNotifications { return "On" }
-        switch notifications {
+    static func notificationsText(_ status: UNAuthorizationStatus?) -> String {
+        guard let status else { return "" }
+        if status.allowsNotifications { return "On" }
+        switch status {
         case .denied: return "Off"
         case .notDetermined: return "Not set up"
         default: return ""
@@ -151,7 +174,6 @@ private struct AlarmsSection: View {
                 LabeledContent("Alarms and timers", value: "Not allowed")
                 Button("Allow Alarms") { Task { await model.requestAlarms() } }
             }
-            HobPermissionRows(router: model.web.bridge.router, key: "alarms")
         } footer: {
             Text("Hobs can set alarms and timers that ring on this \(DeviceModel.name), even in silent mode and Focus. A hob's page asks before it sets its first one. If you declined before, allow alarms for Hobwork in the Settings app.")
         }
@@ -194,79 +216,9 @@ private struct NFCSection: View {
             } else {
                 LabeledContent("NFC", value: "Not available")
             }
-            HobPermissionRows(router: model.web.bridge.router, key: "nfc.write")
         } footer: {
             Text("Scanning a tag written by a hob runs that hob's handler for it. Tags with other links go to the hobs that handle those links. To use a tag without opening Hobwork, create a personal automation for it in the Shortcuts app and add Send Tag to Hobwork with the tag's link.")
         }
     }
 }
 #endif
-
-/// The hobs that asked for one permission, with a switch each.
-private struct HobPermissionRows: View {
-    let router: BridgeRouter
-    let key: String
-
-    @State private var answers: [String: Bool] = [:]
-
-    var body: some View {
-        ForEach(answers.keys.sorted(), id: \.self) { hob in
-            Toggle(HobPermissionsSection.hobName(hob), isOn: Binding(
-                get: { answers[hob] ?? false },
-                set: { allowed in
-                    router.permissions.set(allowed, hob: hob, key: key)
-                    load()
-                }
-            ))
-        }
-        .task { load() }
-    }
-
-    private func load() {
-        answers = router.permissions.all.compactMapValues { $0[key] }
-    }
-}
-
-/// What each hob may do in the app, as answered when the hob first asked.
-private struct HobPermissionsSection: View {
-    let router: BridgeRouter
-
-    @State private var answers: [String: [String: Bool]] = [:]
-
-    var body: some View {
-        Section {
-            if answers.isEmpty {
-                Text("No hob has asked yet.")
-                    .foregroundStyle(.secondary)
-            }
-            ForEach(answers.keys.sorted(), id: \.self) { hob in
-                ForEach(answers[hob, default: [:]].keys.sorted(), id: \.self) { key in
-                    Toggle(isOn: binding(hob: hob, key: key)) {
-                        Text(Self.hobName(hob))
-                        Text(router.permissionLabels[key] ?? key)
-                    }
-                }
-            }
-        } header: {
-            Text("Hob Permissions")
-        } footer: {
-            Text("Hobs ask before they use the camera, read your clipboard, write NFC tags or set alarms and timers.")
-        }
-        .task { answers = router.permissions.all }
-    }
-
-    private func binding(hob: String, key: String) -> Binding<Bool> {
-        Binding(
-            get: { answers[hob]?[key] ?? false },
-            set: { allowed in
-                router.permissions.set(allowed, hob: hob, key: key)
-                answers = router.permissions.all
-            }
-        )
-    }
-
-    /// Keys are `<apps host>/<hob>`.
-    static func hobName(_ key: String) -> String {
-        String(key.split(separator: "/").last ?? Substring(key))
-    }
-}

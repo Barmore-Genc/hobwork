@@ -139,7 +139,7 @@ struct RootView: View {
 
     var body: some View {
         Group {
-            if model.pairing != nil {
+            if model.pairing != nil || model.isDemo {
                 MainView(model: model)
             } else {
                 OnboardingView(model: model)

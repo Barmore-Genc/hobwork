@@ -32,18 +32,23 @@ struct MainView: View {
                 Tab("Hobs", systemImage: "square.grid.2x2", value: AppModel.Tab.hobs) {
                     NavigationStack(path: $model.hobPath) {
                         HobsView(model: model)
+                            .demoBanner(model)
                             .navigationDestination(for: AppModel.HobRoute.self) { _ in
-                                HobScreen(model: model)
+                                if model.demo {
+                                    DemoHobScreen(hob: model.demoHob).demoBanner(model)
+                                } else {
+                                    HobScreen(model: model)
+                                }
                             }
                     }
                 }
                 Tab("Activity", systemImage: "clock.arrow.circlepath", value: AppModel.Tab.activity) {
-                    ActivityTab(model: model)
+                    if model.demo { DemoActivityView(model: model) } else { ActivityTab(model: model) }
                 }
                 Tab("Settings", systemImage: "gearshape", value: AppModel.Tab.settings) {
-                    SettingsView(model: model)
+                    if model.demo { DemoSettingsView(model: model) } else { SettingsView(model: model) }
                 }
-                .badge(model.connection?.state == .connected ? nil : Text("!"))
+                .badge(model.connection?.state == .connected || model.demo ? nil : Text("!"))
             }
             .onChange(of: model.sheet) { _, sheet in
                 if sheet == .settings {

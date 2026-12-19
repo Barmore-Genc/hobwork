@@ -10,6 +10,7 @@ final class HobsModel {
     /// The host did not answer, so `list` is the last one kept on the phone.
     private(set) var offline = false
     private(set) var loaded = false
+    private var demoMode = false
     @ObservationIgnored private let cache: HobListCache
 
     init(cache: HobListCache = HobListCache()) {
@@ -35,12 +36,24 @@ final class HobsModel {
         loaded = true
     }
 
+    /// The demo list: shown as is, never written to the cache.
+    func showDemo(_ hobs: [HostHob]) {
+        list = hobs
+        offline = false
+        loaded = true
+        demoMode = true
+    }
+
     func isStarred(_ hob: String) -> Bool {
         list.first { $0.hob == hob }?.starred == true
     }
 
     /// Shows the change at once and puts it back when the host refuses.
     func toggleStar(_ hob: String, api: HostAPI?) async {
+        if demoMode, let index = list.firstIndex(where: { $0.hob == hob }) {
+            list[index].starred = list[index].starred != true
+            return
+        }
         guard let api, let index = list.firstIndex(where: { $0.hob == hob }) else { return }
         let before = list
         let starred = list[index].starred != true
@@ -54,6 +67,7 @@ final class HobsModel {
     }
 
     func clear() {
+        demoMode = false
         cache.clear()
         HobShortcuts.clear()
         list = []

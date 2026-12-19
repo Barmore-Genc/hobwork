@@ -45,6 +45,9 @@ final class AppModel {
         var tab: Tab = .hobs
         var hobPath: [HobRoute] = []
         var keysOpen = false
+        /// Demo mode: made-up hobs, no host, no network.
+        var demo = false
+        var demoHob = ""
         @ObservationIgnored let activityWeb = WebController()
         @ObservationIgnored let hobs = HobsModel()
         @ObservationIgnored let keys = KeysModel()
@@ -166,7 +169,38 @@ final class AppModel {
     }
 
     func openHob(_ hob: String) {
+        #if os(iOS)
+            if demo {
+                demoHob = hob
+                showHobPage()
+                return
+            }
+        #endif
         openLink("/p/\(hob)/")
+    }
+
+    #if os(iOS)
+        func enterDemo() {
+            demo = true
+            hobs.showDemo(DemoData.hobs)
+            hobPath = []
+            tab = .hobs
+        }
+
+        func exitDemo() {
+            demo = false
+            hobs.clear()
+            hobPath = []
+            tab = .hobs
+        }
+    #endif
+
+    var isDemo: Bool {
+        #if os(iOS)
+            return demo
+        #else
+            return false
+        #endif
     }
 
     var api: HostAPI? {

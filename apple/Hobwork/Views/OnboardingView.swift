@@ -65,6 +65,10 @@ struct OnboardingView: View {
                             .focused($focused)
                             .submitLabel(.go)
                             .onSubmit(pair)
+                        PasteButton(payloadType: String.self) { strings in
+                            if let text = strings.first { hostInput = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        }
+                        .frame(minHeight: 44)
                     } header: {
                         Text("Host address")
                     } footer: {
@@ -82,6 +86,13 @@ struct OnboardingView: View {
                         Text("Device name")
                     } footer: {
                         Text("Hobs reach this device by name. You can adjust it when you approve the connection.")
+                    }
+
+                    Section {
+                        Button("Try the Demo") { model.enterDemo() }
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                    } footer: {
+                        Text("Look around with made-up hobs. Nothing connects to a host.")
                     }
                 }
                 .formStyle(.grouped)

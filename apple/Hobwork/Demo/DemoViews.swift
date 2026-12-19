@@ -1,0 +1,96 @@
+#if os(iOS)
+    import SwiftUI
+
+    /// The strip under the status bar while Demo mode is on.
+    struct DemoBanner: View {
+        let model: AppModel
+
+        var body: some View {
+            HStack {
+                Text("Demo")
+                    .font(.subheadline.weight(.semibold))
+                Text("Made-up data")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Exit Demo") { model.exitDemo() }
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minHeight: 44)
+            }
+            .padding(.horizontal, 16)
+            .background(.bar)
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    extension View {
+        /// The Demo strip above the tab bar (or the bottom edge) while Demo mode is on.
+        @ViewBuilder func demoBanner(_ model: AppModel) -> some View {
+            if model.demo {
+                safeAreaInset(edge: .bottom, spacing: 0) { DemoBanner(model: model) }
+            } else {
+                self
+            }
+        }
+    }
+
+    struct DemoHobScreen: View {
+        let hob: String
+
+        var body: some View {
+            let page = DemoData.page(for: hob)
+            List {
+                Section {
+                    Text(page.summary)
+                    ForEach(page.lines, id: \.self) { Text($0) }
+                } footer: {
+                    Text("This is a demo hob. Connect to your Hobwork host to open real ones.")
+                }
+            }
+            .navigationTitle(hob)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar(.hidden, for: .tabBar)
+        }
+    }
+
+    struct DemoActivityView: View {
+        let model: AppModel
+
+        var body: some View {
+            NavigationStack {
+                List(DemoData.activity) { item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.text)
+                        Text("\(item.hob), \(item.when)")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(minHeight: 44, alignment: .leading)
+                    .accessibilityElement(children: .combine)
+                }
+                .navigationTitle("Activity")
+                .navigationBarTitleDisplayMode(.inline)
+                .demoBanner(model)
+            }
+        }
+    }
+
+    struct DemoSettingsView: View {
+        let model: AppModel
+
+        var body: some View {
+            NavigationStack {
+                Form {
+                    Section {
+                        Button("Exit Demo") { model.exitDemo() }
+                    } footer: {
+                        Text("You are looking at made-up hobs. Nothing here connects to a host or controls anything in your home.")
+                    }
+                }
+                .navigationTitle("Demo")
+                .navigationBarTitleDisplayMode(.inline)
+                .demoBanner(model)
+            }
+        }
+    }
+#endif

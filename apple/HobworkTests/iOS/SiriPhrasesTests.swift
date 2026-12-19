@@ -20,6 +20,16 @@ struct SiriPhrasesTests {
         #expect(phrases.hobs.map(\.say) == ["Open home sync in Hobwork", "Open spools in Hobwork"])
     }
 
+    @Test func searchKeepsPhrasesWhoseTitleOrSpeechMatches() {
+        let phrases = SiriPhrases(hobs: [
+            HostHob(hob: "spools", widget: false, intents: []),
+            HostHob(hob: "home-sync", widget: false, intents: []),
+        ])
+        #expect(phrases.matching("SYNC").hobs.map(\.id) == ["home-sync"])
+        #expect(phrases.matching("  ") == phrases)
+        #expect(phrases.matching("zzz").hobs.isEmpty)
+    }
+
     @Test func keepsAnActionThatRunsAndOpensTheStartPage() {
         let phrases = SiriPhrases(hobs: [HostHob(hob: "lawn", widget: false, intents: [intent("mow", "Mow", open: "/", runs: true)])])
         #expect(phrases.actions.map(\.title) == ["Mow"])

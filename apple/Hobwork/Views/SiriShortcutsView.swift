@@ -5,6 +5,7 @@ import SwiftUI
 struct SiriShortcutsView: View {
     @State private var phrases: SiriPhrases?
     @State private var error: String?
+    @State private var query = ""
 
     var body: some View {
         Form {
@@ -17,10 +18,22 @@ struct SiriShortcutsView: View {
                 Text("Siri knows these already, with nothing to set up. In the Shortcuts app you can also put one on your home screen or the Action Button, or give it your own phrase.")
             }
             if let phrases {
-                if !phrases.actions.isEmpty {
-                    Section("Actions") { rows(phrases.actions) }
+                let shown = phrases.matching(query)
+                if !shown.actions.isEmpty {
+                    Section("Actions") { rows(shown.actions) }
                 }
-                Section("Open a Hob") { rows(phrases.hobs) }
+                if !shown.hobs.isEmpty {
+                    Section("Open a Hob") { rows(shown.hobs) }
+                }
+                if phrases.actions.isEmpty, phrases.hobs.isEmpty, query.trimmingCharacters(in: .whitespaces).isEmpty {
+                    Section {
+                        Text("No hobs yet. Ask an agent to make one, then come back.")
+                            .foregroundStyle(.secondary)
+                    }
+                } else if shown.actions.isEmpty, shown.hobs.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                        .listRowBackground(Color.clear)
+                }
             } else if let error {
                 Section {
                     Text(error)
@@ -32,6 +45,7 @@ struct SiriShortcutsView: View {
         }
         .navigationTitle("Siri Shortcuts")
         .navigationBarTitleDisplayMode(.inline)
+        .searchable(text: $query)
         .task { await load() }
     }
 

@@ -45,13 +45,13 @@
             .searchable(text: $query)
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
-                    Menu {
+                    if !model.demo { Menu {
                         Button("Reorder and Tags", systemImage: "arrow.up.arrow.down") { model.openLink("/") }
                         Button("Make Apps", systemImage: "square.and.arrow.down") { model.openLink("/") }
                         Button("Deleted Hobs", systemImage: "trash") { model.openLink("/deleted") }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
-                    }
+                    } }
                 }
             }
             .task { await model.hobs.load(api: model.api) }

@@ -118,8 +118,10 @@ struct HobworkApp: App {
                            let hob = HobGrid.hob(fromSpotlightIdentifier: id) { delegate.model.openHob(hob) }
                     }
                     .modifier(LockCover())
+                    .appTextSize(TextSizeModel.shared.setting)
             }
             .onChange(of: scenePhase) { _, phase in
+                if phase == .active { TextSizeModel.shared.reload() }
                 switch phase {
                 case .active: delegate.model.sceneBecameActive()
                 case .background: delegate.model.sceneEnteredBackground()

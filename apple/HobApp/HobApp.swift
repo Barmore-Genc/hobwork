@@ -20,13 +20,17 @@ struct HobApp: App {
     var body: some Scene {
         WindowGroup {
             HobAppView(model: model)
+                .appTextSize(TextSizeModel.shared.setting)
                 .onOpenURL { model.open($0) }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     if let url = activity.webpageURL { model.open(url) }
                 }
         }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { model.sceneBecameActive() }
+            if phase == .active {
+                TextSizeModel.shared.reload()
+                model.sceneBecameActive()
+            }
         }
     }
 }

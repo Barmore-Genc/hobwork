@@ -55,6 +55,7 @@ const NFC_LOOKUP_PATH = '/api/devices/nfc/lookup'
 const LIVE_ACTIVITIES_PATH = '/api/devices/live-activities'
 const HOBS_PATH = '/api/devices/hobs'
 const INTENTS_PATH = '/api/devices/intents'
+const STARRED_PATH = /^\/api\/devices\/hobs\/([a-z0-9][a-z0-9-]*)\/starred$/
 const WIDGET_PATH = /^\/api\/devices\/widgets\/([a-z0-9][a-z0-9-]*)$/
 // A hob's icon for the notification service extension, which has the device
 // token but no web session. It shows the icon as the sender's picture.
@@ -363,10 +364,25 @@ export function createDeviceRoutes(options: {
     sendFile(req, res, path, stats, 'private, max-age=3600', { 'x-content-type-options': 'nosniff' })
   }
 
-  // Hobs with a widget or intents, for the widget's and Shortcuts' pickers.
+  // Every hob with its star, tags and what it declares, for the app's hob list and the widget and Shortcuts pickers.
   async function hobs(req: IncomingMessage, res: ServerResponse) {
     requireDevice(req)
     json(res, 200, { hobs: await devices.surfaces.hobs() })
+  }
+
+  // { starred: boolean }: the same star as on the web.
+  async function starred(req: IncomingMessage, res: ServerResponse, hob: string) {
+    const device = requireDevice(req)
+    const body = await readJson(req)
+    if (!isObject(body) || typeof body.starred !== 'boolean') throw new HttpError(400, 'Send { starred: true } or { starred: false }')
+    markDeviceActive(db, device.id)
+    try {
+      devices.surfaces.star(hob, body.starred)
+      json(res, 200, { starred: body.starred })
+    } catch (err) {
+      if (err instanceof SurfaceError) json(res, err.status, { error: err.message, code: err.code })
+      else throw err
+    }
   }
 
   async function widget(req: IncomingMessage, res: ServerResponse, hob: string) {
@@ -512,6 +528,16 @@ export function createDeviceRoutes(options: {
       }
       auth.signIn(res, used.user, { deviceId: used.deviceId, ...(used.client === undefined ? {} : { client: used.client }) })
       redirect(res, used.returnTo)
+      return true
+    }
+    const starredMatch = STARRED_PATH.exec(pathname)
+    if (starredMatch && req.method === 'PUT') {
+      try {
+        await starred(req, res, starredMatch[1]!)
+      } catch (err) {
+        if (err instanceof HttpError) json(res, err.status, { error: err.message })
+        else throw err
+      }
       return true
     }
     const widgetMatch = WIDGET_PATH.exec(pathname)

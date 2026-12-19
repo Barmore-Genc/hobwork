@@ -1,6 +1,7 @@
 import { randomBytes } from 'node:crypto'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Caller } from '../../../packages/sdk/src/people.ts'
+import { setTags } from '../project-list.ts'
 import { createProject } from '../projects.ts'
 import { createTestHost } from '../test-host.ts'
 import { signedIn, startTestApp } from '../test-web.ts'
@@ -466,6 +467,8 @@ test('widgets: the hob list, the content from the route, and reloads', async () 
   expect(await devices.surfaces.hobs()).toEqual([
     {
       hob: 'filament',
+      starred: false,
+      tags: [],
       widget: true,
       intents: [
         { id: 'scan', title: 'Open Scan', parameters: [], opensApp: false, open: '/scan', runs: false },
@@ -558,4 +561,21 @@ test('the app reaches Live Activities, widgets and intents over HTTP with its de
   } finally {
     await app.close()
   }
+})
+
+test('hob list: every hob in web order with its star and tags; PUT starred moves it first', async () => {
+  const phone = pair('kaan-iphone')
+  declarations.filament = { intents: [] }
+  declarations.bare = { intents: [] }
+  await createProject(host, 'bare')
+  setTags(host, 'bare', ['kitchen'])
+  const list = async () => (await devices.surfaces.hobs()).map((h) => [h.hob, h.starred, h.tags, h.widget, h.intents, h.share])
+  expect(await list()).toEqual([
+    ['bare', false, ['kitchen'], false, [], []],
+    ['filament', false, [], false, [], []],
+  ])
+  devices.surfaces.star('filament', true)
+  expect((await list()).map((h) => h[0])).toEqual(['filament', 'bare'])
+  expect(() => devices.surfaces.star('nothing', true)).toThrow(/no hob/)
+  void phone
 })

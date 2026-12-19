@@ -4,6 +4,7 @@
     import UIKit
 #endif
 import Foundation
+import Network
 import Observation
 
 @MainActor
@@ -93,6 +94,7 @@ final class AppModel {
         push.onGrantChange = { [weak self] host, grant in await self?.sendGrant(grant, to: host) }
         EventSender.model = self
         registerBridge()
+        watchNetwork()
         #if os(iOS)
             web.hidesWebHeader = true
             activityWeb.hidesWebHeader = true
@@ -105,6 +107,7 @@ final class AppModel {
             watchAlarms()
             LiveActivityEvents.send = { [weak self] event in await self?.send(event) }
             web.onLink = { [weak self] in self?.showHobPage() }
+            HobShortcuts.open = { [weak self] hob in self?.openHob(hob) }
             HobPageOpener.setHandler { [weak self] link in self?.open(link.url) }
             liveActivitySystem.watch(liveActivityTokens)
         #endif
@@ -126,6 +129,38 @@ final class AppModel {
         #else
             web.open(link: path)
         #endif
+    }
+
+    // MARK: Coming back after being offline
+
+    @ObservationIgnored private let monitor = NWPathMonitor()
+    @ObservationIgnored private var wasOffline = false
+
+    private var hasLoadError: Bool {
+        #if os(iOS)
+            web.loadError != nil || activityWeb.loadError != nil
+        #else
+            web.loadError != nil
+        #endif
+    }
+
+    private func retryLoads() {
+        if web.loadError != nil { web.refresh() }
+        #if os(iOS)
+            if activityWeb.loadError != nil { activityWeb.refresh() }
+        #endif
+    }
+
+    private func watchNetwork() {
+        monitor.pathUpdateHandler = { [weak self] path in
+            let online = path.status == .satisfied
+            Task { @MainActor in
+                guard let self else { return }
+                if AppRules.shouldRetry(wasOffline: self.wasOffline, isOnline: online, hasError: self.hasLoadError) { self.retryLoads() }
+                self.wasOffline = !online
+            }
+        }
+        monitor.start(queue: DispatchQueue(label: "dev.bgenc.hobwork.path"))
     }
 
     func openHob(_ hob: String) {
@@ -178,6 +213,7 @@ final class AppModel {
         #endif
         if connection?.state == .connected { connection?.sayHello() } else { connection?.reconnect() }
         push.refresh()
+        if hasLoadError { retryLoads() }
         web.checkSession()
         Task { await refreshCapabilities() }
     }

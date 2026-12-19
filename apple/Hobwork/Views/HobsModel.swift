@@ -23,6 +23,7 @@ final class HobsModel {
             let fresh = try await api.hobs()
             list = fresh
             cache.write(fresh)
+            HobShortcuts.update(fresh)
             offline = false
         } catch is CancellationError {
             return
@@ -54,6 +55,7 @@ final class HobsModel {
 
     func clear() {
         cache.clear()
+        HobShortcuts.clear()
         list = []
         offline = false
         loaded = false

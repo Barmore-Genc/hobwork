@@ -52,4 +52,29 @@ struct HobGridTests {
         cache.clear()
         #expect(cache.read().isEmpty)
     }
+
+    @Test func quickActionsAreTheFirstFourFavoritesInOrder() {
+        let list = (1 ... 6).map { hob("h\($0)", starred: $0 != 2) }
+        #expect(HobGrid.quickActionHobs(list) == ["h1", "h3", "h4", "h5"])
+        #expect(HobGrid.quickActionHobs([hob("a")]).isEmpty)
+    }
+
+    @Test func spotlightIdentifiersRoundTrip() {
+        #expect(HobGrid.hob(fromSpotlightIdentifier: HobGrid.spotlightIdentifier("home-sync")) == "home-sync")
+        #expect(HobGrid.hob(fromSpotlightIdentifier: "other:x") == nil)
+        #expect(HobGrid.hob(fromSpotlightIdentifier: "hob:") == nil)
+    }
+
+    @Test func theNetworkComingBackRetriesOnlyAnError() {
+        #expect(AppRules.shouldRetry(wasOffline: true, isOnline: true, hasError: true))
+        #expect(!AppRules.shouldRetry(wasOffline: true, isOnline: true, hasError: false))
+        #expect(!AppRules.shouldRetry(wasOffline: false, isOnline: true, hasError: true))
+        #expect(!AppRules.shouldRetry(wasOffline: true, isOnline: false, hasError: true))
+    }
+
+    @Test func theLockNeedsTheSwitchAndAMinuteAway() {
+        #expect(!AppRules.needsLock(enabled: false, secondsAway: 600))
+        #expect(!AppRules.needsLock(enabled: true, secondsAway: 59))
+        #expect(AppRules.needsLock(enabled: true, secondsAway: 60))
+    }
 }

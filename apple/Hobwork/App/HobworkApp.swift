@@ -2,6 +2,7 @@ import SwiftUI
 #if os(macOS)
     import AppKit
 #else
+    import CoreSpotlight
     import UIKit
 #endif
 
@@ -48,6 +49,12 @@ import SwiftUI
 
         func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data) {
             model.didRegisterForPush(token: deviceToken)
+        }
+
+        func application(_ application: UIApplication, configurationForConnecting connectingSceneSession: UISceneSession, options: UIScene.ConnectionOptions) -> UISceneConfiguration {
+            let configuration = UISceneConfiguration(name: nil, sessionRole: connectingSceneSession.role)
+            configuration.delegateClass = QuickActionSceneDelegate.self
+            return configuration
         }
 
         /// Background pushes: relay renewals, and notifications a hob withdrew.
@@ -106,6 +113,11 @@ struct HobworkApp: App {
                     .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                         if let url = activity.webpageURL { delegate.model.open(url) }
                     }
+                    .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                        if let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                           let hob = HobGrid.hob(fromSpotlightIdentifier: id) { delegate.model.openHob(hob) }
+                    }
+                    .modifier(LockCover())
             }
             .onChange(of: scenePhase) { _, phase in
                 switch phase {

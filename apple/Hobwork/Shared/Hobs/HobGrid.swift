@@ -19,6 +19,18 @@ enum HobGrid {
         return Sections(favorites: kept.filter { $0.starred == true }, all: kept.filter { $0.starred != true })
     }
 
+    /// The hobs for the app icon's quick actions: the first four favorites, in host order.
+    static func quickActionHobs(_ hobs: [HostHob], limit: Int = 4) -> [String] {
+        Array(hobs.filter { $0.starred == true }.prefix(limit).map(\.hob))
+    }
+
+    /// The Spotlight identifier of a hob, and the hob an identifier names.
+    static func spotlightIdentifier(_ hob: String) -> String { "hob:\(hob)" }
+
+    static func hob(fromSpotlightIdentifier id: String) -> String? {
+        id.hasPrefix("hob:") && id.count > 4 ? String(id.dropFirst(4)) : nil
+    }
+
     static func favoriteTitle(starred: Bool) -> String {
         starred ? "Remove from Favorites" : "Add to Favorites"
     }

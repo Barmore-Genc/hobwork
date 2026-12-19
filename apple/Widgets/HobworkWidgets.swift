@@ -10,6 +10,7 @@ struct HobworkWidgets: WidgetBundle {
         AlarmLiveActivity()
         HobLiveActivity()
         HobWidget()
+        FavoriteHobsWidget()
         HobActionControl()
         HobPageControl()
     }

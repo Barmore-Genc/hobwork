@@ -98,6 +98,13 @@ struct HobWidgetView: View {
                 Text(message)
             default:
                 VStack(alignment: .leading, spacing: 4) {
+                    if family == .systemSmall || family == .systemMedium {
+                        Image(systemName: "square.grid.2x2")
+                            .font(.title2)
+                            .foregroundStyle(.tint)
+                            .accessibilityHidden(true)
+                        Spacer(minLength: 0)
+                    }
                     if let hob = entry.hob {
                         Text(hob).font(.headline)
                     }
@@ -105,7 +112,7 @@ struct HobWidgetView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: family == .systemSmall || family == .systemMedium ? .bottomLeading : .topLeading)
             }
         }
     }

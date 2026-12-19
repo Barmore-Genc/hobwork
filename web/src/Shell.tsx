@@ -1,19 +1,37 @@
-import { useState, type ReactNode } from 'react'
+import { useRef, useState, type ReactNode } from 'react'
 import { api, type SessionUser } from './api.ts'
 import { useAttention } from './attention.ts'
+import { NAV, PHONE_MORE, PHONE_TABS } from './nav.ts'
 import { Link } from './router.tsx'
 import { Logo } from './ui.tsx'
 
-type NavItem = { to: string; label: string; match: (pathname: string) => boolean }
+const phoneTab = (active: boolean) =>
+  `relative flex min-h-11 items-center justify-center rounded-md px-1 text-center transition-colors ${
+    active ? 'bg-bg font-semibold text-fg' : 'text-muted hover:bg-bg/60 hover:text-fg'
+  }`
 
-const NAV: NavItem[] = [
-  { to: '/', label: 'Hobs', match: (p) => p === '/' || p === '/deleted' || p.startsWith('/projects/') },
-  { to: '/activity', label: 'Activity', match: (p) => p === '/activity' },
-  { to: '/queue', label: 'Merge queue', match: (p) => p === '/queue' },
-  { to: '/secrets', label: 'Secrets', match: (p) => p.startsWith('/secrets') },
-  { to: '/agents', label: 'Agent access', match: (p) => p.startsWith('/agents') },
-  { to: '/settings', label: 'Settings', match: (p) => p.startsWith('/settings') },
-]
+function ActiveLine() {
+  return (
+    <span
+      aria-hidden="true"
+      className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-accent md:inset-x-auto md:inset-y-2 md:left-0 md:h-auto md:w-0.5"
+    />
+  )
+}
+
+function AttentionBadge({ attention }: { attention: { count: number; more: boolean } }) {
+  if (attention.count === 0) return null
+  return (
+    <span
+      className="ml-2 rounded-full bg-danger px-1.5 text-[0.75rem] leading-5 font-semibold text-on-danger tabular"
+      title="New problems since you last looked"
+    >
+      {attention.count}
+      {attention.more && '+'}
+      <span className="sr-only"> new problems</span>
+    </span>
+  )
+}
 
 export function Shell({
   user,
@@ -31,6 +49,8 @@ export function Shell({
 }) {
   const [signingOut, setSigningOut] = useState(false)
   const attention = useAttention(pathname)
+  const more = useRef<HTMLDetailsElement>(null)
+  const moreActive = PHONE_MORE.some((item) => item.match(pathname))
 
   async function signOut() {
     setSigningOut(true)
@@ -47,21 +67,60 @@ export function Shell({
           the bottom of long pages, while the inner column stays in view. */}
       <header className="border-b border-border bg-surface md:border-r md:border-b-0">
         <div className="md:sticky md:top-0 md:flex md:h-dvh md:flex-col">
-          <div className="flex items-center justify-between gap-4 px-4 pt-4 pb-3 md:block md:px-6 md:pt-7 md:pb-8">
+          <div className="flex items-center gap-4 px-4 pt-4 pb-3 md:block md:px-6 md:pt-7 md:pb-8">
             <Link to="/" className="inline-flex items-center gap-2.5 rounded-sm">
               <Logo className="size-7" />
               <span className="font-display text-[1.45rem] font-bold tracking-[-0.02em]">Hobwork</span>
             </Link>
-            <button
-              type="button"
-              onClick={signOut}
-              disabled={signingOut}
-              className="rounded-sm text-sm text-muted hover:text-fg md:hidden"
-            >
-              Sign out
-            </button>
           </div>
-          <nav aria-label="Main" className="overflow-x-auto px-2 pb-2 md:flex-1 md:px-3">
+          <nav aria-label="Main" className="relative px-2 pb-2 md:hidden">
+            <ul className="grid grid-cols-4 gap-1">
+              {PHONE_TABS.map((item) => {
+                const active = item.match(pathname)
+                return (
+                  <li key={item.to}>
+                    <Link to={item.to} aria-current={active ? 'page' : undefined} className={phoneTab(active)}>
+                      {active && <ActiveLine />}
+                      {item.label}
+                      {item.to === '/activity' && <AttentionBadge attention={attention} />}
+                    </Link>
+                  </li>
+                )
+              })}
+              <li>
+                <details ref={more} className="group">
+                  <summary
+                    className={`${phoneTab(moreActive)} cursor-pointer list-none [&::-webkit-details-marker]:hidden`}
+                  >
+                    {moreActive && <ActiveLine />}
+                    More
+                  </summary>
+                  <div className="absolute inset-x-2 top-full z-10 mt-1 rounded-md border border-border bg-surface-raised p-1">
+                    {PHONE_MORE.map((item) => (
+                      <Link
+                        key={item.to}
+                        to={item.to}
+                        aria-current={item.match(pathname) ? 'page' : undefined}
+                        onClick={() => more.current?.removeAttribute('open')}
+                        className="flex min-h-11 items-center rounded-md px-3 hover:bg-bg/60 aria-[current=page]:font-semibold"
+                      >
+                        {item.label}
+                      </Link>
+                    ))}
+                    <button
+                      type="button"
+                      onClick={signOut}
+                      disabled={signingOut}
+                      className="flex min-h-11 w-full items-center rounded-md px-3 text-left hover:bg-bg/60"
+                    >
+                      Sign out
+                    </button>
+                  </div>
+                </details>
+              </li>
+            </ul>
+          </nav>
+          <nav aria-label="Main" className="hidden px-2 pb-2 md:block md:flex-1 md:px-3">
             <ul className="flex gap-1 md:flex-col">
               {NAV.map((item) => {
                 const active = item.match(pathname)
@@ -81,16 +140,7 @@ export function Shell({
                         />
                       )}
                       {item.label}
-                      {item.to === '/activity' && attention.count > 0 && (
-                        <span
-                          className="ml-2 rounded-full bg-danger px-1.5 text-[0.75rem] leading-5 font-semibold text-on-danger tabular"
-                          title="New problems since you last looked"
-                        >
-                          {attention.count}
-                          {attention.more && '+'}
-                          <span className="sr-only"> new problems</span>
-                        </span>
-                      )}
+                      {item.to === '/activity' && <AttentionBadge attention={attention} />}
                     </Link>
                   </li>
                 )

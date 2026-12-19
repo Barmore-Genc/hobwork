@@ -34,6 +34,9 @@ struct HealthSection: View {
         } header: {
             Text("Health")
         } footer: {
+            if !HKHealthStore.isHealthDataAvailable() {
+                Text("This device can't read Health data.")
+            }
             Text("Hobs can read the Health data you allow and get new samples as they arrive. Health data can't be read while this \(DeviceModel.name) is locked.")
         }
         .task { await refresh() }

@@ -221,6 +221,9 @@ private struct NFCSection: View {
                 LabeledContent("NFC", value: "Not available")
             }
         } footer: {
+            if !model.capabilities.nfc {
+                Text("This device has no NFC reader.")
+            }
             Text("Scanning a tag written by a hob runs that hob's handler for it. Tags with other links go to the hobs that handle those links. To use a tag without opening Hobwork, create a personal automation for it in the Shortcuts app and add Send Tag to Hobwork with the tag's link.")
         }
     }

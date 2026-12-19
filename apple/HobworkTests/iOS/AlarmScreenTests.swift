@@ -108,4 +108,14 @@ struct AlarmScreenTests {
         #expect(AlarmFollowUp.after(set, outcome: full, deviceName: "iPad")?.problem
             == AlarmFollowUp.Problem(title: "Couldn't Set the Alarm", message: "Too many", opensSettings: false))
     }
+
+    @Test func sectionsGroupRingingThenTimersThenAlarms() {
+        let ringing = AlarmItem(id: UUID(), title: "a", kind: .timer, status: .ringing)
+        let timer = AlarmItem(id: UUID(), title: "b", kind: .timer, status: .running(endsAt: nil))
+        let alarm = AlarmItem(id: UUID(), title: "c", kind: .alarm, status: .scheduled)
+        let all = AlarmItem.sections([alarm, timer, ringing])
+        #expect(all.map(\.title) == ["Ringing", "Timers", "Alarms"])
+        #expect(all.map { $0.items.count } == [1, 1, 1])
+        #expect(AlarmItem.sections([alarm]).map(\.title) == ["Alarms"])
+    }
 }

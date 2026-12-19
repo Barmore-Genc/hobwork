@@ -110,6 +110,17 @@ struct AlarmItem: Identifiable, Equatable {
         }
     }
 
+    /// Ringing first, then timers, then alarms, each group keeping the incoming order; empty groups are left out.
+    static func sections(_ items: [AlarmItem]) -> [(title: String, items: [AlarmItem])] {
+        let ringing = items.filter { $0.status == .ringing }
+        let rest = items.filter { $0.status != .ringing }
+        return [
+            ("Ringing", ringing),
+            ("Timers", rest.filter { $0.kind == .timer }),
+            ("Alarms", rest.filter { $0.kind == .alarm }),
+        ].filter { !$0.1.isEmpty }.map { (title: $0.0, items: $0.1) }
+    }
+
     var actions: [Action] {
         switch status {
         case .scheduled: [.cancel]

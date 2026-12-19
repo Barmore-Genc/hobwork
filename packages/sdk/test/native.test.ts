@@ -95,6 +95,17 @@ test('appearance is read and set through the app capability', async () => {
   ])
 })
 
+test('openKeys asks the app, and in a browser goes to the web Secrets page', async () => {
+  const assign = vi.fn()
+  vi.stubGlobal('location', { assign })
+  await native.app.openKeys()
+  expect(assign).toHaveBeenCalledWith('/secrets')
+  bridge = createFakeBridge({ 'app.openKeys': () => null })
+  await native.app.openKeys()
+  expect(bridge.calls).toEqual([{ capability: 'app', method: 'openKeys', args: null }])
+  expect(assign).toHaveBeenCalledTimes(1)
+})
+
 test('errors keep the code the app sent, and unknown codes become failed', async () => {
   bridge = createFakeBridge({
     'clipboard.read': () => {

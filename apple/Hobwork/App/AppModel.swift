@@ -44,6 +44,7 @@ final class AppModel {
 
         var tab: Tab = .hobs
         var hobPath: [HobRoute] = []
+        var keysOpen = false
         @ObservationIgnored let activityWeb = WebController()
         @ObservationIgnored let hobs = HobsModel()
         @ObservationIgnored let keys = KeysModel()
@@ -522,11 +523,28 @@ final class AppModel {
         }
     #endif
 
+    #if os(iOS)
+        /// Selects Settings and pushes the Keys screen.
+        func showKeys() {
+            tab = .settings
+            keysOpen = true
+        }
+    #endif
+
+    private var openKeysAction: (() -> Void)? {
+        #if os(iOS)
+            return { [weak self] in self?.showKeys() }
+        #else
+            return nil
+        #endif
+    }
+
     private func registerBridge() {
         let router = web.bridge.router
         router.register(AppInfoBridge(
             deviceName: { [weak self] in self?.pairing?.credentials.name },
-            person: { [weak self] in await self?.ownerOfDevice() }
+            person: { [weak self] in await self?.ownerOfDevice() },
+            openKeys: openKeysAction
         ))
         router.register(ClipboardBridge())
         router.register(TextBridge())

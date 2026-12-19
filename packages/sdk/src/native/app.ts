@@ -1,4 +1,4 @@
-import { call, on, type NativePlatform } from './bridge.ts'
+import { call, has, on, type NativePlatform } from './bridge.ts'
 
 export type AppInfo = {
   platform: NativePlatform
@@ -23,6 +23,12 @@ export const app = {
   // and does not reload); a page that does not listen is reloaded. Returns a
   // function that stops listening.
   onRefresh: (listener: () => void) => on<null>('app.refresh', () => listener()),
+  // Hobwork app only: opens the Keys screen. In a browser it opens the Hobwork
+  // web Secrets page instead.
+  openKeys: async (): Promise<void> => {
+    if (has('app', 'openKeys')) return call<void>('app', 'openKeys')
+    ;(globalThis as { location?: { assign(url: string): void } }).location?.assign('/secrets')
+  },
   info: () => call<AppInfo>('app', 'info'),
   // Hob apps only: has('app', 'setAppearance') is false in the Hobwork app.
   appearance: () => call<{ mode: AppearanceMode }>('app', 'appearance'),

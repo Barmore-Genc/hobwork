@@ -98,6 +98,26 @@ struct HobAppearanceTests {
         let get = await call(router, "appearance")
         #expect(get["error"]?["code"] == .string("unavailable"))
     }
+
+    @Test func openKeysCallsTheAppAndHobAppsHaveNone() async {
+        var opened = 0
+        let router = BridgeRouter(
+            gatekeeper: BridgeGatekeeper(store: MemoryPermissionStore(), prompter: FakePrompter(answer: false)),
+            deliver: { _, _ in true }
+        )
+        router.register(AppInfoBridge(deviceName: { nil }, person: { nil }, openKeys: { opened += 1 }))
+        #expect(router.manifest["app"] == ["info", "openKeys"])
+        _ = await call(router, "openKeys")
+        #expect(opened == 1)
+
+        let hobApp = BridgeRouter(
+            gatekeeper: BridgeGatekeeper(store: MemoryPermissionStore(), prompter: FakePrompter(answer: false)),
+            deliver: { _, _ in true }
+        )
+        hobApp.register(AppInfoBridge(deviceName: { nil }, person: { nil }))
+        let refused = await call(hobApp, "openKeys")
+        #expect(refused["error"]?["code"] == .string("unavailable"))
+    }
 }
 
 /// The hob apps carry the Hobwork app's alarms: the bridge is registered and iOS has its purpose string.

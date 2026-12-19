@@ -118,6 +118,9 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             #if os(iOS)
+                .navigationDestination(isPresented: Bindable(model).keysOpen) {
+                    KeysView(model: model)
+                }
                 .navigationTitle("This \(DeviceModel.name)")
                 .navigationBarTitleDisplayMode(.inline)
             #endif

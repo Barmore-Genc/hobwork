@@ -11,7 +11,7 @@ struct HobWidget: Widget {
         }
         .configurationDisplayName("Hob")
         .description("Shows what a hob puts in its widget.")
-        .supportedFamilies([.systemSmall, .systemMedium, .accessoryRectangular, .accessoryInline])
+        .supportedFamilies([.systemSmall, .systemMedium, .systemLarge, .accessoryRectangular, .accessoryInline])
     }
 }
 
@@ -74,6 +74,15 @@ struct HobWidgetProvider: AppIntentTimelineProvider {
 }
 
 struct HobWidgetView: View {
+    /// Lines a hob widget shows: 3 small, 4 medium, up to 9 large.
+    static func lineCount(_ family: WidgetFamily) -> Int {
+        switch family {
+        case .systemSmall: 3
+        case .systemLarge: 9
+        default: 4
+        }
+    }
+
     let entry: HobWidgetEntry
     @Environment(\.widgetFamily) private var family
 
@@ -98,7 +107,7 @@ struct HobWidgetView: View {
                 Text(message)
             default:
                 VStack(alignment: .leading, spacing: 4) {
-                    if family == .systemSmall || family == .systemMedium {
+                    if family == .systemSmall || family == .systemMedium || family == .systemLarge {
                         Image(systemName: "square.grid.2x2")
                             .font(.title2)
                             .foregroundStyle(.tint)
@@ -112,7 +121,7 @@ struct HobWidgetView: View {
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: family == .systemSmall || family == .systemMedium ? .bottomLeading : .topLeading)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: family == .systemSmall || family == .systemMedium || family == .systemLarge ? .bottomLeading : .topLeading)
             }
         }
     }
@@ -135,7 +144,7 @@ struct HobWidgetView: View {
             .lineLimit(1)
             .frame(maxWidth: .infinity, alignment: .leading)
         default:
-            let count = family == .systemSmall ? 3 : 4
+            let count = HobWidgetView.lineCount(family)
             VStack(alignment: .leading, spacing: 4) {
                 if let swatches = content.swatches, !swatches.isEmpty {
                     SwatchDots(colors: swatches, size: 12)

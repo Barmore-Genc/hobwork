@@ -24,6 +24,12 @@ enum HobGrid {
         Array(hobs.filter { $0.starred == true }.prefix(limit).map(\.hob))
     }
 
+    /// The tiles of the Favorite Hobs widget: starred hobs only, in host order, cut to the
+    /// widget's size (4 in the medium one, 8 in the large one).
+    static func favoriteTiles(_ hobs: [HostHob], limit: Int) -> [String] {
+        Array(hobs.filter { $0.starred == true }.prefix(limit).map(\.hob))
+    }
+
     /// The Spotlight identifier of a hob, and the hob an identifier names.
     static func spotlightIdentifier(_ hob: String) -> String { "hob:\(hob)" }
 

@@ -77,4 +77,14 @@ struct HobGridTests {
         #expect(!AppRules.needsLock(enabled: true, secondsAway: 59))
         #expect(AppRules.needsLock(enabled: true, secondsAway: 60))
     }
+
+    @Test func favoriteWidgetTilesAreFavoritesOnlyAndCutToTheSize() {
+        let list = (1 ... 12).map { n in
+            hob("h\(n)", starred: n != 2)
+        }
+        #expect(HobGrid.favoriteTiles(list, limit: 4) == ["h1", "h3", "h4", "h5"])
+        #expect(HobGrid.favoriteTiles(list, limit: 8).count == 8)
+        #expect(!HobGrid.favoriteTiles(list, limit: 8).contains("h2"))
+        #expect(HobGrid.favoriteTiles([], limit: 4).isEmpty)
+    }
 }

@@ -365,6 +365,10 @@ targets:
     supportedDestinations: [iOS]
     sources:
       - path: ShareExtension
+        excludes:
+          - "*.entitlements"
+          - Info.plist
+      - path: Hobwork/Shared/FamilyTheme.swift
       - path: Hobwork/Shared/Share
       - path: Hobwork/Shared/Hobs/HobCatalog.swift
       - path: Hobwork/Shared/Hobs/HobLinks.swift
@@ -401,6 +405,7 @@ targets:
         PRODUCT_NAME: HobworkShare
         INFOPLIST_KEY_CFBundleDisplayName: Hobwork
         CODE_SIGN_ENTITLEMENTS: ShareExtension/ShareExtension.entitlements
+        ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
 

@@ -141,3 +141,12 @@ struct ShareCatalogCache {
         file.update { $0 = Stored(host: host, hobs: hobs) }
     }
 }
+
+extension ShareOption {
+    /// Options whose hob or target title contains the query, ignoring case; a blank query keeps all.
+    static func filter(_ options: [ShareOption], query: String) -> [ShareOption] {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return options }
+        return options.filter { $0.hob.localizedCaseInsensitiveContains(needle) || $0.target.title.localizedCaseInsensitiveContains(needle) }
+    }
+}

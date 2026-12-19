@@ -247,3 +247,13 @@ private extension SharePayload {
         self.init(url: nil, text: nil, files: files)
     }
 }
+
+struct ShareOptionFilterTests {
+    @Test func filterKeepsOptionsWhoseHobOrTitleMatches() {
+        let target = { (title: String) in HostShareTarget(id: title, title: title, accepts: .init(urls: true, text: false, files: []), maxBytes: 1) }
+        let options = [ShareOption(hob: "spools", target: target("Add a spool")), ShareOption(hob: "shelver", target: target("Add a book"))]
+        #expect(ShareOption.filter(options, query: "SHELV").map(\.hob) == ["shelver"])
+        #expect(ShareOption.filter(options, query: "book").map(\.hob) == ["shelver"])
+        #expect(ShareOption.filter(options, query: " ") == options)
+    }
+}

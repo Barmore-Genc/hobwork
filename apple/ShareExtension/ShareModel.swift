@@ -75,12 +75,12 @@ final class ShareModel {
                     }
                 }
                 state = .sent(say ?? "Sent to \(option.target.title).")
+                cleanUp()
             } catch is CancellationError {
                 return
             } catch {
                 state = .failed(error.localizedDescription)
             }
-            cleanUp()
         }
     }
 

@@ -26,6 +26,19 @@ struct SiriPhrases: Equatable {
         }
     }
 
+    /// The phrases whose title or spoken line contains the query, ignoring case; a blank query keeps all.
+    func matching(_ query: String) -> SiriPhrases {
+        let needle = query.trimmingCharacters(in: .whitespaces)
+        guard !needle.isEmpty else { return self }
+        func keep(_ list: [Phrase]) -> [Phrase] {
+            list.filter { $0.title.localizedCaseInsensitiveContains(needle) || $0.say.localizedCaseInsensitiveContains(needle) }
+        }
+        var result = self
+        result.actions = keep(actions)
+        result.hobs = keep(hobs)
+        return result
+    }
+
     /// A hob's name as people say it: `home-sync` is "home sync".
     static func spoken(_ hob: String) -> String {
         hob.replacing("-", with: " ")

@@ -1,4 +1,4 @@
-import { call } from './bridge.ts'
+import { available, call, has } from './bridge.ts'
 
 export type ClipboardContents = {
   text: string | null
@@ -26,6 +26,15 @@ export type PasteOptions = {
 export const clipboard = {
   read: () => call<ClipboardContents>('clipboard', 'read'),
   writeText: (text: string) => call<void>('clipboard', 'write', { text }),
+  // The Copy button: the app's clipboard when this runs in the app, else the
+  // browser's. Rejects when neither can write, so the page can say "Press and
+  // hold to copy".
+  copy: async (text: string): Promise<void> => {
+    if (available() && has('clipboard', 'write')) return call<void>('clipboard', 'write', { text })
+    const browser = (globalThis as { navigator?: { clipboard?: { writeText(text: string): Promise<void> } } }).navigator?.clipboard
+    if (!browser) throw new Error('This browser cannot copy')
+    await browser.writeText(text)
+  },
   // Whether the clipboard holds a link or text, without reading it and without
   // a prompt, e.g. to show a "Use copied link" row.
   detect: () => call<ClipboardKinds>('clipboard', 'detect'),

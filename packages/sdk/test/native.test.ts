@@ -106,6 +106,23 @@ test('openKeys asks the app, and in a browser goes to the web Secrets page', asy
   expect(assign).toHaveBeenCalledTimes(1)
 })
 
+test('copy uses the app clipboard in the app and the browser one outside it', async () => {
+  const writeText = vi.fn(async () => {})
+  vi.stubGlobal('navigator', { clipboard: { writeText } })
+  await native.clipboard.copy('https://example.com/a')
+  expect(writeText).toHaveBeenCalledWith('https://example.com/a')
+  let written = ''
+  bridge = createFakeBridge({
+    'clipboard.write': (args) => {
+      written = (args as { text: string }).text
+      return null
+    },
+  })
+  await native.clipboard.copy('CODE-0001')
+  expect(written).toBe('CODE-0001')
+  expect(writeText).toHaveBeenCalledTimes(1)
+})
+
 test('errors keep the code the app sent, and unknown codes become failed', async () => {
   bridge = createFakeBridge({
     'clipboard.read': () => {

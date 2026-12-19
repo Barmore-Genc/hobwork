@@ -11,7 +11,99 @@ struct OnboardingView: View {
     @State private var pairing = false
     @FocusState private var focused: Bool
 
+    /// Connect needs a host and a device name, and is off while pairing.
+    static func canConnect(host: String, name: String, pairing: Bool) -> Bool {
+        !pairing && !host.trimmingCharacters(in: .whitespaces).isEmpty && !name.trimmingCharacters(in: .whitespaces).isEmpty
+    }
+
+    private var canConnect: Bool { Self.canConnect(host: hostInput, name: deviceName, pairing: pairing) }
+
     var body: some View {
+        #if os(iOS)
+            phoneBody
+        #else
+            macBody
+        #endif
+    }
+
+    #if os(iOS)
+        private var phoneBody: some View {
+            NavigationStack {
+                Form {
+                    Section {
+                        VStack(spacing: 12) {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .fill(.tint)
+                                .frame(width: 80, height: 80)
+                                .overlay {
+                                    Image(systemName: "house.fill")
+                                        .font(.system(size: 36))
+                                        .foregroundStyle(Color("OnAccent"))
+                                }
+                                .accessibilityHidden(true)
+                            Text("Connect to Hobwork")
+                                .font(.title2.bold())
+                            Text("Connect to your Hobwork host to see your hobs and get their notifications on this device.")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                    }
+                    .listRowBackground(Color.clear)
+
+                    if let notice = model.notice {
+                        Section {
+                            Label(notice, systemImage: "exclamationmark.triangle")
+                        }
+                    }
+
+                    Section {
+                        TextField("hobwork.example.com", text: $hostInput, prompt: Text("hobwork.example.com"))
+                            .addressInput()
+                            .focused($focused)
+                            .submitLabel(.go)
+                            .onSubmit(pair)
+                    } header: {
+                        Text("Host address")
+                    } footer: {
+                        if let error {
+                            Text(error).foregroundStyle(.red)
+                        } else {
+                            Text("The address you open Hobwork at in a browser, for example hobwork.example.com.")
+                        }
+                    }
+
+                    Section {
+                        TextField("Device name", text: $deviceName, prompt: Text("Device name"))
+                            .plainTextInput()
+                    } header: {
+                        Text("Device name")
+                    } footer: {
+                        Text("Hobs reach this device by name. You can adjust it when you approve the connection.")
+                    }
+                }
+                .formStyle(.grouped)
+                .onChange(of: hostInput) { error = nil }
+                .safeAreaInset(edge: .bottom) {
+                    Button(action: pair) {
+                        HStack(spacing: 8) {
+                            Text("Connect")
+                            if pairing { ProgressView() }
+                        }
+                    }
+                    .buttonStyle(FamilyPrimaryButton())
+                    .disabled(!canConnect)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 8)
+                    .background(.bar)
+                }
+            }
+        }
+    #endif
+
+    private var macBody: some View {
         NavigationStack {
             Form {
                 Section {
@@ -66,8 +158,7 @@ struct OnboardingView: View {
                             }
                         }
                     }
-                    .disabled(pairing || hostInput.trimmingCharacters(in: .whitespaces).isEmpty
-                        || deviceName.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .disabled(!canConnect)
                 }
             }
             .formStyle(.grouped)

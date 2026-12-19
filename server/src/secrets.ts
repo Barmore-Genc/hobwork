@@ -100,6 +100,12 @@ export type SecretInfo = {
   hosts: string[]
   // Names of the headers, besides Authorization, that the value is filled into.
   headers: string[]
+  // The address the host checks the secret against, one of its hosts, https only.
+  testUrl: string | null
+  lastTestedAt: string | null
+  lastTestResult: 'ok' | 'failed' | null
+  // Short, and never contains the value.
+  lastTestMessage: string | null
   // The newest host request that waits for an answer.
   pendingHostRequest: { id: number; hosts: string[]; agent: string | null } | null
   createdAt: string
@@ -150,7 +156,7 @@ export type NewSecret = {
   assign?: { project: string; envName: string }
 }
 
-export type SecretChange = { name?: string; value?: string; hosts?: string[]; headers?: string[] }
+export type SecretChange = { name?: string; value?: string; hosts?: string[]; headers?: string[]; testUrl?: string | null }
 
 // A secret's ID or its name.
 export type SecretRef = number | string
@@ -189,6 +195,23 @@ export function normalizeHosts(hosts: string[]): string[] {
 }
 
 // Names of headers besides Authorization that a secret may be filled into.
+// The check address: https, and on one of the secret's own hosts, so the check sends the value nowhere it may not go.
+export function normalizeTestUrl(value: string | null, hosts: string[]): string | null {
+  if (value === null || value.trim() === '') return null
+  let url: URL
+  try {
+    url = new URL(value.trim())
+  } catch {
+    throw new SecretError('The check address must be a web address like https://api.example.com/me')
+  }
+  if (url.protocol !== 'https:') throw new SecretError('The check address must start with https://')
+  if (url.username || url.password) throw new SecretError('The check address must not contain a user name or password')
+  if (!hosts.includes(url.hostname.toLowerCase())) throw new SecretError(`The check address must be on one of the secret's hosts: ${hosts.join(', ') || 'none yet'}`)
+  return url.href
+}
+
+export const MAX_TEST_MESSAGE = 120
+
 export function normalizeHeaders(headers: string[]): string[] {
   if (!Array.isArray(headers)) throw new SecretError('Headers must be a list of header names, like X-Api-Key')
   const normalized = headers.map((header) => String(header).trim().toLowerCase())
@@ -215,6 +238,10 @@ type Row = {
   hosts: string[]
   headers: string[]
   legacyAad: string | null
+  testUrl: string | null
+  lastTestedAt: string | null
+  lastTestResult: 'ok' | 'failed' | null
+  lastTestMessage: string | null
   createdAt: string
   updatedAt: string
   createdBy: string | null
@@ -235,6 +262,10 @@ function toRow(row: Record<string, unknown>): Row {
     hosts: JSON.parse(String(row.hosts)) as string[],
     headers: JSON.parse(String(row.headers)) as string[],
     legacyAad: nullableString(row.legacy_aad),
+    testUrl: nullableString(row.test_url),
+    lastTestedAt: nullableString(row.last_tested_at),
+    lastTestResult: nullableString(row.last_test_result) as 'ok' | 'failed' | null,
+    lastTestMessage: nullableString(row.last_test_message),
     createdAt: String(row.created_at),
     updatedAt: String(row.updated_at),
     createdBy: nullableString(row.created_by),
@@ -265,7 +296,7 @@ function toAllHobs(row: Record<string, unknown>): AllHobsInfo & { secretId: numb
   }
 }
 
-const SELECT = `SELECT s.id, s.name, s.value, s.hosts, s.headers, s.legacy_aad, s.created_at, s.updated_at,
+const SELECT = `SELECT s.id, s.name, s.value, s.hosts, s.headers, s.legacy_aad, s.test_url, s.last_tested_at, s.last_test_result, s.last_test_message, s.created_at, s.updated_at,
     cu.name AS created_by, uu.name AS updated_by
   FROM secrets s
   LEFT JOIN users cu ON cu.id = s.created_by_user_id
@@ -456,6 +487,10 @@ export function createSecretStore(host: Host, key: Buffer) {
       name: row.name,
       hosts: row.hosts,
       headers: row.headers,
+      testUrl: row.testUrl,
+      lastTestedAt: row.lastTestedAt,
+      lastTestResult: row.lastTestResult,
+      lastTestMessage: row.lastTestMessage,
       pendingHostRequest: pendingHostRequest(row.id),
       createdAt: row.createdAt,
       updatedAt: row.updatedAt,
@@ -541,10 +576,12 @@ export function createSecretStore(host: Host, key: Buffer) {
     const valueChanged = change.value !== undefined
     const hostsChanged = hosts.join('\n') !== row.hosts.join('\n')
     const headersChanged = headers.join('\n') !== row.headers.join('\n')
-    if (!valueChanged && !hostsChanged && !headersChanged && name === row.name) return info(row)
+    const testUrl = change.testUrl === undefined ? row.testUrl : normalizeTestUrl(change.testUrl, hosts)
+    const testUrlChanged = testUrl !== row.testUrl
+    if (!valueChanged && !hostsChanged && !headersChanged && !testUrlChanged && name === row.name) return info(row)
     host.db
       .prepare(
-        `UPDATE secrets SET name = ?, value = ?, hosts = ?, headers = ?, legacy_aad = ?, updated_by_user_id = ?, updated_at = ${NOW}
+        `UPDATE secrets SET name = ?, value = ?, hosts = ?, headers = ?, test_url = ?, legacy_aad = ?, updated_by_user_id = ?, updated_at = ${NOW}
          WHERE id = ?`,
       )
       .run(
@@ -552,6 +589,7 @@ export function createSecretStore(host: Host, key: Buffer) {
         change.value === undefined ? row.value : encrypt(row.id, change.value),
         JSON.stringify(hosts),
         JSON.stringify(headers),
+        testUrl,
         valueChanged ? null : row.legacyAad,
         userId(actor),
         row.id,
@@ -706,6 +744,33 @@ export function createSecretStore(host: Host, key: Buffer) {
         .run(approve ? 'approved' : 'denied', userId(actor), id)
       changed()
       return hostRequest(id)!
+    },
+
+    // One request with the secret to its check address, and the result kept. Without a
+    // check address nothing is sent or kept.
+    async test(ref: SecretRef, fetcher: typeof fetch = fetch): Promise<{ tested: false } | { tested: true; result: 'ok' | 'failed'; message: string; testedAt: string }> {
+      const row = requireSecret(ref)
+      if (row.testUrl === null) return { tested: false }
+      const value = decrypt(row)
+      const headers: Record<string, string> = { authorization: `Bearer ${value}` }
+      for (const header of row.headers) headers[header] = value
+      let result: 'ok' | 'failed'
+      let message: string
+      try {
+        const answer = await fetcher(row.testUrl, { method: 'GET', headers, redirect: 'manual', signal: AbortSignal.timeout(10_000) })
+        result = answer.status < 400 ? 'ok' : 'failed'
+        message = `Answered ${answer.status}`
+      } catch (err) {
+        result = 'failed'
+        message = `Could not reach it: ${err instanceof Error ? err.message : 'unknown error'}`
+      }
+      message = message.split(value).join('[hidden]').slice(0, MAX_TEST_MESSAGE)
+      const testedAt = new Date().toISOString()
+      host.db
+        .prepare('UPDATE secrets SET last_tested_at = ?, last_test_result = ?, last_test_message = ? WHERE id = ?')
+        .run(testedAt, result, message, row.id)
+      changed()
+      return { tested: true, result, message, testedAt }
     },
 
     // Also takes the secret away from every project it is assigned to.

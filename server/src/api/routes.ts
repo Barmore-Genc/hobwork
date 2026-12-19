@@ -328,11 +328,15 @@ export function createApiRoutes(options: {
     if (body.headers !== undefined && !(Array.isArray(body.headers) && body.headers.every((h) => typeof h === 'string'))) {
       throw new HttpError(400, 'headers must be a list of header names')
     }
+    if (body.testUrl !== undefined && body.testUrl !== null && typeof body.testUrl !== 'string') {
+      throw new HttpError(400, 'testUrl must be a web address or null')
+    }
     return {
       name: body.name as string | undefined,
       value: body.value as string | undefined,
       hosts: body.hosts as string[] | undefined,
       headers: body.headers as string[] | undefined,
+      ...(body.testUrl !== undefined ? { testUrl: body.testUrl as string | null } : {}),
     }
   }
 
@@ -679,6 +683,15 @@ export function createApiRoutes(options: {
       handle: async ({ req, res, user, params }) => {
         const change = secretChange(await readObject(req))
         json(res, 200, secretCall(() => secretStore().update(positiveInt(params[0]), change, userActor(user))))
+      },
+    },
+    {
+      method: 'POST',
+      pattern: /^\/api\/secrets\/(\d+)\/test$/,
+      handle: async ({ res, params }) => {
+        const store = secretStore()
+        const id = positiveInt(params[0])
+        json(res, 200, await store.test(id).catch((err: unknown) => secretCall(() => { throw err })))
       },
     },
     {

@@ -6,6 +6,7 @@ import type { Auth } from '../auth/auth.ts'
 import { getUser, isAllowed } from '../auth/users.ts'
 import { AASA_PATH } from '../apps/app-links.ts'
 import { DEFAULT_APPLE_APP_ID, type Allowlist } from '../config.ts'
+import { SecretError, SecretNotFoundError, type SecretStore } from '../secrets.ts'
 import { HttpError, json, readJson, redirect } from '../http.ts'
 import { fileStats, sendFile } from '../static.ts'
 import type { Devices } from './devices.ts'
@@ -55,6 +56,8 @@ const NFC_LOOKUP_PATH = '/api/devices/nfc/lookup'
 const LIVE_ACTIVITIES_PATH = '/api/devices/live-activities'
 const HOBS_PATH = '/api/devices/hobs'
 const INTENTS_PATH = '/api/devices/intents'
+const SECRETS_PATH = '/api/devices/secrets'
+const SECRET_PATH = /^\/api\/devices\/secrets\/(\d+)(\/test)?$/
 const STARRED_PATH = /^\/api\/devices\/hobs\/([a-z0-9][a-z0-9-]*)\/starred$/
 const WIDGET_PATH = /^\/api\/devices\/widgets\/([a-z0-9][a-z0-9-]*)$/
 // A hob's icon for the notification service extension, which has the device
@@ -203,6 +206,7 @@ export function createDeviceRoutes(options: {
   publicUrl: string
   devices: Devices
   appleAppId?: string
+  secrets?: SecretStore
   // The rendered PNG icon of a hob's deployed build at this size, if it has one.
   projectIcon?: (project: string, size: number) => Promise<string | undefined>
 }) {
@@ -370,6 +374,44 @@ export function createDeviceRoutes(options: {
     json(res, 200, { hobs: await devices.surfaces.hobs() })
   }
 
+  function secretStore(): SecretStore {
+    if (!options.secrets) throw new HttpError(503, 'This Hobwork host has no secret store')
+    return options.secrets
+  }
+
+  function secretFailure(err: unknown): never {
+    if (err instanceof SecretNotFoundError) throw new HttpError(404, err.message)
+    if (err instanceof SecretError) throw new HttpError(400, err.message)
+    throw err
+  }
+
+  // Names, sites, who uses each key and when it was last tested: never a value.
+  async function secrets(req: IncomingMessage, res: ServerResponse) {
+    requireDevice(req)
+    json(res, 200, { secrets: secretStore().list() })
+  }
+
+  async function secret(req: IncomingMessage, res: ServerResponse, id: number, test: boolean, search: URLSearchParams) {
+    const device = requireDevice(req)
+    const store = secretStore()
+    markDeviceActive(db, device.id)
+    if (test) {
+      if (req.method !== 'POST') return void res.writeHead(405, { allow: 'POST' }).end()
+      json(res, 200, await store.test(id).catch(secretFailure))
+      return
+    }
+    if (req.method !== 'DELETE') return void res.writeHead(405, { allow: 'DELETE' }).end()
+    const found = store.get(id)
+    if (!found) throw new HttpError(404, 'This secret no longer exists')
+    const apps = [...new Set([...found.assignments.map((a) => a.project), ...(found.allHobs ? ['every app'] : [])])]
+    if (apps.length > 0 && search.get('force') !== 'true') {
+      json(res, 409, { error: `${apps.length === 1 ? 'An app uses' : 'Apps use'} this key: ${apps.join(', ')}`, apps })
+      return
+    }
+    store.remove(id, { kind: 'user', id: device.userId, name: device.owner })
+    res.writeHead(204).end()
+  }
+
   // { starred: boolean }: the same star as on the web.
   async function starred(req: IncomingMessage, res: ServerResponse, hob: string) {
     const device = requireDevice(req)
@@ -528,6 +570,25 @@ export function createDeviceRoutes(options: {
       }
       auth.signIn(res, used.user, { deviceId: used.deviceId, ...(used.client === undefined ? {} : { client: used.client }) })
       redirect(res, used.returnTo)
+      return true
+    }
+    if (pathname === SECRETS_PATH && req.method === 'GET') {
+      try {
+        await secrets(req, res)
+      } catch (err) {
+        if (err instanceof HttpError) json(res, err.status, { error: err.message })
+        else throw err
+      }
+      return true
+    }
+    const secretMatch = SECRET_PATH.exec(pathname)
+    if (secretMatch) {
+      try {
+        await secret(req, res, Number(secretMatch[1]), secretMatch[2] !== undefined, search)
+      } catch (err) {
+        if (err instanceof HttpError) json(res, err.status, { error: err.message })
+        else throw err
+      }
       return true
     }
     const starredMatch = STARRED_PATH.exec(pathname)

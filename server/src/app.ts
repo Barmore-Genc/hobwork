@@ -163,6 +163,7 @@ export function createApp(
     allowlist: web.allowlist,
     publicUrl: web.publicUrl,
     devices,
+    secrets: options.secrets,
     appleAppId: web.appleAppId,
     projectIcon: async (project, size) => {
       if (!getProject(host, project)) return undefined

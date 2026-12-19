@@ -31,6 +31,7 @@ final class ShareViewController: UIViewController {
 struct ShareView: View {
     @Bindable var model: ShareModel
     let cancel: () -> Void
+    @State private var query = ""
 
     var body: some View {
         NavigationStack {
@@ -38,23 +39,17 @@ struct ShareView: View {
                 .navigationTitle("Share to Hobwork")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar {
-                    if case .sent = model.state {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Done", action: model.finish)
-                        }
-                    } else {
+                    if !isSent {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel", action: cancel)
                         }
                     }
-                    if model.state == .choosing {
-                        ToolbarItem(placement: .confirmationAction) {
-                            Button("Send", action: model.send)
-                                .disabled(model.selected == nil || model.problem != nil)
-                        }
-                    }
                 }
         }
+    }
+
+    private var isSent: Bool {
+        if case .sent = model.state { true } else { false }
     }
 
     @ViewBuilder private var content: some View {
@@ -69,16 +64,20 @@ struct ShareView: View {
                 }
                 ForEach(hobs, id: \.self) { hob in
                     Section(hob) {
-                        ForEach(model.options.filter { $0.hob == hob }) { option in
-                            HStack {
-                                Text(option.target.title)
-                                Spacer()
-                                if option.id == model.selection {
-                                    Image(systemName: "checkmark").foregroundStyle(.tint)
+                        ForEach(shownOptions.filter { $0.hob == hob }) { option in
+                            Button {
+                                model.selection = option.id
+                            } label: {
+                                HStack {
+                                    Text(option.target.title)
+                                    Spacer()
+                                    if option.id == model.selection {
+                                        Image(systemName: "checkmark").foregroundStyle(.tint)
+                                    }
                                 }
+                                .contentShape(Rectangle())
                             }
-                            .contentShape(Rectangle())
-                            .onTapGesture { model.selection = option.id }
+                            .foregroundStyle(.primary)
                             .accessibilityAddTraits(option.id == model.selection ? .isSelected : [])
                         }
                     }
@@ -90,6 +89,14 @@ struct ShareView: View {
                     }
                 }
             }
+            .safeAreaInset(edge: .bottom) {
+                Button("Send", action: model.send)
+                    .buttonStyle(FamilyPrimaryButton())
+                    .disabled(model.selected == nil || model.problem != nil)
+                    .padding(16)
+                    .background(.bar)
+            }
+            .modifier(OptionSearch(enabled: model.options.count > 8, query: $query))
         case let .sending(progress):
             VStack(spacing: 16) {
                 if progress.total > 0, case .uploading = progress.stage {
@@ -109,21 +116,34 @@ struct ShareView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         case let .sent(say):
             ContentUnavailableView {
-                Label("Sent", systemImage: "checkmark.circle")
+                Label("Sent", systemImage: "checkmark.circle.fill")
+                    .foregroundStyle(.green)
             } description: {
                 Text(say)
+            } actions: {
+                Button("Done", action: model.finish)
+                    .buttonStyle(FamilyPrimaryButton())
             }
         case let .failed(message):
             ContentUnavailableView {
                 Label("Couldn't Share", systemImage: "exclamationmark.triangle")
             } description: {
                 Text(message)
+            } actions: {
+                if model.selected != nil {
+                    Button("Try Again", action: model.send)
+                        .buttonStyle(FamilyPrimaryButton())
+                }
             }
         }
     }
 
+    private var shownOptions: [ShareOption] {
+        model.options.count > 8 ? ShareOption.filter(model.options, query: query) : model.options
+    }
+
     private var hobs: [String] {
-        model.options.reduce(into: []) { if !$0.contains($1.hob) { $0.append($1.hob) } }
+        shownOptions.reduce(into: []) { if !$0.contains($1.hob) { $0.append($1.hob) } }
     }
 
     private func caption(_ progress: ShareProgress) -> String {
@@ -160,5 +180,14 @@ private struct SharedSummary: View {
                 Image(systemName: "doc")
             }
         }
+    }
+}
+
+private struct OptionSearch: ViewModifier {
+    let enabled: Bool
+    @Binding var query: String
+
+    func body(content: Content) -> some View {
+        if enabled { content.searchable(text: $query) } else { content }
     }
 }

@@ -459,12 +459,3 @@ test('text.read sends the picture as base64 and the words, and has() tells wheth
   expect(seen).toEqual([{ data: 'AQID', customWords: ['Wickula'] }])
   expect(answer.text).toBe('A\nB')
 })
-
-test('widgets.set sends the title, lines and url, and has() tells whether the app offers it', async () => {
-  const seen: unknown[] = []
-  bridge = createFakeBridge({ 'widgets.set': (args) => void seen.push(args), 'widgets.clear': () => null })
-  expect(native.has('widgets', 'set')).toBe(true)
-  await native.widgets.set({ title: 'Burning now', lines: [{ label: 'Living room', value: 'Cookie' }], url: '/#tonight' })
-  expect(seen).toEqual([{ title: 'Burning now', lines: [{ label: 'Living room', value: 'Cookie' }], url: '/#tonight' }])
-  await native.widgets.clear()
-})

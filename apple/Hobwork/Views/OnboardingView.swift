@@ -37,7 +37,7 @@ struct OnboardingView: View {
                                 .frame(width: 80, height: 80)
                                 .overlay {
                                     Image(systemName: "house.fill")
-                                        .font(.system(size: 36))
+                                        .font(.largeTitle)
                                         .foregroundStyle(Color("OnAccent"))
                                 }
                                 .accessibilityHidden(true)

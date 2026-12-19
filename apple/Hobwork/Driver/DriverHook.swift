@@ -1,5 +1,6 @@
 #if HOBWORK_DRIVER
     import Foundation
+    import os
     import WebKit
 
     /// Lets the device driver's UI test run JavaScript in the web view and open URLs in it.
@@ -7,6 +8,7 @@
     /// `-hobworkDriverHookPort <port>` and a token in `HOBWORK_DRIVER_HOOK_TOKEN`.
     @MainActor
     enum DriverHook {
+        private static let log = Logger(subsystem: "dev.bgenc.hobwork", category: "driver")
         static let portArgument = "-hobworkDriverHookPort"
         static let tokenVariable = "HOBWORK_DRIVER_HOOK_TOKEN"
 
@@ -25,10 +27,10 @@
                 }
                 self.server = server
                 Task {
-                    do { try await server.start() } catch { print("driver hook: \(error)") }
+                    do { try await server.start() } catch { Self.log.error("driver hook: \(error.localizedDescription, privacy: .public)") }
                 }
             } catch {
-                print("driver hook: \(error)")
+                Self.log.error("driver hook: \(error.localizedDescription, privacy: .public)")
             }
         }
 

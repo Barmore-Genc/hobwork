@@ -1,0 +1,141 @@
+#if os(iOS)
+    import SwiftUI
+    import UIKit
+
+    /// The Hobs tab: every hob as an equal tile, favorites first.
+    struct HobsView: View {
+        let model: AppModel
+
+        @State private var query = ""
+        @Environment(\.dynamicTypeSize) private var textSize
+
+        private var columns: [GridItem] {
+            textSize.isAccessibilitySize ? [GridItem(.flexible())] : [GridItem(.adaptive(minimum: 150), spacing: 12)]
+        }
+
+        var body: some View {
+            let sections = HobGrid.sections(model.hobs.list, query: query)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 20) {
+                    if model.hobs.offline {
+                        HStack {
+                            Text("Can't reach your host. Showing the last list.")
+                                .font(.subheadline)
+                            Spacer(minLength: 8)
+                            Button("Try Again") { Task { await model.hobs.load(api: model.api) } }
+                                .font(.subheadline.weight(.semibold))
+                        }
+                        .padding(12)
+                        .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    }
+                    group("Favorites", sections.favorites)
+                    group("All Hobs", sections.all)
+                }
+                .padding(16)
+            }
+            .refreshable { await model.hobs.load(api: model.api) }
+            .overlay {
+                if model.hobs.list.isEmpty, model.hobs.loaded {
+                    ContentUnavailableView("No Hobs Yet", systemImage: "square.grid.2x2", description: Text("Ask an agent to make one, then pull to refresh."))
+                } else if sections.isEmpty, !model.hobs.list.isEmpty {
+                    ContentUnavailableView.search(text: query)
+                }
+            }
+            .navigationTitle("Hobs")
+            .searchable(text: $query)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button("Reorder and Tags", systemImage: "arrow.up.arrow.down") { model.openLink("/") }
+                        Button("Make Apps", systemImage: "square.and.arrow.down") { model.openLink("/") }
+                        Button("Deleted Hobs", systemImage: "trash") { model.openLink("/deleted") }
+                    } label: {
+                        Label("More", systemImage: "ellipsis.circle")
+                    }
+                }
+            }
+            .task { await model.hobs.load(api: model.api) }
+        }
+
+        @ViewBuilder private func group(_ title: String, _ hobs: [HostHob]) -> some View {
+            if !hobs.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    Text(title)
+                        .font(.title3.weight(.semibold))
+                        .accessibilityAddTraits(.isHeader)
+                    LazyVGrid(columns: columns, spacing: 12) {
+                        ForEach(hobs, id: \.hob) { hob in
+                            tile(hob)
+                        }
+                    }
+                }
+            }
+        }
+
+        private func tile(_ hob: HostHob) -> some View {
+            let starred = hob.starred == true
+            return Button {
+                model.openHob(hob.hob)
+            } label: {
+                VStack(alignment: .leading, spacing: 10) {
+                    HobIcon(hob: hob.hob, api: model.api)
+                    Text(hob.hob.replacingOccurrences(of: "-", with: "-\u{200B}"))
+                        .font(.headline)
+                        .lineLimit(2)
+                        .multilineTextAlignment(.leading)
+                    Spacer(minLength: 0)
+                }
+                .foregroundStyle(.primary)
+                .padding(14)
+                .frame(maxWidth: .infinity, minHeight: 136, maxHeight: 136, alignment: .topLeading)
+                .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(starred ? "\(hob.hob), favorite" : hob.hob)
+            .contextMenu {
+                Button(HobGrid.favoriteTitle(starred: starred), systemImage: starred ? "star.slash" : "star") {
+                    Task { await model.hobs.toggleStar(hob.hob, api: model.api) }
+                }
+                Button("Open", systemImage: "arrow.up.forward.app") { model.openHob(hob.hob) }
+                if let url = model.web.linkPolicy?.url(forPath: "/p/\(hob.hob)/") {
+                    ShareLink("Share Link", item: url)
+                }
+            }
+        }
+    }
+
+    /// The hob's rendered icon, or a grid symbol while there is none.
+    struct HobIcon: View {
+        let hob: String
+        let api: HostAPI?
+
+        @State private var image: UIImage?
+        @MainActor private static var cache: [String: UIImage] = [:]
+
+        var body: some View {
+            Group {
+                if let image {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "square.grid.2x2")
+                        .font(.title2)
+                        .foregroundStyle(.tint)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(Color.accentColor.opacity(0.12))
+                }
+            }
+            .frame(width: 44, height: 44)
+            .clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .accessibilityHidden(true)
+            .task(id: hob) {
+                if let cached = Self.cache[hob] {
+                    image = cached
+                } else if let data = await api?.hobIcon(hob), let loaded = UIImage(data: data) {
+                    Self.cache[hob] = loaded
+                    image = loaded
+                }
+            }
+        }
+    }
+#endif

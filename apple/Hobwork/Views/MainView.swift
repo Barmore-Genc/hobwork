@@ -27,33 +27,34 @@ struct MainView: View {
                 }
                 .navigationTitle(model.web.title ?? "Hobwork")
         #else
-            NavigationStack {
-                content
-                    .ignoresSafeArea(.container, edges: fullScreen ? .all : [])
-                    .toolbar(.hidden, for: .navigationBar)
-                    .toolbar(fullScreen ? .hidden : .automatic, for: .bottomBar)
-                    .toolbar {
-                        ToolbarItemGroup(placement: .bottomBar) {
-                            Button("Back", systemImage: "chevron.backward") { model.web.goBack() }
-                                .disabled(!model.web.canGoBack)
-                            Button("Home", systemImage: "house") { model.web.goHome() }
-                            Spacer()
-                            Button {
-                                model.sheet = .settings
-                            } label: {
-                                Label("Settings", systemImage: "gearshape")
-                                    .overlay(alignment: .topTrailing) {
-                                        ConnectionDot(state: model.connection?.state)
-                                            .offset(x: 4, y: -2)
-                                    }
+            @Bindable var model = model
+            TabView(selection: $model.tab) {
+                Tab("Hobs", systemImage: "square.grid.2x2", value: AppModel.Tab.hobs) {
+                    NavigationStack(path: $model.hobPath) {
+                        HobsView(model: model)
+                            .navigationDestination(for: AppModel.HobRoute.self) { _ in
+                                HobScreen(model: model)
                             }
-                        }
                     }
+                }
+                Tab("Activity", systemImage: "clock.arrow.circlepath", value: AppModel.Tab.activity) {
+                    ActivityTab(model: model)
+                }
+                Tab("Settings", systemImage: "gearshape", value: AppModel.Tab.settings) {
+                    SettingsView(model: model)
+                }
+                .badge(model.connection?.state == .connected ? nil : Text("!"))
+            }
+            .onChange(of: model.sheet) { _, sheet in
+                if sheet == .settings {
+                    model.tab = .settings
+                    model.sheet = nil
+                }
             }
             .sheet(item: sheet) { sheet in
                 switch sheet {
                 case .settings:
-                    SettingsView(model: model)
+                    EmptyView()
                 case .alarms:
                     NavigationStack {
                         AlarmsView(model: model)
@@ -89,10 +90,6 @@ struct MainView: View {
     }
 
     #if os(iOS)
-        private var fullScreen: Bool {
-            model.web.fullScreen && model.web.loadError == nil
-        }
-
         private var sheet: Binding<AppModel.Sheet?> {
             Binding(get: { model.sheet }, set: { model.sheet = $0 })
         }

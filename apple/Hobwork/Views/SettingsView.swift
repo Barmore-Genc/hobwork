@@ -9,6 +9,7 @@ struct SettingsView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var notifications: UNAuthorizationStatus?
     @State private var confirmingSignOut = false
+    @AppStorage("requireFaceID") private var requireFaceID = false
 
     var body: some View {
         NavigationStack {
@@ -62,6 +63,14 @@ struct SettingsView: View {
                     }
                 }
 
+                #if os(iOS)
+                    Section {
+                        Toggle("Require Face ID", isOn: $requireFaceID)
+                    } footer: {
+                        Text("Widgets, Siri and notification buttons still work without it.")
+                    }
+                #endif
+
                 Section {
                     NavigationLink {
                         HobPermissionsView(router: model.web.bridge.router)
@@ -97,11 +106,6 @@ struct SettingsView: View {
             #if os(iOS)
                 .navigationTitle("This \(DeviceModel.name)")
                 .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Done") { dismiss() }
-                    }
-                }
             #endif
             #if os(macOS)
                 .navigationTitle("Settings")

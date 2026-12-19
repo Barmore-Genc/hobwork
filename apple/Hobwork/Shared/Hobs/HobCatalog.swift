@@ -8,6 +8,9 @@ struct HostHob: Codable, Equatable, Sendable {
     var intents: [HostHobIntent]
     var share: [HostShareTarget]?
     var appLinks: HobLinkRules?
+    /// Hosts before the native hob list leave these out.
+    var starred: Bool?
+    var tags: [String]?
 }
 
 /// A target of the hob in the share sheet ("Share to Hobwork").
@@ -105,6 +108,12 @@ extension HostAPI {
     func hobs() async throws -> [HostHob] {
         struct Response: Decodable { var hobs: [HostHob] }
         return try await decode(Response.self, hobsRequest).hobs
+    }
+
+    /// Stars or unstars a hob for everyone, as on the web.
+    func setStarred(hob: String, starred: Bool) async throws {
+        struct Body: Encodable { var starred: Bool }
+        _ = try await send(request(method: "PUT", path: "api/devices/hobs/\(hob)/starred", body: Body(starred: starred)))
     }
 
     func widget(hob: String) async throws -> WidgetContent {

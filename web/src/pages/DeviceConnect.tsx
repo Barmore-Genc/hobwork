@@ -51,10 +51,17 @@ function ConnectForm({ query, request }: { query: Record<string, string>; reques
       <h1 className="mt-6 text-[2.1rem] leading-tight font-semibold tracking-[-0.01em] break-words">
         Connect {request.displayName}?
       </h1>
-      <p className="mt-3 text-muted">
-        The Hobwork app on this {PLATFORM_NAMES[request.platform]} will open your hobs signed in as you, and your
-        hobs can send it notifications.
-      </p>
+      <p className="mt-3 text-muted">The Hobwork app on this {PLATFORM_NAMES[request.platform]} will connect to your account.</p>
+      <ul className="mt-5 space-y-2 rounded-lg border border-border bg-surface p-4">
+        {['See your hobs, signed in as you', 'Get notifications from your hobs', 'You can remove it in Settings at any time'].map(
+          (line) => (
+            <li key={line} className="flex gap-3">
+              <span aria-hidden="true" className="mt-2.5 size-1.5 shrink-0 rounded-full bg-accent" />
+              {line}
+            </li>
+          ),
+        )}
+      </ul>
 
       <div className="mt-6">
         <label htmlFor="device-name" className="font-semibold">
@@ -70,7 +77,7 @@ function ConnectForm({ query, request }: { query: Record<string, string>; reques
           autoCapitalize="none"
           autoCorrect="off"
           spellCheck={false}
-          className="mt-2 min-h-10 w-full rounded-md border border-border bg-surface-raised px-3 font-mono text-fg focus:border-accent focus:outline-none"
+          className="mt-2 min-h-11 w-full rounded-md border border-border bg-surface-raised px-3 font-mono text-fg focus:border-accent focus:outline-none"
         />
         <p className="mt-1.5 text-sm text-muted">
           Lowercase letters, digits and hyphens. You can rename or remove the device in Settings at any time.
@@ -84,10 +91,10 @@ function ConnectForm({ query, request }: { query: Record<string, string>; reques
       )}
 
       <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
-        <Button variant="quiet" onClick={() => answer('deny')} disabled={busy !== null}>
+        <Button variant="quiet" className="min-h-12 w-full sm:w-auto" onClick={() => answer('deny')} disabled={busy !== null}>
           {busy === 'deny' ? 'Cancelling…' : 'Cancel'}
         </Button>
-        <Button type="submit" variant="primary" disabled={busy !== null || !name.trim()}>
+        <Button type="submit" variant="primary" className="min-h-12 w-full sm:w-auto" disabled={busy !== null || !name.trim()}>
           {busy === 'allow' ? 'Connecting…' : 'Connect device'}
         </Button>
       </div>

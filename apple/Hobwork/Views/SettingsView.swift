@@ -71,6 +71,20 @@ struct SettingsView: View {
                     }
                 #endif
 
+                #if os(iOS)
+                    Section {
+                        NavigationLink {
+                            KeysView(model: model)
+                        } label: {
+                            LabeledContent {
+                                Text(model.keys.keys.isEmpty ? "" : "\(model.keys.keys.count)")
+                            } label: {
+                                Label("Keys", systemImage: "key")
+                            }
+                        }
+                    }
+                #endif
+
                 Section {
                     NavigationLink {
                         HobPermissionsView(router: model.web.bridge.router)
@@ -111,6 +125,9 @@ struct SettingsView: View {
                 .navigationTitle("Settings")
             #endif
             .task {
+                #if os(iOS)
+                    await model.keys.load(api: model.api)
+                #endif
                 notifications = await model.notifier.authorizationStatus()
                 await model.refreshCapabilities()
             }

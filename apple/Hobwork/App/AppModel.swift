@@ -46,6 +46,7 @@ final class AppModel {
         var hobPath: [HobRoute] = []
         @ObservationIgnored let activityWeb = WebController()
         @ObservationIgnored let hobs = HobsModel()
+        @ObservationIgnored let keys = KeysModel()
 
         private func showHobPage() {
             sheet = nil
@@ -195,6 +196,7 @@ final class AppModel {
         self.notice = notice
         #if os(iOS)
             hobs.clear()
+            keys.clear()
             hobPath = []
             tab = .hobs
             await activityWeb.reset()

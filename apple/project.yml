@@ -203,7 +203,6 @@ targets:
       - path: Hobwork/Views/DeviceModel.swift
     dependencies:
       - target: HobAppNotificationService
-      - target: HobAppWidgets
     info:
       path: HobApp/Info.plist
       properties:
@@ -282,39 +281,6 @@ targets:
         SWIFT_ACTIVE_COMPILATION_CONDITIONS: $(inherited) HOB_APP
         INFOPLIST_KEY_CFBundleDisplayName: $(HOB_APP_NAME)
         CODE_SIGN_ENTITLEMENTS: HobApp/NotificationService.entitlements
-        GENERATE_INFOPLIST_FILE: YES
-        SKIP_INSTALL: YES
-
-  # The hob app's Home Screen and Lock Screen widget: what its page set with native.widgets.set.
-  HobAppWidgets:
-    type: app-extension
-    supportedDestinations: [iOS]
-    sources:
-      - path: HobAppWidgets
-        excludes:
-          - "*.entitlements"
-      - path: Hobwork/Shared/HobAppWidgetData.swift
-      - path: Hobwork/Shared/AppGroup.swift
-      - path: Hobwork/Shared/SharedFile.swift
-    info:
-      path: HobAppWidgets/Info.plist
-      properties:
-        CFBundleShortVersionString: $(MARKETING_VERSION)
-        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
-        HobworkHob: $(HOB_APP_HOB)
-        HobworkLinksHost: $(HOB_APP_LINKS_HOST)
-        NSExtension:
-          NSExtensionPointIdentifier: com.apple.widgetkit-extension
-    settings:
-      base:
-        HOB_APP_HOB: ""
-        HOB_APP_NAME: Hob
-        HOB_APP_BUNDLE_ID: dev.bgenc.hob.app
-        HOB_APP_LINKS_HOST: ""
-        PRODUCT_BUNDLE_IDENTIFIER: $(HOB_APP_BUNDLE_ID).Widgets
-        PRODUCT_NAME: HobAppWidgets
-        INFOPLIST_KEY_CFBundleDisplayName: $(HOB_APP_NAME)
-        CODE_SIGN_ENTITLEMENTS: HobAppWidgets/HobAppWidgets.entitlements
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
 

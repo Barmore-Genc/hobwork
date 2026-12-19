@@ -23,7 +23,6 @@ import { print } from './print.ts'
 import { share } from './share.ts'
 import { shortcuts } from './shortcuts.ts'
 import { text } from './text.ts'
-import { widgets } from './widgets.ts'
 
 export { NativeError } from './bridge.ts'
 export type { NativeBridge, NativeData, NativeErrorCode, NativePlatform, NativeReply } from './bridge.ts'
@@ -62,7 +61,6 @@ export type { MediaSize, Printer, PrintOptions, PrintResult } from './print.ts'
 export type { ShareContent } from './share.ts'
 export type { NativeShortcut } from './shortcuts.ts'
 export type { TextCode, TextLine, TextReading } from './text.ts'
-export type { NativeWidget } from './widgets.ts'
 export { createFakeBridge } from './fake.ts'
 export type { FakeBridge, FakeHandler } from './fake.ts'
 
@@ -91,5 +89,4 @@ export const native = {
   share,
   shortcuts,
   text,
-  widgets,
 }

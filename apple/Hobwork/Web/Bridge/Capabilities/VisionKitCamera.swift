@@ -335,7 +335,7 @@
                 shutterButton.layer.cornerRadius = 32
                 shutterButton.layer.borderWidth = 4
                 shutterButton.layer.borderColor = UIColor.white.withAlphaComponent(0.5).cgColor
-                shutterButton.accessibilityLabel = "Take Photo"
+                shutterButton.accessibilityLabel = "Take photo"
                 shutterButton.addAction(UIAction { [weak self] _ in self?.shoot() }, for: .primaryActionTriggered)
                 NSLayoutConstraint.activate([
                     shutterButton.widthAnchor.constraint(equalToConstant: 64),

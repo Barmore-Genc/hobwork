@@ -54,6 +54,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>Hobs you open in Hobwork can scan barcodes and take photos when you ask them to.</string>
+	<key>NSFaceIDUsageDescription</key>
+	<string>Hobwork uses Face ID to unlock the app when you turn on the app lock.</string>
 	<key>NSHealthShareUsageDescription</key>
 	<string>Hobs on your Hobwork host can read the Health data you choose to share.</string>
 	<key>NSHealthUpdateUsageDescription</key>

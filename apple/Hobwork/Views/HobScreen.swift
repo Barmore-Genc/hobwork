@@ -12,11 +12,35 @@
             return web.linkPolicy?.hobOrigin(of: url)?.hob ?? HobGrid.hob(inPath: url.path())
         }
 
+        /// A hob opened by a notification, a Live Activity or a link fills the screen. Its bar
+        /// goes, and a round back button stays at the top left.
+        static func showsBar(fullScreen: Bool) -> Bool { !fullScreen }
+
+        /// Big enough to hit, whatever the hob draws behind it.
+        static let backButtonSize: CGFloat = 44
+
         var body: some View {
             WebScreen(web: web)
                 .navigationTitle(hob ?? web.title ?? "Hobwork")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.hidden, for: .tabBar)
+                .toolbar(Self.showsBar(fullScreen: web.fullScreen) ? .automatic : .hidden, for: .navigationBar)
+                .overlay(alignment: .topLeading) {
+                    if !Self.showsBar(fullScreen: web.fullScreen) {
+                        Button {
+                            web.leaveFullScreen()
+                            model.hobPath = []
+                        } label: {
+                            Image(systemName: "chevron.backward")
+                                .font(.body.weight(.semibold))
+                                .frame(width: Self.backButtonSize, height: Self.backButtonSize)
+                                .background(.regularMaterial, in: Circle())
+                        }
+                        .accessibilityLabel("Back")
+                        .padding(.leading, 12)
+                        .padding(.top, 8)
+                    }
+                }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {

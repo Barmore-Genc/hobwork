@@ -47,6 +47,25 @@ struct NotificationTests {
         #expect(NotificationPayload(userInfo: userInfo) == notification.payload)
     }
 
+    @Test func theWickulaStillInSightPushGetsImHereAndBlowOutButtons() throws {
+        let userInfo: [AnyHashable: Any] = [
+            "aps": ["alert": ["title": "Is Vanilla Bean still in sight?"], "category": "hobwork.burn-check-5", "interruption-level": "time-sensitive", "mutable-content": 1],
+            "hobwork": [
+                "id": "burn-check-5",
+                "project": "wickula",
+                "actions": [["id": "here", "title": "I'm here"], ["id": "blow", "title": "Blow out"]],
+            ],
+        ]
+        let payload = try #require(NotificationPayload(userInfo: userInfo))
+        let category = NotificationCategories.category(for: payload)
+        #expect(category.identifier == "hobwork.burn-check-5")
+        #expect(category.actions.map(\.title) == ["I'm here", "Blow out"])
+        #expect(category.actions.map(\.identifier) == ["here", "blow"])
+        let answer = try #require(Notifier.response(to: payload, actionIdentifier: "blow"))
+        #expect(answer.event?.data == .object(["id": .string("burn-check-5"), "action": .string("blow")]))
+        #expect(answer.path == nil)
+    }
+
     @Test func ignoresNotificationsFromElsewhere() {
         #expect(NotificationPayload(userInfo: ["aps": ["alert": "Hi"]]) == nil)
     }

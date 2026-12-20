@@ -49,6 +49,29 @@ struct SourceRulesTests {
         #expect(groups.contains("group.dev.bgenc.hobwork"))
     }
 
+    @Test func bothAppsExplainFaceID() throws {
+        let project = try String(contentsOf: Self.root.appending(path: "project.yml"), encoding: .utf8)
+        #expect(project.components(separatedBy: "NSFaceIDUsageDescription:").count == 3)
+        for plist in ["Hobwork/Info.plist", "HobApp/Info.plist"] {
+            let text = try String(contentsOf: Self.root.appending(path: plist), encoding: .utf8)
+            #expect(text.contains("<key>NSFaceIDUsageDescription</key>"))
+        }
+    }
+
+    @Test func theHobAppsMayPostTimeSensitiveNotifications() throws {
+        let text = try String(contentsOf: Self.root.appending(path: "HobApp/HobApp.entitlements"), encoding: .utf8)
+        #expect(text.contains("<key>com.apple.developer.usernotifications.time-sensitive</key>\n\t<true/>"))
+    }
+
+    @Test func everyExtensionHasAPrivacyManifest() {
+        for folder in ["ShareExtension", "NotificationService", "HobAppWidgets", "Widgets", "Hobwork"] {
+            let file = Self.root.appending(path: folder).appending(path: "PrivacyInfo.xcprivacy")
+            let text = (try? String(contentsOf: file, encoding: .utf8)) ?? ""
+            #expect(text.contains("<key>NSPrivacyTracking</key>\n\t<false/>"), "\(folder)")
+            #expect(text.contains("NSPrivacyAccessedAPICategoryUserDefaults"), "\(folder)")
+        }
+    }
+
     @Test func theScanReadsTheSources() {
         #expect(Self.hits(#"^import Foundation"#).count > 20)
     }

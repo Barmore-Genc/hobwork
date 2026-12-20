@@ -7,10 +7,14 @@ import UserNotifications
 struct SettingsView: View {
     let model: AppModel
 
+    init(model: AppModel) {
+        self.model = model
+        _permissions = State(initialValue: PermissionsModel(source: model.permissions))
+    }
+
     @Environment(\.dismiss) private var dismiss
-    @Environment(\.openURL) private var openURL
     @Environment(\.scenePhase) private var scenePhase
-    @State private var notifications: UNAuthorizationStatus?
+    @State private var permissions: PermissionsModel
     @State private var confirmingSignOut = false
     @State private var query = ""
     @State private var copied = false
@@ -27,6 +31,7 @@ struct SettingsView: View {
             }
             .formStyle(.grouped)
             .searchable(text: $query, prompt: "Search settings")
+            .onChange(of: permissions.states) { Task { await model.refreshCapabilities() } }
             #if os(iOS)
                 .navigationDestination(isPresented: Bindable(model).keysOpen) {
                     KeysView(model: model)
@@ -41,11 +46,16 @@ struct SettingsView: View {
                 #if os(iOS)
                     await model.keys.load(api: model.api)
                 #endif
-                notifications = await model.notifier.authorizationStatus()
+                await permissions.refresh()
                 await model.refreshCapabilities()
             }
             .onChange(of: scenePhase) { _, phase in
-                if phase == .active { Task { notifications = await model.notifier.authorizationStatus() } }
+                if phase == .active {
+                    Task {
+                        await permissions.refresh()
+                        await model.refreshCapabilities()
+                    }
+                }
             }
             #if os(iOS)
                 .alert(model.nfcNotice ?? "", isPresented: nfcNoticeShown) {
@@ -74,16 +84,20 @@ struct SettingsView: View {
             #endif
         case .notifications:
             Section {
-                LabeledContent("Notifications", value: Self.notificationsText(notifications))
-                if notifications == .denied {
-                    Button(Self.openSettingsTitle) {
-                        if let url = Self.notificationSettingsURL { openURL(url) }
-                    }
-                }
+                PermissionRow(name: .notifications, model: permissions)
+                PermissionRow(name: .timeSensitive, model: permissions)
+            }
+        case .permissions:
+            Section {
+                ForEach(PermissionName.listed.filter(\.isOnThisPlatform), id: \.self) { PermissionRow(name: $0, model: permissions) }
+            } header: {
+                Text("Permissions")
+            } footer: {
+                Text("Hobs use these through Hobwork. Allow asks right here. A permission you turned off can only be turned back on in the Settings app.")
             }
         case .alarms:
             #if os(iOS)
-                AlarmsSection(model: model)
+                AlarmsSection(model: model, permissions: permissions)
             #endif
         case .focus:
             FocusSection(model: model)
@@ -228,11 +242,6 @@ struct SettingsView: View {
             Binding(get: { model.nfcNotice != nil }, set: { if !$0 { model.nfcNotice = nil } })
         }
 
-        private static let openSettingsTitle = "Open Settings"
-        private static let notificationSettingsURL = URL(string: UIApplication.openNotificationSettingsURLString)
-    #else
-        private static let openSettingsTitle = "Open System Settings"
-        private static let notificationSettingsURL = URL(string: "x-apple.systempreferences:com.apple.Notifications-Settings.extension?id=dev.bgenc.hobwork")
     #endif
 
     private var connectionText: String {
@@ -245,21 +254,12 @@ struct SettingsView: View {
         case .stopped, nil: "Not connected"
         }
     }
-
-    static func notificationsText(_ status: UNAuthorizationStatus?) -> String {
-        guard let status else { return "" }
-        if status.allowsNotifications { return "On" }
-        switch status {
-        case .denied: return "Off"
-        case .notDetermined: return "Not set up"
-        default: return ""
-        }
-    }
 }
 
 #if os(iOS)
 private struct AlarmsSection: View {
     let model: AppModel
+    let permissions: PermissionsModel
 
     var body: some View {
         Section {
@@ -270,11 +270,10 @@ private struct AlarmsSection: View {
                     LabeledContent("Alarms and timers", value: "Allowed")
                 }
             } else {
-                LabeledContent("Alarms and timers", value: "Not allowed")
-                Button("Allow Alarms") { Task { await model.requestAlarms() } }
+                PermissionRow(name: .alarms, model: permissions)
             }
         } footer: {
-            Text("Hobs can set alarms and timers that ring on this \(DeviceModel.name), even in silent mode and Focus. A hob's page asks before it sets its first one. If you declined before, allow alarms for Hobwork in the Settings app.")
+            Text("Hobs can set alarms and timers that ring on this \(DeviceModel.name), even in silent mode and Focus. A hob's page asks before it sets its first one.")
         }
     }
 }

@@ -496,3 +496,20 @@ test('widgets.set sends the title, lines and url, and has() tells whether the ap
   expect(seen).toEqual([{ title: 'Burning now', lines: [{ label: 'Living room', value: 'Cookie' }], url: '/#tonight' }])
   await native.widgets.clear()
 })
+
+test('permissions read the system states, ask and open iPhone Settings', async () => {
+  const asked: unknown[] = []
+  bridge = createFakeBridge({
+    'permissions.status': () => ({ camera: 'notAsked', photos: 'denied', nfc: 'unavailable' }),
+    'permissions.request': (args) => {
+      asked.push(args)
+      return 'allowed'
+    },
+    'permissions.openSettings': () => null,
+  })
+  expect(native.has('permissions', 'status')).toBe(true)
+  expect(await native.permissions.status()).toEqual({ camera: 'notAsked', photos: 'denied', nfc: 'unavailable' })
+  expect(await native.permissions.request('camera')).toBe('allowed')
+  expect(asked).toEqual([{ name: 'camera' }])
+  await native.openSettings()
+})

@@ -3,10 +3,10 @@ import Testing
 @testable import Hobwork
 
 struct SettingsTextTests {
-    @Test func notificationsReadAsOnOffNotSetUpOrBlank() {
-        #expect(SettingsView.notificationsText(.denied) == "Off")
-        #expect(SettingsView.notificationsText(.authorized) == "On")
-        #expect(SettingsView.notificationsText(.notDetermined) == "Not set up")
-        #expect(SettingsView.notificationsText(nil) == "")
+    @Test func notificationsMapToTheFourStates() {
+        #expect(PermissionMapping.notifications(.denied) == .denied)
+        #expect(PermissionMapping.notifications(.authorized) == .allowed)
+        #expect(PermissionMapping.notifications(.provisional) == .allowed)
+        #expect(PermissionMapping.notifications(.notDetermined) == .notAsked)
     }
 }

@@ -5,7 +5,7 @@ import Foundation
 enum SettingsItem: CaseIterable {
     case appearance, textSize
     case notifications
-    case alarms, focus, nfc, health, faceID, hobPermissions
+    case alarms, focus, nfc, health, faceID, hobPermissions, permissions
     case connection, keys, siri
     case support, privacy, version
     case signOut
@@ -18,7 +18,7 @@ enum SettingsItem: CaseIterable {
         switch self {
         case .appearance, .textSize: .appearance
         case .notifications: .notifications
-        case .alarms, .focus, .nfc, .health, .faceID, .hobPermissions: .app
+        case .alarms, .focus, .nfc, .health, .faceID, .hobPermissions, .permissions: .app
         case .connection, .keys, .siri: .connections
         case .support, .privacy, .version: .help
         case .signOut: .dangerZone
@@ -36,6 +36,7 @@ enum SettingsItem: CaseIterable {
         case .health: "Health"
         case .faceID: "Require Face ID"
         case .hobPermissions: "Hob Permissions"
+        case .permissions: "Permissions"
         case .connection: "Connection"
         case .keys: "Keys"
         case .siri: "Siri Shortcuts"
@@ -57,6 +58,7 @@ enum SettingsItem: CaseIterable {
         case .health: ["steps", "sleep", "heart"]
         case .faceID: ["face", "lock", "biometric", "passcode", "privacy"]
         case .hobPermissions: ["camera", "clipboard", "allow", "ask", "permission"]
+        case .permissions: ["camera", "photos", "microphone", "location", "face id", "nfc", "live activities", "background", "allow", "settings"]
         case .connection: ["host", "address", "device name", "reconnect", "server"]
         case .keys: ["key", "token", "secret", "api"]
         case .siri: ["shortcuts", "voice", "open a hob"]

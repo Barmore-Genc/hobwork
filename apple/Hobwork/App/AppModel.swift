@@ -61,6 +61,7 @@ final class AppModel {
 
     @ObservationIgnored let web = WebController()
     @ObservationIgnored let notifier = Notifier()
+    @ObservationIgnored let permissions: any PermissionSource = SystemPermissions()
     @ObservationIgnored let push = PushCoordinator(
         relay: RelayClient(asserter: SystemAppAttest()),
         attester: SystemAppAttest()
@@ -580,6 +581,7 @@ final class AppModel {
             person: { [weak self] in await self?.ownerOfDevice() },
             openKeys: openKeysAction
         ))
+        router.register(PermissionsBridge(source: permissions))
         router.register(ClipboardBridge())
         router.register(TextBridge())
         router.register(LocalNotificationsBridge())

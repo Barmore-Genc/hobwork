@@ -41,7 +41,7 @@ extension PermissionName {
     }
 
     /// Rows that sit in Settings under their own heading rather than in the Permissions list.
-    static let listed: [PermissionName] = [.camera, .photos, .microphone, .location, .faceID, .nfc, .liveActivities, .backgroundRefresh]
+    static let listed: [PermissionName] = [.camera, .microphone, .location, .faceID, .nfc, .liveActivities, .backgroundRefresh]
 }
 
 /// One permission: its name, its real state, and the one button that fixes it.

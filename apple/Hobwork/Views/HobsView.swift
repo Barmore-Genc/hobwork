@@ -87,11 +87,11 @@
                 }
                 .foregroundStyle(.primary)
                 .padding(14)
-                .frame(maxWidth: .infinity, minHeight: 136, maxHeight: 136, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 136, maxHeight: textSize.isAccessibilitySize ? nil : 136, alignment: .topLeading)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(FamilyTileButton())
             .accessibilityLabel(starred ? "\(hob.hob), favorite" : hob.hob)
             .contextMenu {
                 Button(HobGrid.favoriteTitle(starred: starred), systemImage: starred ? "star.slash" : "star") {

@@ -40,6 +40,27 @@ struct FamilySecondaryButton: ButtonStyle {
     }
 }
 
+/// A tappable tile: dims and shrinks a little on touch down, springs back on release. Reduce Motion keeps the dim and drops the shrink.
+struct FamilyTileButton: ButtonStyle {
+    static let pressedScale: CGFloat = 0.98
+    static let pressedOpacity: Double = 0.75
+
+    static func scale(pressed: Bool, reduceMotion: Bool) -> CGFloat {
+        pressed && !reduceMotion ? pressedScale : 1
+    }
+
+    static func opacity(pressed: Bool) -> Double { pressed ? pressedOpacity : 1 }
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(Self.scale(pressed: configuration.isPressed, reduceMotion: reduceMotion))
+            .opacity(Self.opacity(pressed: configuration.isPressed))
+            .animation(reduceMotion ? nil : .spring(duration: 0.25, bounce: 0.3), value: configuration.isPressed)
+    }
+}
+
 #if canImport(UIKit)
 extension View {
     /// A card or tile that is not a `List` row: the neon outline and a soft glow, dropped with Reduce Transparency or Increase Contrast.

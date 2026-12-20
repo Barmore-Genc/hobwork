@@ -6,20 +6,41 @@
         let model: AppModel
 
         var body: some View {
-            HStack {
-                Text("Demo")
-                    .font(.subheadline.weight(.semibold))
-                Text("Made-up data")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button("Exit Demo") { model.exitDemo() }
-                    .font(.subheadline.weight(.semibold))
-                    .frame(minHeight: 44)
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    label
+                    Spacer(minLength: 8)
+                    exit
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    label
+                    exit
+                }
             }
             .padding(.horizontal, 16)
             .background(.bar)
             .accessibilityElement(children: .contain)
+        }
+
+        private var label: some View {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) { demo; madeUp }
+                VStack(alignment: .leading, spacing: 0) { demo; madeUp }
+            }
+        }
+
+        private var demo: some View {
+            Text("Demo").font(.subheadline.weight(.semibold))
+        }
+
+        private var madeUp: some View {
+            Text("Made-up data").font(.subheadline).foregroundStyle(.secondary)
+        }
+
+        private var exit: some View {
+            Button("Exit Demo") { model.exitDemo() }
+                .font(.subheadline.weight(.semibold))
+                .frame(minHeight: 44)
         }
     }
 

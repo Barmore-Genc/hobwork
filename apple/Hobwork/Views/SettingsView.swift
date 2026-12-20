@@ -60,12 +60,14 @@ struct SettingsView: View {
 
     @ViewBuilder private func row(_ item: SettingsItem) -> some View {
         switch item {
+        case .appearance:
+            AppearanceSection()
         case .textSize:
             #if os(iOS)
                 Section {
                     TextSizeControl()
                 } header: {
-                    Text("Appearance")
+                    Text("Text size")
                 } footer: {
                     Text("Text also follows the text size you set on your \(DeviceModel.name).")
                 }
@@ -322,3 +324,24 @@ private struct NFCSection: View {
     }
 }
 #endif
+
+
+/// Dark, Light or Match phone, kept in `UserDefaults` and applied to the app and its hob pages.
+struct AppearanceSection: View {
+    @Bindable private var appearance = HobAppearanceSetting.shared
+
+    var body: some View {
+        Section {
+            Picker("Appearance", selection: $appearance.mode) {
+                ForEach(HobAppearance.choices, id: \.self) { Text($0.title).tag($0) }
+            }
+            #if os(iOS)
+                .pickerStyle(.segmented)
+            #endif
+        } header: {
+            Text("Appearance")
+        } footer: {
+            Text("Dark is the default. Match phone follows your \(DeviceModel.name)'s Light and Dark setting.")
+        }
+    }
+}

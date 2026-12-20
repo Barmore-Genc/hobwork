@@ -102,6 +102,7 @@
         var body: some View {
             NavigationStack {
                 Form {
+                    AppearanceSection()
                     Section {
                         Text("You are looking at made-up hobs. Nothing here connects to a host or controls anything in your home. Use Exit Demo below to connect your own host.")
                     }

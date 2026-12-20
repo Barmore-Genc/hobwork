@@ -3,7 +3,7 @@ import Foundation
 /// The rows of the Settings screen in their one order, with the words each answers to in
 /// the search field.
 enum SettingsItem: CaseIterable {
-    case textSize
+    case appearance, textSize
     case notifications
     case alarms, focus, nfc, health, faceID, hobPermissions
     case connection, keys, siri
@@ -16,7 +16,7 @@ enum SettingsItem: CaseIterable {
 
     var group: Group {
         switch self {
-        case .textSize: .appearance
+        case .appearance, .textSize: .appearance
         case .notifications: .notifications
         case .alarms, .focus, .nfc, .health, .faceID, .hobPermissions: .app
         case .connection, .keys, .siri: .connections
@@ -27,6 +27,7 @@ enum SettingsItem: CaseIterable {
 
     var title: String {
         switch self {
+        case .appearance: "Appearance"
         case .textSize: "Text size"
         case .notifications: "Notifications"
         case .alarms: "Alarms and timers"
@@ -47,6 +48,7 @@ enum SettingsItem: CaseIterable {
 
     var keywords: [String] {
         switch self {
+        case .appearance: ["theme", "dark", "light", "match phone", "mode", "night", "color"]
         case .textSize: ["font", "bigger", "smaller", "appearance", "reset"]
         case .notifications: ["alerts", "push", "banners"]
         case .alarms: ["alarm", "timer", "clock", "silent"]

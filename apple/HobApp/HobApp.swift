@@ -240,17 +240,6 @@ struct HobLoadingView: View {
     }
 }
 
-private extension HobAppearance {
-    /// Nil follows the phone.
-    var colorScheme: ColorScheme? {
-        switch self {
-        case .system: nil
-        case .light: .light
-        case .dark: .dark
-        }
-    }
-}
-
 private struct HobWebView: UIViewRepresentable {
     let webView: WKWebView
 

@@ -134,3 +134,39 @@ struct HobAppAlarmsWiringTests {
         #expect(project[hobApp.upperBound...].contains("NSAlarmKitUsageDescription: $(HOB_APP_NAME)"))
     }
 }
+
+/// The Hobwork app's Appearance choices: order, default, storing and the scheme each applies.
+@MainActor
+struct AppearanceChoiceTests {
+    func defaults() -> (UserDefaults, () -> Void) {
+        let name = "AppearanceChoiceTests.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return (defaults, { defaults.removePersistentDomain(forName: name) })
+    }
+
+    @Test func offersDarkLightMatchPhoneInThatOrder() {
+        #expect(HobAppearance.choices.map(\.title) == ["Dark", "Light", "Match phone"])
+    }
+
+    @Test func eachChoiceAppliesItsScheme() {
+        #expect(HobAppearance.dark.colorScheme == .dark)
+        #expect(HobAppearance.light.colorScheme == .light)
+        #expect(HobAppearance.system.colorScheme == nil)
+    }
+
+    @Test func startsDarkAndKeepsTheChoice() {
+        let (defaults, cleanup) = defaults()
+        defer { cleanup() }
+        let setting = HobAppearanceSetting(defaults: defaults)
+        #expect(setting.mode == .dark)
+        setting.mode = .system
+        #expect(defaults.string(forKey: HobAppearanceSetting.key) == "system")
+        #expect(HobAppearanceSetting(defaults: defaults).mode == .system)
+    }
+
+    @Test func searchFindsAppearanceByTheme() {
+        #expect(SettingsItem.visible(query: "theme", paired: true).contains(.appearance))
+        #expect(SettingsItem.visible(query: "match phone", paired: true).contains(.appearance))
+    }
+}

@@ -92,6 +92,7 @@ struct HobworkApp: App {
             Window("Hobwork", id: "main") {
                 RootView(model: delegate.model)
                     .frame(minWidth: 480, minHeight: 400)
+                    .preferredColorScheme(HobAppearanceSetting.shared.mode.colorScheme)
             }
             .defaultSize(width: 1100, height: 760)
             .onChange(of: scenePhase) { _, phase in
@@ -105,6 +106,7 @@ struct HobworkApp: App {
 
             Settings {
                 SettingsView(model: delegate.model)
+                    .preferredColorScheme(HobAppearanceSetting.shared.mode.colorScheme)
             }
         #else
             WindowGroup {
@@ -119,6 +121,7 @@ struct HobworkApp: App {
                     }
                     .modifier(LockCover())
                     .appTextSize(TextSizeModel.shared.setting)
+                    .preferredColorScheme(HobAppearanceSetting.shared.mode.colorScheme)
             }
             .onChange(of: scenePhase) { _, phase in
                 if phase == .active { TextSizeModel.shared.reload() }

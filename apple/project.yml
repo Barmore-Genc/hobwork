@@ -116,6 +116,8 @@ targets:
         NSAlarmKitUsageDescription: Hobs on your Hobwork host can set alarms and timers on this device.
         NFCReaderUsageDescription: Hobwork reads and writes NFC tags that run your hobs.
         NSCameraUsageDescription: Hobs you open in Hobwork can scan barcodes and take photos when you ask them to.
+        NSMicrophoneUsageDescription: Hobs you open in Hobwork can record sound, for example voice notes, when you ask them to.
+        NSLocationWhenInUseUsageDescription: Hobs you open in Hobwork can use your location, for example to fill in where you are, when you ask them to.
         NSFaceIDUsageDescription: Hobwork uses Face ID to unlock the app when you turn on the app lock.
         # Tag reader sessions that poll ISO 14443 need this list. The NFC Forum
         # NDEF application lets Type 4 tags show up too.
@@ -228,6 +230,8 @@ targets:
           NSAllowsLocalNetworking: true
         NFCReaderUsageDescription: $(HOB_APP_NAME) reads and writes NFC tags when you ask it to.
         NSCameraUsageDescription: $(HOB_APP_NAME) scans barcodes and takes photos when you ask it to.
+        NSMicrophoneUsageDescription: $(HOB_APP_NAME) records sound when you ask it to.
+        NSLocationWhenInUseUsageDescription: $(HOB_APP_NAME) uses your location when you ask it to.
         NSFaceIDUsageDescription: $(HOB_APP_NAME) uses Face ID to unlock the app when you turn on the app lock.
         NSAlarmKitUsageDescription: $(HOB_APP_NAME) sets alarms and timers when you ask it to.
         com.apple.developer.nfc.readersession.iso7816.select-identifiers: [D2760000850101]

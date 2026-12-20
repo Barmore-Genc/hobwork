@@ -62,6 +62,10 @@
 	<string>Hobwork only reads the Health data you choose to share and does not save data to Health.</string>
 	<key>NSHomeKitUsageDescription</key>
 	<string>Hobs on your Hobwork host can read your Home and move accessories to the right room when you ask them to.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>Hobs you open in Hobwork can use your location, for example to fill in where you are, when you ask them to.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Hobs you open in Hobwork can record sound, for example voice notes, when you ask them to.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+@testable import Hobwork
 
 /// Source greps from the quality plan: patterns that must not come back.
 struct SourceRulesTests {
@@ -47,6 +48,18 @@ struct SourceRulesTests {
         #expect(section.contains("target: HobAppWidgets"))
         let groups = try String(contentsOf: Self.root.appending(path: "HobAppWidgets/HobAppWidgets.entitlements"), encoding: .utf8)
         #expect(groups.contains("group.dev.bgenc.hobwork"))
+    }
+
+    @Test func bothAppsExplainMicrophoneAndLocationSoPermissionRowsCanAsk() throws {
+        let project = try String(contentsOf: Self.root.appending(path: "project.yml"), encoding: .utf8)
+        for key in ["NSMicrophoneUsageDescription", "NSLocationWhenInUseUsageDescription", "NSCameraUsageDescription"] {
+            #expect(project.components(separatedBy: "\(key):").count == 3)
+            for plist in ["Hobwork/Info.plist", "HobApp/Info.plist"] {
+                let text = try String(contentsOf: Self.root.appending(path: plist), encoding: .utf8)
+                #expect(text.contains("<key>\(key)</key>"))
+            }
+        }
+        #expect(!PermissionName.listed.contains(.photos))
     }
 
     @Test func bothAppsExplainFaceID() throws {

@@ -37,6 +37,10 @@
 	<string>$(HOB_APP_NAME) scans barcodes and takes photos when you ask it to.</string>
 	<key>NSFaceIDUsageDescription</key>
 	<string>$(HOB_APP_NAME) uses Face ID to unlock the app when you turn on the app lock.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>$(HOB_APP_NAME) uses your location when you ask it to.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>$(HOB_APP_NAME) records sound when you ask it to.</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>NSSupportsLiveActivitiesFrequentUpdates</key>

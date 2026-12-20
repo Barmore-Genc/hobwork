@@ -3,6 +3,12 @@
 
     /// What Demo mode shows: fixed, made-up hobs and activity. Nothing here reads the network.
     enum DemoData {
+        /// The Settings rows the Demo previews, read only.
+        static let settingsPreview = [
+            "Connection", "Shortcuts", "Alarms and timers", "Focus", "NFC", "Health",
+            "Notifications", "Require Face ID", "Keys", "Hob Permissions", "About",
+        ]
+
         struct Activity: Equatable, Identifiable {
             var id: Int
             var hob: String

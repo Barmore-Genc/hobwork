@@ -82,9 +82,18 @@
             NavigationStack {
                 Form {
                     Section {
-                        Button("Exit Demo") { model.exitDemo() }
+                        Text("You are looking at made-up hobs. Nothing here connects to a host or controls anything in your home. Use Exit Demo below to connect your own host.")
+                    }
+                    Section {
+                        ForEach(DemoData.settingsPreview, id: \.self) { title in
+                            Text(title)
+                                .foregroundStyle(.secondary)
+                                .frame(minHeight: 44, alignment: .leading)
+                        }
+                    } header: {
+                        Text("Settings in Demo")
                     } footer: {
-                        Text("You are looking at made-up hobs. Nothing here connects to a host or controls anything in your home.")
+                        Text("Connect a host to change these.")
                     }
                 }
                 .navigationTitle("Demo")

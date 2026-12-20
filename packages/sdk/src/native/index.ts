@@ -19,6 +19,7 @@ import { liveActivities } from './live-activities.ts'
 import { links } from './links.ts'
 import { nfc } from './nfc.ts'
 import { notifications } from './notifications.ts'
+import { openSettings, permissions } from './permissions.ts'
 import { print } from './print.ts'
 import { share } from './share.ts'
 import { shortcuts } from './shortcuts.ts'
@@ -58,6 +59,7 @@ export type { ImpactStyle } from './haptics.ts'
 export type { HomeKitAccessory, HomeKitHome, HomeKitService, HomeKitCharacteristic, HomeKitValue } from './homekit.ts'
 export type { LiveActivityStatus } from './live-activities.ts'
 export type { LocalNotification } from './notifications.ts'
+export type { PermissionName, PermissionState } from './permissions.ts'
 export type { MediaSize, Printer, PrintOptions, PrintResult } from './print.ts'
 export type { ShareContent } from './share.ts'
 export type { NativeShortcut } from './shortcuts.ts'
@@ -87,6 +89,8 @@ export const native = {
   links,
   nfc,
   notifications,
+  openSettings,
+  permissions,
   print,
   share,
   shortcuts,

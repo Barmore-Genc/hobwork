@@ -29,6 +29,7 @@ final class HobAppModel {
 
     @ObservationIgnored let web = WebController()
     @ObservationIgnored private let nfc = CoreNFCTagSession()
+    @ObservationIgnored private let permissions: any PermissionSource = SystemPermissions()
     @ObservationIgnored private let alarms = AlarmKitScheduler()
     @ObservationIgnored private let printers = PrinterMemory()
     @ObservationIgnored private var owner: AppInfoBridge.Person?
@@ -237,6 +238,7 @@ final class HobAppModel {
             person: { [weak self] in await self?.ownerOfDevice() },
             appearance: appearance
         ))
+        router.register(PermissionsBridge(source: permissions))
         router.register(ClipboardBridge())
         router.register(TextBridge())
         router.register(WidgetsBridge(hob: hob) { WidgetCenter.shared.reloadAllTimelines() })

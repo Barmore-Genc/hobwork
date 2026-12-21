@@ -42,7 +42,11 @@
                 }
             }
             .navigationTitle("Hobs")
-            .searchable(text: $query)
+            .searchable(text: $query, isPresented: Bindable(model).hobSearching)
+            // Closing search for a hob must not leave the list filtered with no field to clear it.
+            .onChange(of: model.hobSearching) { _, searching in
+                if !searching { query = "" }
+            }
             .toolbar {
                 ToolbarItem(placement: .primaryAction) {
                     if !model.demo { Menu {

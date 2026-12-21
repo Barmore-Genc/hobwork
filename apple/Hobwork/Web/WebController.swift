@@ -23,7 +23,19 @@ final class WebController: NSObject {
     @ObservationIgnored var hidesWebHeader = false
     /// A hob opened by a notification, a Live Activity or a link fills the screen, without
     /// Hobwork's bar, until the person leaves the app or goes to a Hobwork page.
-    private(set) var fullScreen = false
+    private(set) var fullScreen = false {
+        didSet { updateSwipe() }
+    }
+    /// Whether an edge swipe goes back inside the web view. When it does not, on a full
+    /// screen hob, the swipe leaves the hob like the back button does.
+    private(set) var webSwipesBack = true
+    #if os(iOS)
+        /// The colour of the page, for the native strip around a full screen hob.
+        private(set) var pageColor: UIColor?
+    #endif
+    /// The history entry a full screen hob was opened on, which a swipe does not go behind.
+    @ObservationIgnored private var entryItem: WKBackForwardListItem?
+    @ObservationIgnored private var awaitingEntry = false
 
     /// A link is about to show in the web view, which nothing may cover.
     @ObservationIgnored var onLink: (() -> Void)?
@@ -89,10 +101,24 @@ final class WebController: NSObject {
             webView.scrollView.refreshControl = refresh
         #endif
         observations.append(webView.observe(\.canGoBack) { [weak self] webView, _ in
-            MainActor.assumeIsolated { self?.canGoBack = webView.canGoBack }
+            MainActor.assumeIsolated {
+                self?.canGoBack = webView.canGoBack
+                self?.updateSwipe()
+            }
         })
+        #if os(iOS)
+            observations.append(webView.observe(\.themeColor) { [weak self] webView, _ in
+                MainActor.assumeIsolated { self?.pageColor = webView.themeColor ?? webView.underPageBackgroundColor }
+            })
+            observations.append(webView.observe(\.underPageBackgroundColor) { [weak self] webView, _ in
+                MainActor.assumeIsolated { self?.pageColor = webView.themeColor ?? webView.underPageBackgroundColor }
+            })
+        #endif
         observations.append(webView.observe(\.url) { [weak self] webView, _ in
-            MainActor.assumeIsolated { self?.currentURL = webView.url }
+            MainActor.assumeIsolated {
+                self?.currentURL = webView.url
+                self?.updateSwipe()
+            }
         })
         observations.append(webView.observe(\.title) { [weak self] webView, _ in
             MainActor.assumeIsolated { self?.title = webView.title.flatMap { $0.isEmpty ? nil : $0 } }
@@ -125,7 +151,9 @@ final class WebController: NSObject {
             onLink?()
             opening?.cancel()
             loadError = nil
+            entryItem = nil
             fullScreen = policy.hobOrigin(of: url) != nil || url.path().hasPrefix("/p/")
+            awaitingEntry = fullScreen
             webView.load(URLRequest(url: url))
         } else {
             Self.openOutside(url)
@@ -135,11 +163,30 @@ final class WebController: NSObject {
     /// For a link that goes to the hob page already open.
     func enterFullScreen() {
         onLink?()
+        entryItem = webView.backForwardList.currentItem
         fullScreen = true
     }
 
     func leaveFullScreen() {
         fullScreen = false
+    }
+
+    /// In a full screen hob the web view only swipes back to an earlier page of that same
+    /// hob that was visited after it opened. Everywhere else it swipes as usual.
+    nonisolated static func webSwipesBack(fullScreen: Bool, atEntry: Bool, hob: String?, backHob: String?) -> Bool {
+        !fullScreen || (!atEntry && hob != nil && hob == backHob)
+    }
+
+    private func updateSwipe() {
+        let history = webView.backForwardList
+        let allowed = Self.webSwipesBack(
+            fullScreen: fullScreen,
+            atEntry: awaitingEntry || history.currentItem === entryItem,
+            hob: history.currentItem.flatMap { policy?.hobOrigin(of: $0.url)?.hob },
+            backHob: history.backItem.flatMap { policy?.hobOrigin(of: $0.url)?.hob }
+        )
+        webView.allowsBackForwardNavigationGestures = allowed
+        if allowed != webSwipesBack { webSwipesBack = allowed }
     }
 
     var linkPolicy: LinkPolicy? {
@@ -383,6 +430,11 @@ extension WebController: WKNavigationDelegate {
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
         bridge.router.reset()
         if let url = webView.url, url.host == policy?.host.host { fullScreen = false }
+        if awaitingEntry {
+            awaitingEntry = false
+            entryItem = webView.backForwardList.currentItem
+        }
+        updateSwipe()
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {

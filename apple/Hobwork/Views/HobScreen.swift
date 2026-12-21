@@ -16,8 +16,18 @@
         /// goes, and a round back button stays at the top left.
         static func showsBar(fullScreen: Bool) -> Bool { !fullScreen }
 
-        /// Big enough to hit, whatever the hob draws behind it.
-        static let backButtonSize: CGFloat = 44
+        /// Big enough to hit.
+        static let backButtonSize: CGFloat = 48
+        /// The strip the back button has to itself above a full screen page, so it never
+        /// covers the hob's own header.
+        static let backBarHeight: CGFloat = backButtonSize + 8
+
+        private var isFullScreen: Bool { !Self.showsBar(fullScreen: web.fullScreen) }
+
+        /// Behind the status bar and the back button, the colour of the page below them.
+        private var pageColor: Color {
+            web.pageColor.map { Color(uiColor: $0) } ?? Color(.systemBackground)
+        }
 
         var body: some View {
             WebScreen(web: web)
@@ -25,22 +35,14 @@
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.hidden, for: .tabBar)
                 .toolbar(Self.showsBar(fullScreen: web.fullScreen) ? .automatic : .hidden, for: .navigationBar)
-                .overlay(alignment: .topLeading) {
-                    if !Self.showsBar(fullScreen: web.fullScreen) {
-                        Button {
-                            web.leaveFullScreen()
-                            model.hobPath = []
-                        } label: {
-                            Image(systemName: "chevron.backward")
-                                .font(.body.weight(.semibold))
-                                .frame(width: Self.backButtonSize, height: Self.backButtonSize)
-                                .background(.regularMaterial, in: Circle())
-                        }
-                        .accessibilityLabel("Back")
-                        .padding(.leading, 12)
-                        .padding(.top, 8)
-                    }
+                .safeAreaInset(edge: .top, spacing: 0) {
+                    if isFullScreen { backBar }
                 }
+                .background {
+                    if isFullScreen { pageColor.ignoresSafeArea() }
+                }
+                // The system turns its swipe back off with the bar, so turn it on again.
+                .background { SwipeBack(active: isFullScreen && !web.webSwipesBack, hidesBar: isFullScreen) }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
                         Menu {
@@ -62,6 +64,97 @@
                         }
                     }
                 }
+        }
+    }
+
+    extension HobScreen {
+        private var backBar: some View {
+            HStack {
+                Button {
+                    web.leaveFullScreen()
+                    model.hobPath = []
+                } label: {
+                    Image(systemName: "chevron.backward")
+                        .font(.body.weight(.semibold))
+                        .frame(width: Self.backButtonSize, height: Self.backButtonSize)
+                        .background(.regularMaterial, in: Circle())
+                }
+                .accessibilityLabel("Back")
+                Spacer()
+            }
+            .padding(.horizontal, 12)
+            .frame(height: Self.backBarHeight)
+            .background(pageColor)
+        }
+    }
+
+    /// Keeps the edge swipe back working while the navigation bar is hidden.
+    struct SwipeBack: UIViewControllerRepresentable {
+        let active: Bool
+        let hidesBar: Bool
+
+        func makeUIViewController(context: Context) -> SwipeBackController { SwipeBackController() }
+
+        func updateUIViewController(_ controller: SwipeBackController, context: Context) {
+            controller.active = active
+            controller.hidesBar = hidesBar
+        }
+
+        static func dismantleUIViewController(_ controller: SwipeBackController, coordinator: ()) {
+            controller.active = false
+        }
+    }
+
+    final class SwipeBackController: UIViewController, UIGestureRecognizerDelegate {
+        var active = false {
+            didSet { apply() }
+        }
+
+        private weak var stack: UINavigationController?
+        private weak var systemDelegate: (any UIGestureRecognizerDelegate)?
+
+        /// A hob opened from search can arrive with the bar still up, on top of the back
+        /// button, so it is put away again once the screen is in place.
+        var hidesBar = false {
+            didSet { hideBar() }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            apply()
+            hideBar()
+        }
+
+        private func hideBar() {
+            guard hidesBar, viewIfLoaded?.window != nil, let navigationController,
+                  !navigationController.isNavigationBarHidden else { return }
+            navigationController.setNavigationBarHidden(true, animated: false)
+        }
+
+        private func apply() {
+            stack = navigationController ?? stack
+            guard let recognizer = stack?.interactivePopGestureRecognizer else { return }
+            if active {
+                if recognizer.delegate !== self {
+                    systemDelegate = recognizer.delegate
+                    recognizer.delegate = self
+                }
+                recognizer.isEnabled = true
+            } else if recognizer.delegate === self {
+                recognizer.delegate = systemDelegate
+            }
+        }
+
+        func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+            (stack?.viewControllers.count ?? 0) > 1
+        }
+
+        /// The page's own scrolling waits for the swipe to give up.
+        func gestureRecognizer(
+            _ gestureRecognizer: UIGestureRecognizer,
+            shouldBeRequiredToFailBy other: UIGestureRecognizer
+        ) -> Bool {
+            other is UIPanGestureRecognizer
         }
     }
 

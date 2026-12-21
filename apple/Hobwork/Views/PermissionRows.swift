@@ -65,10 +65,10 @@ struct PermissionRow: View {
                 }
                 switch content.action {
                 case .allow:
-                    Button("Allow") { Task { await model.allow(name) } }
+                    fix("Allow") { Task { await model.allow(name) } }
                         .accessibilityLabel("Allow \(name.title)")
                 case .openSettings:
-                    Button(PermissionRowContent.openSettingsTitle) { model.openSettings() }
+                    fix(PermissionRowContent.openSettingsTitle) { model.openSettings() }
                         .accessibilityLabel("\(PermissionRowContent.openSettingsTitle) for \(name.title)")
                 case .done, nil:
                     EmptyView()
@@ -76,5 +76,14 @@ struct PermissionRow: View {
             }
             .accessibilityElement(children: .contain)
         }
+    }
+
+    /// The row's one button: full width, a real button and at least 44 points high.
+    private func fix(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title).frame(maxWidth: .infinity, minHeight: 30)
+        }
+        .buttonStyle(.bordered)
+        .controlSize(.large)
     }
 }

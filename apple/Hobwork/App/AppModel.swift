@@ -43,7 +43,13 @@ final class AppModel {
         }
 
         var tab: Tab = .hobs
-        var hobPath: [HobRoute] = []
+        /// Emptied by the back button, a swipe back or signing out, which all end full screen.
+        var hobPath: [HobRoute] = [] {
+            didSet { if hobPath.isEmpty { web.leaveFullScreen() } }
+        }
+        /// The Hobs tab's search field. It closes before a hob shows, since the system keeps
+        /// the navigation bar up over a full screen hob while search is open.
+        var hobSearching = false
         var keysOpen = false
         /// Demo mode: made-up hobs, no host, no network.
         var demo = false
@@ -55,6 +61,7 @@ final class AppModel {
         private func showHobPage() {
             sheet = nil
             tab = .hobs
+            hobSearching = false
             if hobPath.isEmpty { hobPath.append(HobRoute()) }
         }
     #endif

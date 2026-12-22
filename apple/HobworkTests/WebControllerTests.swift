@@ -136,7 +136,10 @@ struct BlankPageTests {
 
     /// Opens a hob whose page is `body`, on screen as in the app.
     mutating func open(_ body: String) async throws -> LocalPages {
-        let pages = try await LocalPages(["/": .init(body: "<!doctype html><body style=\"margin:0\">\(body)")])
+        let pages = try await LocalPages([
+            "/": .init(body: "<!doctype html><body style=\"margin:0\">\(body)"),
+            "/slow.png": .init(body: "", hangs: true),
+        ])
         window = try onScreen(web)
         web.blankCheckDelay = Self.delay
         web.configure(
@@ -168,7 +171,7 @@ struct BlankPageTests {
         "<div style=\"opacity:0\"><p>Spools</p><button>Add</button></div>",
         "<img src=\"/missing.png\" width=\"40\" height=\"40\">",
         // The host's own message for a page that did not start.
-        "<div id=\"root\"><div id=\"hobwork-not-started\"><form><p>This page did not start.</p><button>Try again</button></form></div></div>",
+        "<div id=\"root\"><div id=\"hobwork-not-started\"><form><p>This page has not started yet.</p><button>Try again</button></form></div></div>",
     ])
     mutating func nothingToSeeIsBlank(body: String) async throws {
         _ = try await open(body)
@@ -187,6 +190,13 @@ struct BlankPageTests {
         "<div id=\"host\"></div><script>host.attachShadow({mode:'open'}).innerHTML = '<p>Spools</p>'</script>",
         // A field someone is typing in, even one that cannot be seen.
         "<input id=\"q\" style=\"opacity:0\"><script>q.focus()</script>",
+        // What a page shows while it waits: a spinner, skeleton rows, a colored
+        // block, a progress bar and a picture still on its way.
+        "<div id=\"root\"><div style=\"width:40px;height:40px;border:4px solid gray;border-top-color:transparent;border-radius:50%\"></div></div>",
+        "<div id=\"root\"><div><div style=\"height:20px;background:#ccc\"></div><div style=\"height:20px;background:#ccc\"></div></div></div>",
+        "<div id=\"root\"><div style=\"width:80px;height:80px;background:teal\"></div></div>",
+        "<div id=\"root\"><progress></progress></div>",
+        "<div id=\"root\"></div><script>onload = () => setTimeout(() => root.innerHTML = '<img src=\"/slow.png\" width=\"40\" height=\"40\">')</script>",
     ])
     mutating func aDrawnPageIsNeverCoveredOrReloaded(body: String) async throws {
         let pages = try await open(body)
@@ -208,6 +218,27 @@ struct BlankPageTests {
         try await Task.sleep(for: .seconds(3))
         await web.retryIfBlank()
         #expect(!web.isBlank)
+    }
+
+    @Test mutating func aPageThatStaysBlankIsLookedAtLessAndLess() async throws {
+        _ = try await open(Self.broken)
+        try #require(try await eventually { web.isBlank })
+        let before = web.blankLooks
+        try await Task.sleep(for: Self.delay * 16)
+        // Every 0.3 s would be 16 looks; doubling from there is 4.
+        #expect((1 ... 6).contains(web.blankLooks - before), "\(web.blankLooks - before)")
+    }
+
+    /// The Activity tab's page loads before the tab is ever opened.
+    @Test mutating func aPageThatIsNotOnScreenIsNotLookedAtUntilItIs() async throws {
+        let pages = try await LocalPages(["/": .init(body: "<!doctype html><div id=\"root\"></div>")])
+        web.blankCheckDelay = Self.delay
+        web.configure(host: pages.host, requestWebSession: { pages.host.appending(path: $0) }, onUnauthorized: {})
+        try #require(try await eventually { web.hasLoaded })
+        try await Task.sleep(for: Self.delay * 8)
+        #expect(web.blankLooks <= 1, "\(web.blankLooks)")
+        window = try onScreen(web)
+        #expect(try await eventually { web.isBlank })
     }
 
     @Test mutating func comingBackAsksForABlankPageAgainButNotForever() async throws {

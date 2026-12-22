@@ -23,6 +23,8 @@ final class WebController: NSObject {
     private(set) var isBlank = false
     /// How long a page has to draw after it finished loading, before it counts as blank.
     @ObservationIgnored var blankCheckDelay: Duration = .seconds(4)
+    /// How many times a page has been looked at.
+    @ObservationIgnored private(set) var blankLooks = 0
     /// A page that has drawn is not checked again.
     @ObservationIgnored private var hasDrawn = false
     /// Which page is on screen, so an answer about an earlier one is dropped.
@@ -32,11 +34,15 @@ final class WebController: NSObject {
     @ObservationIgnored private var givingTimeToDraw = false
     /// Reloads nobody asked for since a page last drew.
     @ObservationIgnored private var automaticReloads = 0
+    /// A look was put off until the web view is on screen.
+    @ObservationIgnored private var waitingForScreen = false
     /// The empty page `reset` loads.
     @ObservationIgnored private var emptyPage: WKNavigation?
 
     /// A page that stays blank, or ends the web process, would otherwise reload forever.
     private static let automaticReloadLimit = 2
+    /// The longest wait between two looks at a page that stays blank.
+    private static let longestWait: Duration = .seconds(30)
     private(set) var title: String?
     /// The page on screen, for the title and menu of the native frame around a hob.
     private(set) var currentURL: URL?
@@ -96,7 +102,8 @@ final class WebController: NSObject {
         #endif
         let gatekeeper = BridgeGatekeeper(store: DefaultsPermissionStore(), prompter: AlertPrompter())
         bridge = NativeBridge(controller: configuration.userContentController, gatekeeper: gatekeeper)
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        let pageView = PageWebView(frame: .zero, configuration: configuration)
+        webView = pageView
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = false
         #if os(iOS)
@@ -105,6 +112,7 @@ final class WebController: NSObject {
             webView.scrollView.bouncesZoom = false
         #endif
         super.init()
+        pageView.onShown = { [weak self] in self?.shown() }
         #if os(iOS)
             NotificationCenter.default.addObserver(
                 self,
@@ -343,19 +351,32 @@ final class WebController: NSObject {
         page += 1
         hasDrawn = false
         givingTimeToDraw = false
+        waitingForScreen = false
         isBlank = false
     }
 
-    /// Looks once the page has had time to draw, and while it is blank keeps looking, so a
-    /// page that draws late is uncovered.
+    /// A web view that is not on screen has no size to draw in.
+    private var isOnScreen: Bool { webView.window != nil && !webView.bounds.isEmpty }
+
+    private func shown() {
+        guard waitingForScreen, isOnScreen else { return }
+        waitingForScreen = false
+        scheduleBlankCheck()
+    }
+
+    /// Looks once the page has had time to draw, and while it is blank keeps looking, less
+    /// and less often, so a page that draws late is uncovered.
     private func scheduleBlankCheck() {
         blankCheck?.cancel()
         guard !hasDrawn else { return }
         givingTimeToDraw = !isBlank
         blankCheck = Task { [weak self] in
+            var pause: Duration?
             var again = true
             while again {
-                guard let wait = self.map({ $0.isBlank ? min($0.blankCheckDelay, .seconds(1)) : $0.blankCheckDelay }) else { return }
+                guard let (blank, delay) = self.map({ ($0.isBlank, $0.blankCheckDelay) }) else { return }
+                let wait = blank ? pause.map { min($0 * 2, Self.longestWait) } ?? min(delay, .seconds(1)) : delay
+                pause = blank ? wait : nil
                 try? await Task.sleep(for: wait)
                 if Task.isCancelled { return }
                 again = await self?.checkDrawn() ?? false
@@ -367,9 +388,12 @@ final class WebController: NSObject {
     @discardableResult
     private func checkDrawn() async -> Bool {
         givingTimeToDraw = false
+        blankLooks += 1
         guard hasLoaded, !hasDrawn, loadError == nil, !webView.isLoading else { return isBlank }
-        // A web view that is not on screen has no size to draw in.
-        guard webView.window != nil, !webView.bounds.isEmpty else { return true }
+        guard isOnScreen else {
+            waitingForScreen = true
+            return false
+        }
         let asked = page
         let drawn = try? await webView.callAsyncJavaScript(Self.drawnScript, contentWorld: .defaultClient) as? Bool
         guard asked == page else { return false }
@@ -396,8 +420,9 @@ final class WebController: NSObject {
         return parts.string ?? "none"
     }
 
-    /// Whether the page shows any text, picture or control. The host's own "This page did
-    /// not start." does not count, and a page with a field in use is never blank.
+    /// Whether the page shows any text, picture or control, or anything with a size inside
+    /// its app's root. The host's own "This page has not started yet." does not count, and a
+    /// page with a field in use is never blank.
     private static let drawnScript = """
     if (!['text/html', 'application/xhtml+xml'].includes(document.contentType)) return true
     const field = document.activeElement
@@ -430,6 +455,10 @@ final class WebController: NSObject {
       }
       return false
     }
+    // A spinner, skeleton rows or a colored shape has nothing from the list above,
+    // and still is something to see inside the app's root.
+    const app = document.getElementById('root')
+    if (app && [...app.querySelectorAll('*')].some((e) => !message?.contains(e) && sized(e.getClientRects()) && seen(e))) return true
     return document.body ? drawn(document.body) : false
     """
 
@@ -582,6 +611,33 @@ final class WebController: NSObject {
         loadError = error.localizedDescription
         isBlank = false
     }
+}
+
+/// A web view that says when it gets a window and a size.
+private final class PageWebView: WKWebView {
+    var onShown: (() -> Void)?
+
+    #if os(iOS)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onShown?()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onShown?()
+        }
+    #else
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onShown?()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            onShown?()
+        }
+    #endif
 }
 
 extension WebController: WKNavigationDelegate {

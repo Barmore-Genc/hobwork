@@ -102,9 +102,11 @@ same place until the page has loaded, then fades out; a spinner shows only when 
 more than a moment. iOS keeps an app's old launch screen until the phone restarts.
 
 A page that loads and draws nothing, for example because its script and style sheet did not
-load, gets the loading view back with Try Again. The check runs a few seconds after the load
+load, gets the loading view back with Try Again. Anything with a size inside the page's `#root`
+counts as drawn, so a spinner or skeleton rows are left alone. The check runs a few seconds after the load
 and when the app comes back to the front, which also asks for a blank page again, at most twice
-in a row.
+in a row. A page that stays blank is looked at less and less often, down to every 30 seconds, and
+a page that is not on screen is not looked at until it is.
 Always build with `just hob-app`: it puts the hob's icon in the shared asset catalog first. Then:
 
 ```sh

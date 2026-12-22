@@ -61,8 +61,15 @@
                             }
                         } label: {
                             Label("Hob Menu", systemImage: "ellipsis.circle")
+                                .labelStyle(.iconOnly)
+                                .frame(width: Family.minTap, height: Family.minTap)
                         }
+                        // The bar's shared glass holds its items to 36 points, so this one brings its own.
+                        .menuStyle(.button)
+                        .buttonStyle(.plain)
+                        .glassEffect(.regular.interactive(), in: .circle)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
         }
     }

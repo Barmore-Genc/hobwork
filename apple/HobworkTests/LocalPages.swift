@@ -17,11 +17,15 @@ final class LocalPages: @unchecked Sendable {
         var status = 200
         var headers: [String: String] = ["Content-Type": "text/html"]
         var body: String
+        /// Takes the request and never answers.
+        var hangs = false
     }
 
     private let listener: NWListener
     private let pages: [String: Page]
     private(set) var port = 0
+    /// Kept open so a request that hangs stays unanswered.
+    private let held = OSAllocatedUnfairLock<[NWConnection]>(initialState: [])
     /// Each request as it arrived, oldest first.
     private let log = OSAllocatedUnfairLock<[String]>(initialState: [])
 
@@ -54,11 +58,12 @@ final class LocalPages: @unchecked Sendable {
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: .global())
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [pages, log] data, _, _, _ in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [pages, log, held] data, _, _, _ in
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
             if !request.isEmpty { log.withLock { $0.append(request) } }
             let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
             let page = pages[path] ?? Page(status: 404, body: "not found")
+            if page.hangs { return held.withLock { $0.append(connection) } }
             var head = "HTTP/1.1 \(page.status) X\r\nContent-Length: \(page.body.utf8.count)\r\nConnection: close\r\n"
             head += "X-Content-Type-Options: nosniff\r\n"
             for (name, value) in page.headers { head += "\(name): \(value)\r\n" }

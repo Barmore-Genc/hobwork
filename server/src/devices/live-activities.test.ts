@@ -813,6 +813,54 @@ test('a card still starting after the push expired is sent again', async () => {
   expect(sent(appPushes('kaan-iphone'))).toEqual([['start', 'start-app-kaan-iphone'], ['start', 'start-app-kaan-iphone']])
 })
 
+const onlyUpdate = async (subtitle: string) => (await devices.liveActivities.update('filament', 'dryer', { subtitle }, 'all')).devices
+
+// A hob told a start is on its way only updates from then on.
+test('a hob that only updates gets the card at the first update after an unclear start expired, not before', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  loseHobAppAnswers()
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  relayFetch = fetch
+
+  clock += 59 * 60_000
+  expect(await onlyUpdate('a')).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+  expect(relay.received).toHaveLength(1)
+  clock += 2 * 60_000
+  expect(await onlyUpdate('b')).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+  expect(sent(appPushes('kaan-iphone'))).toEqual([['start', 'start-app-kaan-iphone'], ['start', 'start-app-kaan-iphone']])
+})
+
+// The card may well be on screen, with an app that was never woken to report it.
+test('a start Apple accepted and the device never reported is not repeated', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+
+  clock += 2 * 60 * 60_000
+  expect(await onlyUpdate('a')).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(sent(appPushes('kaan-iphone'))).toEqual([['start', 'start-app-kaan-iphone']])
+})
+
+test('a restart whose push did not arrive comes back at the first update after an hour', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  const id = (appPushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { id: string }).id
+  await reportFromApp(phone, { id, activity: 'ak-app', state: 'active', token: 'update-app' })
+  loseHobAppAnswers()
+  clock += RESTART_AFTER_MS
+  await devices.liveActivities.tick()
+  relayFetch = fetch
+
+  clock += 59 * 60_000
+  expect(await onlyUpdate('a')).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+  clock += 2 * 60_000
+  expect(await onlyUpdate('b')).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+  expect(sent(appPushes('kaan-iphone')).at(-1)).toEqual(['start', 'start-app-kaan-iphone'])
+})
+
 async function startFromHandler(): Promise<string[]> {
   const lines: string[] = []
   const body = JSON.stringify({ action: 'liveActivity', op: 'start', device: 'kaan-iphone', args: dryer })

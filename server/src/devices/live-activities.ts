@@ -676,7 +676,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     } catch (err) {
       // A card that may be there stays 'starting', so it is not sent again, and
       // the app's report of its token makes it active.
-      if (err instanceof MayHaveArrived) throw err
+      if (err instanceof MayHaveArrived) {
+        // No sent time marks a start nothing answered for, see startExpired.
+        db.prepare('UPDATE live_activity_devices SET sent_at = NULL WHERE activity_id = ? AND device_id = ?').run(row.id, device.id)
+        throw err
+      }
       if (previous) restoreRow(db, previous)
       else forgetDeviceRow(db, row.id, device.id)
       throw err
@@ -738,10 +742,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     )
   }
 
-  // Still starting with nothing heard from the device after Apple has dropped
-  // the start push, so there is no card and there will be none.
+  // A start with no clear answer, still not heard of after Apple has dropped the
+  // push, so there is no card and there will be none. An accepted start stays:
+  // its card may be on screen with an app that never woke to report it.
   function startExpired(row: DeviceRow): boolean {
-    return row.state === 'starting' && !row.token && !row.activity && now() - row.startedAt > START_TTL_S * 1000
+    return row.state === 'starting' && row.sentAt === null && !row.token && !row.activity && now() - row.startedAt > START_TTL_S * 1000
   }
 
   async function startFor(project: string, parsed: ParsedStart, targets: Device[]): Promise<{ id: string; devices: LiveActivityDelivery[] }> {
@@ -785,7 +790,8 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     const targets = liveRows(current, scope)
     if (!targets.length) return { updated: false, devices: [] }
     const row = saveContent(db, current.id, content, now())
-    const devices = await each(targets.map(({ device, current }) => ({ device, run: () => updateOn(device, row, current) })))
+    // A hob told a start is on its way only updates, so an expired one starts here.
+    const devices = await each(targets.map(({ device, current }) => ({ device, run: () => (startExpired(current) ? startOn(device, row) : updateOn(device, row, current)) })))
     return { updated: true, devices }
   }
 

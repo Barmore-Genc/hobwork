@@ -260,14 +260,22 @@ export function setPush(db: DatabaseSync, id: number, push: Push | null) {
 }
 
 // The grant of a hob's own app on the device, which then gets that hob's
-// notifications. null removes it, for example when the relay says it is gone.
+// notifications and Live Activities. null removes it, for example when the
+// relay says it is gone. The app's Live Activity tokens go with its grant.
 export function setAppPush(db: DatabaseSync, id: number, app: string, push: Push | null) {
   if (!push) {
     db.prepare('DELETE FROM device_app_pushes WHERE device_id = ? AND app = ?').run(id, app)
+    // The app is not there to run its cards any more, so the next start makes new ones.
+    db.prepare("UPDATE live_activity_devices SET state = 'ended', token = NULL WHERE device_id = ? AND app = ? AND state != 'dismissed'").run(id, app)
     return
   }
   // A grant belongs to one app install, which a device paired again takes over.
+  for (const row of db.prepare('SELECT device_id, app FROM device_app_pushes WHERE push_grant = ? AND NOT (device_id = ? AND app = ?)').all(push.grant, id, app)) {
+    clearAppActivityTokens(db, Number(row.device_id), String(row.app))
+  }
   db.prepare('DELETE FROM device_app_pushes WHERE push_grant = ? AND NOT (device_id = ? AND app = ?)').run(push.grant, id, app)
+  const previous = appPush(db, id, app)
+  if (previous && previous.grant !== push.grant) clearAppActivityTokens(db, id, app)
   db.prepare(
     `INSERT INTO device_app_pushes (device_id, app, push_grant, push_key) VALUES (?, ?, ?, ?)
      ON CONFLICT (device_id, app) DO UPDATE SET push_grant = excluded.push_grant, push_key = excluded.push_key`,
@@ -279,9 +287,46 @@ export function appPush(db: DatabaseSync, id: number, app: string): Push | undef
   return row && { grant: String(row.push_grant), key: String(row.push_key) }
 }
 
+// The hobs whose own apps on the device get their notifications and Live Activities.
+export function hobApps(db: DatabaseSync, id: number): string[] {
+  return db.prepare('SELECT app FROM device_app_pushes WHERE device_id = ? ORDER BY app').all(id).map((row) => String(row.app))
+}
+
+// "the Spools app", as logs and errors name a hob's own app.
+export function hobAppName(hob: string): string {
+  return `${hob.split('-').map((word) => word.charAt(0).toUpperCase() + word.slice(1)).join(' ')} app`
+}
+
+// Which app got it: " (to the Spools app)".
+export function took({ delivery, hobApp, icon }: { delivery: 'app' | 'push' | 'queued' | 'scheduled'; hobApp?: string; icon?: true }): string {
+  if (delivery === 'scheduled') return ''
+  const to = hobApp ? `the ${hobAppName(hobApp)}` : icon ? 'the home screen icon' : 'the Hobwork app'
+  if (delivery === 'queued') return ` (waiting for ${to})`
+  return ` (to ${to}${delivery === 'push' && !hobApp && !icon ? ' by push' : ''})`
+}
+
+// The relay's ID of a hob app's push-to-start token.
+export function appStartToken(db: DatabaseSync, id: number, app: string): string | null {
+  const row = db.prepare('SELECT live_activity_start_token FROM device_app_pushes WHERE device_id = ? AND app = ?').get(id, app)
+  return row?.live_activity_start_token == null ? null : String(row.live_activity_start_token)
+}
+
+export function setAppStartToken(db: DatabaseSync, id: number, app: string, token: string | null) {
+  db.prepare('UPDATE device_app_pushes SET live_activity_start_token = ? WHERE device_id = ? AND app = ?').run(token, id, app)
+  // Before hosts told the apps apart, a hob app's token replaced the Hobwork
+  // app's, which it cannot start anything with.
+  if (token) db.prepare('UPDATE devices SET live_activity_start_token = NULL WHERE id = ? AND live_activity_start_token = ?').run(id, token)
+}
+
+function clearAppActivityTokens(db: DatabaseSync, id: number, app: string) {
+  db.prepare('UPDATE device_app_pushes SET live_activity_start_token = NULL WHERE device_id = ? AND app = ?').run(id, app)
+  db.prepare('UPDATE live_activity_devices SET token = NULL WHERE device_id = ? AND app = ?').run(id, app)
+}
+
+// The Hobwork app's.
 function clearActivityTokens(db: DatabaseSync, id: number) {
   db.prepare('UPDATE devices SET live_activity_start_token = NULL WHERE id = ?').run(id)
-  db.prepare('UPDATE live_activity_devices SET token = NULL WHERE device_id = ?').run(id)
+  db.prepare('UPDATE live_activity_devices SET token = NULL WHERE device_id = ? AND app IS NULL').run(id)
 }
 
 export function setLiveActivityStartToken(db: DatabaseSync, id: number, token: string | null) {

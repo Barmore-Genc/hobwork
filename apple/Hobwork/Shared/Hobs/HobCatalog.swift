@@ -152,6 +152,8 @@ extension HostAPI {
     func liveActivityRequest(hob: String, op: String, id: String?, args: JSONValue) -> URLRequest {
         var body: [String: JSONValue] = ["hob": .string(hob), "op": .string(op), "args": args]
         if let id { body["id"] = .string(id) }
+        // A card a hob app's page starts runs in that app.
+        if let client { body["app"] = .string(client) }
         return request(method: "POST", path: "api/devices/live-activities", body: JSONValue.object(body))
     }
 

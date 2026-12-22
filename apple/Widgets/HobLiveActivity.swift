@@ -19,22 +19,28 @@ struct HobLiveActivity: Widget {
                         HobActivityBadge(state: state, pictureSize: 36)
                         Text(state.title)
                             .font(.headline)
-                            .lineLimit(1)
+                            .lineLimit(2)
                     }
+                    .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     HobActivityFigure(state: state)
                         .font(.title2.monospacedDigit())
                         .frame(maxWidth: 110, alignment: .trailing)
+                        .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(alignment: .leading, spacing: 8) {
-                        HobActivitySubtitle(state: state)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                        HobActivityProgress(state: state, tint: tint)
-                        HobActivityButton(attributes: context.attributes, state: state, tint: tint)
+                    FittingActivity { fit in
+                        VStack(alignment: .leading, spacing: 8) {
+                            HobActivitySubtitle(state: state)
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(fit.subtitleLines)
+                            HobActivityProgress(state: state, tint: tint)
+                            HobActivityButton(attributes: context.attributes, state: state, tint: tint)
+                        }
                     }
+                    .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
             } compactLeading: {
                 HobActivityBadge(state: state)
@@ -57,19 +63,25 @@ struct HobActivityView: View {
     let state: HobworkActivityAttributes.ContentState
 
     var body: some View {
+        FittingActivity { fit in
+            layout(title: fit.titleLines, subtitle: fit.subtitleLines)
+        }
+    }
+
+    private func layout(title titleLines: Int, subtitle subtitleLines: Int) -> some View {
         let tint = Color(hex: state.tint) ?? .accentColor
-        VStack(alignment: .leading, spacing: 10) {
+        return VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 10) {
                 HobActivityBadge(state: state, pictureSize: 56)
                     .font(.title3)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.title)
                         .font(.headline)
-                        .lineLimit(2)
+                        .lineLimit(titleLines)
                     HobActivitySubtitle(state: state)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
-                        .lineLimit(2)
+                        .lineLimit(subtitleLines)
                 }
                 Spacer(minLength: 8)
                 VStack(alignment: .trailing, spacing: 2) {
@@ -147,8 +159,9 @@ struct HobActivityFigure: View {
     var body: some View {
         if let value = state.value {
             Text(value)
-                .lineLimit(1)
-                .minimumScaleFactor(0.6)
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+                .multilineTextAlignment(.trailing)
         } else if state.countsUp == true, let start = state.startDate {
             Text(start, style: .timer)
                 .multilineTextAlignment(.trailing)
@@ -228,22 +241,6 @@ struct HobActivityButton: View {
         } else {
             Button(intent: LiveActivityButtonIntent(id: attributes.id, second: second)) {
                 Text(button.title).frame(maxWidth: .infinity)
-            }
-        }
-    }
-}
-
-struct SwatchDots: View {
-    let colors: [String]
-    var size: CGFloat = 10
-
-    var body: some View {
-        HStack(spacing: size * 0.3) {
-            ForEach(Array(colors.prefix(8).enumerated()), id: \.offset) { _, hex in
-                Circle()
-                    .fill(Color(hex: hex) ?? .secondary)
-                    .overlay(Circle().strokeBorder(.primary.opacity(0.2), lineWidth: 0.5))
-                    .frame(width: size, height: size)
             }
         }
     }

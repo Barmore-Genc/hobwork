@@ -71,6 +71,17 @@ final class HobAppModel {
         LiveActivityEvents.send = { [weak self] event in try? await self?.api?.send(event) }
         liveActivitySystem.watch(liveActivityTokens)
         reload()
+        // After the web view has its host, so a page asked for while launching loads.
+        links.install()
+    }
+
+    /// Widgets, Live Activities and their buttons link to hob pages with `hobwork://open`.
+    private var links: HobAppLinks {
+        HobAppLinks(
+            hob: hob,
+            openPage: { [weak self] path in self?.openShortcut(path) },
+            openElsewhere: { [web] url in Task { await web.outsideLinks.open(url) } }
+        )
     }
 
     var api: HostAPI? {
@@ -150,7 +161,8 @@ final class HobAppModel {
         do {
             try await api.updatePush(grant)
             log.notice("Sent the host this app's grant")
-            await liveActivityTokens.reportStartToken()
+            // The host drops the token with a grant it replaces, so it is told again.
+            await liveActivityTokens.reportStartToken(again: true)
         } catch HostError.unauthorized {
             unauthorized()
         } catch {
@@ -161,7 +173,7 @@ final class HobAppModel {
 
     /// A tap on one of this hob's notifications or on one of its buttons.
     private func handle(_ response: Notifier.Response) async {
-        if let path = response.path { web.open(link: path) }
+        if let path = response.path { web.open(link: HobAppLinks.notificationPath(path, hob: hob)) }
         if let event = response.event { try? await api?.send(event) }
     }
 
@@ -187,7 +199,8 @@ final class HobAppModel {
         }
     }
 
-    /// A page asked for by Siri or the Shortcuts app: a path on this hob's own origin.
+    /// A page asked for by Siri, the Shortcuts app, a widget or a Live Activity: a path on
+    /// this hob's own origin.
     private func openShortcut(_ path: String) {
         guard pairing != nil, let policy = web.linkPolicy else { return }
         if let current = web.webView.url, policy.hobOrigin(of: current)?.hob == hob, let scheme = current.scheme, let host = current.host() {
@@ -201,9 +214,10 @@ final class HobAppModel {
     /// A link to this hob's origin (a tag, a QR code, a link elsewhere) goes to an open page
     /// that listens for it, or loads. Links to anything else go to whatever app owns them.
     func open(_ url: URL) {
+        if links.take(url) { return }
         guard pairing != nil, let policy = web.linkPolicy else { return }
         guard let origin = policy.hobOrigin(of: url), origin.hob == hob else {
-            UIApplication.shared.open(url)
+            Task { await web.outsideLinks.open(url) }
             return
         }
         let router = web.bridge.router

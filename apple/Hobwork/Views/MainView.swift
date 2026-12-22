@@ -5,8 +5,10 @@ struct MainView: View {
     let model: AppModel
 
     var body: some View {
+        @Bindable var model = model
         #if os(macOS)
             content
+                .signOutQuestion($model.confirmingSignOut, model: model)
                 .toolbar {
                     ToolbarItemGroup(placement: .navigation) {
                         Button("Back", systemImage: "chevron.backward") { model.web.goBack() }
@@ -27,7 +29,6 @@ struct MainView: View {
                 }
                 .navigationTitle(model.web.title ?? "Hobwork")
         #else
-            @Bindable var model = model
             TabView(selection: $model.tab) {
                 Tab("Hobs", systemImage: "square.grid.2x2", value: AppModel.Tab.hobs) {
                     NavigationStack(path: $model.hobPath) {
@@ -74,6 +75,7 @@ struct MainView: View {
             .alert(model.nfcNotice ?? "", isPresented: nfcNoticeShown) {
                 Button("OK") {}
             }
+            .signOutQuestion($model.confirmingSignOut, model: model)
         #endif
     }
 
@@ -103,6 +105,24 @@ struct MainView: View {
             Binding(get: { model.nfcNotice != nil && model.sheet == nil }, set: { if !$0 { model.nfcNotice = nil } })
         }
     #endif
+}
+
+/// The words of the Sign Out question, asked in Settings and for the web UI's Sign out.
+enum SignOutQuestion {
+    static let title = "Sign out of this host?"
+    static let action = "Sign Out"
+    static let consequence = "Removes this device from the host. To use it again, connect it again."
+}
+
+private extension View {
+    func signOutQuestion(_ shown: Binding<Bool>, model: AppModel) -> some View {
+        alert(SignOutQuestion.title, isPresented: shown) {
+            Button(SignOutQuestion.action, role: .destructive) { Task { await model.signOut() } }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(SignOutQuestion.consequence)
+        }
+    }
 }
 
 private struct ConnectionDot: View {

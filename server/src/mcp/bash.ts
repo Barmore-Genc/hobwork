@@ -38,7 +38,7 @@ export async function runBash(
   if (result === 'aborted' || timeout.aborted) {
     const reason = timeout.aborted
       ? `Command timed out after ${options.timeoutMs / 1000}s and was stopped. Pass a larger timeout_seconds for slow commands.`
-      : 'Command was cancelled.'
+      : 'Command was canceled.'
     const output =
       result === 'aborted' ? { stdout: streamed.stdout.toString(), stderr: streamed.stderr.toString() } : result
     return { text: reason + section('stdout', output.stdout) + section('stderr', output.stderr), failed: true }

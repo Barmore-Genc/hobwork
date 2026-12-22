@@ -133,7 +133,7 @@ final class NFCCapability: CapabilityHandler {
     static func callError(_ error: NFCSessionError) -> CallError {
         switch error {
         case .unavailable: CallError(code: "unsupported", message: "This device can't read NFC tags")
-        case .cancelled: CallError(code: "cancelled", message: "The NFC scan was cancelled")
+        case .cancelled: CallError(code: "cancelled", message: "The NFC scan was canceled")
         case .timeout: CallError(code: "cancelled", message: "No tag was held near the device in time")
         case .busy: CallError(code: "failed", message: "Another NFC scan is in progress")
         case .notWritable: CallError(code: "not_writable", message: "This tag can't be written")

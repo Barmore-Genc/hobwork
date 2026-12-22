@@ -7,7 +7,7 @@ import { personOf } from '../people.ts'
 import { getProject } from '../projects.ts'
 import { MAX_PAYLOAD_BYTES, PayloadTooLarge, pushSize, type PushMessage, type PushSender } from './push/relay.ts'
 import { DeviceError, type DeviceRegistry } from './registry.ts'
-import { appPush, getDevice, setAppPush, setPush, type Device, type Push } from './store.ts'
+import { appPush, getDevice, setAppPush, setPush, took, type Device, type Push } from './store.ts'
 import { hobOf } from './web-notifications.ts'
 
 export const NOTIFICATION_RETENTION_MS = 30 * 24 * 60 * 60 * 1000
@@ -259,6 +259,25 @@ export function pushPayload(id: string, project: string, content: Content, revis
   }
 }
 
+// The push for a hob's own app, which shows only that hob. A notification
+// another hob sent for it (notify, with its icon) names pages of the sender's
+// UI, so a tap opens the hob's start page, as its home screen icon does. A
+// button that opens the app names its page, since the app has no other one to
+// fall back to.
+function hobAppPush(row: NotificationRow, hob: string, mode: Mode, now: number): PushMessage {
+  const own = row.project === hob
+  const fallback = own ? (row.content.open ?? '/') : '/'
+  const content: Content = {
+    ...row.content,
+    ...(own ? {} : { open: '/' }),
+    actions: row.content.actions.map((a) => (a.foreground || a.open !== undefined ? { ...a, open: own ? (a.open ?? fallback) : '/' } : a)),
+  }
+  const payload = pushPayload(row.id, row.project, content, row.revision, mode)
+  // Grouped as the sender asked, shown as the hob whose app it is.
+  payload.hobwork.project = hob
+  return { id: row.id, kind: 'alert', payload, expiresAt: Math.floor(now / 1000) + NOTIFICATION_TTL_S }
+}
+
 function alertPush(id: string, project: string, content: Content, revision: number, mode: Mode, now: number): PushMessage {
   return {
     id,
@@ -465,6 +484,9 @@ export function hasDelivery(db: DatabaseSync, id: string, deviceId: number): boo
 // Delivery through the app's socket failed in a way that push can fix.
 const TRANSPORT_ERRORS = new Set(['not_connected', 'disconnected', 'timeout'])
 
+// How a notification reached a device, and which app took it when not the Hobwork app.
+type Took = { delivery: 'app' | 'push'; hobApp?: string; icon?: true }
+
 export type NotificationsDeps = {
   host: Host
   registry: DeviceRegistry
@@ -550,36 +572,35 @@ export function createNotifications(deps: NotificationsDeps) {
     return push && { hob, push }
   }
 
-  // True when the hob's own app took it. A grant the relay says is gone is
+  // The hob whose own app took it. A grant the relay says is gone is
   // forgotten, and the Hobwork app shows the notification instead.
-  async function toHobApp(device: Device, row: NotificationRow, mode: Mode): Promise<boolean> {
+  async function toHobApp(device: Device, row: NotificationRow, mode: Mode): Promise<string | undefined> {
     const app = hobAppOf(device, row)
-    if (!app) return false
+    if (!app) return undefined
     try {
-      await sendPush(device, app.push, alertPush(row.id, row.project, row.content, row.revision, mode, now()), () =>
-        setAppPush(host.db, device.id, app.hob, null),
-      )
-      return true
+      await sendPush(device, app.push, hobAppPush(row, app.hob, mode, now()), () => setAppPush(host.db, device.id, app.hob, null))
+      return app.hob
     } catch (err) {
       if (err instanceof DeviceError && err.code === 'too_large') throw err
       deps.projectLog(row.project, 'warn', `A notification did not reach the ${app.hob} app on ${device.name}, so it goes to the Hobwork app: ${(err as Error).message}`)
-      return false
+      return undefined
     }
   }
 
   // Over the socket when connected, by push otherwise. The delivery is
   // recorded first, so an action tapped before the app answered still counts.
-  async function deliverTo(device: Device, row: NotificationRow, mode: Mode): Promise<'app' | 'push'> {
+  async function deliverTo(device: Device, row: NotificationRow, mode: Mode): Promise<Took> {
     const previous = deliveries(host.db, row.id).find((d) => d.deviceId === device.id)
     recordDelivery(host.db, row.id, device.id, row.revision, now())
     try {
-      if (await toHobApp(device, row, mode)) return 'push'
-      if (await deps.toIcon?.(device, row, mode)) return 'push'
+      const hobApp = await toHobApp(device, row, mode)
+      if (hobApp) return { delivery: 'push', hobApp }
+      if (await deps.toIcon?.(device, row, mode)) return { delivery: 'push', icon: true }
       let socketError: DeviceError | undefined
       if (registry.connected(device.id)) {
         try {
           await registry.call(device.id, 'notifications', 'send', appNotification(row.id, row.project, row.content, row.revision, mode))
-          return 'app'
+          return { delivery: 'app' }
         } catch (err) {
           if (!(err instanceof DeviceError) || !TRANSPORT_ERRORS.has(err.code)) throw err
           socketError = err
@@ -587,7 +608,7 @@ export function createNotifications(deps: NotificationsDeps) {
       }
       const offline = socketError ? `${device.name} did not answer (${socketError.message})` : `${device.name} is not connected`
       await pushTo(device, alertPush(row.id, row.project, row.content, row.revision, mode, now()), offline)
-      return 'push'
+      return { delivery: 'push' }
     } catch (err) {
       if (previous) recordDelivery(host.db, row.id, device.id, previous.revision, now())
       else forgetDelivery(host.db, row.id, device.id)
@@ -599,7 +620,7 @@ export function createNotifications(deps: NotificationsDeps) {
     return Promise.all(
       devices.map(async (device): Promise<DeviceDelivery> => {
         try {
-          return { device: device.name, delivery: await deliverTo(device, row, mode) }
+          return { device: device.name, ...(await deliverTo(device, row, mode)) }
         } catch (err) {
           const error = err instanceof DeviceError ? err : new DeviceError('device_error', (err as Error).message)
           return { device: device.name, error: { code: error.code, message: error.message } }
@@ -697,7 +718,7 @@ export function createNotifications(deps: NotificationsDeps) {
     const parsed = parseNotification(args, now())
     const row = await store(project, parsed, { device: device.id }, [device])
     if (parsed.deliverAt !== undefined) return { id: row.key, delivery: 'scheduled' }
-    return { id: row.key, delivery: await deliverTo(device, row, 'send') }
+    return { id: row.key, ...(await deliverTo(device, row, 'send')) }
   }
 
   async function sendToPerson(project: string, person: number, args: unknown): Promise<SentPersonNotification> {
@@ -760,6 +781,8 @@ export function createNotifications(deps: NotificationsDeps) {
             'warn',
             `Scheduled notification ${JSON.stringify(due.key)} did not reach ${result.device}: ${result.error.code}: ${result.error.message}`,
           )
+        } else {
+          deps.projectLog(due.project, 'info', `Scheduled notification ${JSON.stringify(due.key)} was sent to ${result.device}${took(result)}`)
         }
       }
     }

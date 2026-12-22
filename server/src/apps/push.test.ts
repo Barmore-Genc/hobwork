@@ -130,7 +130,7 @@ test('an icon with notifications on gets them instead of the Hobwork app, and a 
   expect(shown).toHaveLength(1)
 
   const sent = await devices.notifyPerson('filament', userId, { id: 'low', title: 'Low on PLA', body: '40 g left', open: '/spool/3' })
-  expect(sent.devices).toEqual([{ device: 'phone', delivery: 'push' }])
+  expect(sent.devices).toEqual([{ device: 'phone', delivery: 'push', icon: true }])
   expect(shown[1]!.notification).toEqual({
     title: 'Low on PLA',
     body: '40 g left',

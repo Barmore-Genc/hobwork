@@ -163,7 +163,7 @@ function ConnectForm({ id, request }: { id: string; request: ConnectRequest }) {
 
       <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <Button variant="quiet" onClick={() => answer('deny')} disabled={busy !== null}>
-          {busy === 'deny' ? 'Cancelling…' : 'Cancel'}
+          {busy === 'deny' ? 'Canceling…' : 'Cancel'}
         </Button>
         <Button type="submit" variant="primary" disabled={busy !== null || (!agent && !agentName.trim()) || !accessReady(access)}>
           {busy === 'allow' ? 'Allowing…' : 'Allow access'}

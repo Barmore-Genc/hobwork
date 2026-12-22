@@ -235,7 +235,10 @@ struct HostAPI: Sendable {
     }
 
     func eventRequest(_ event: DeviceEvent) -> URLRequest {
-        request(method: "POST", path: "api/devices/events", body: event)
+        var body: [String: JSONValue] = ["capability": .string(event.capability), "name": .string(event.name), "data": event.data]
+        // A hob app's Live Activity tokens are kept apart from the Hobwork app's.
+        if let client { body["app"] = .string(client) }
+        return request(method: "POST", path: "api/devices/events", body: JSONValue.object(body))
     }
 
     /// A hob's icon as PNG, which notifications show as the sender's picture. Nil when the

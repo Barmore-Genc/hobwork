@@ -859,7 +859,7 @@ test('handlers notify devices, and a tapped notification action runs the device 
   expect(body).toEqual({ sent: { id: expect.any(String), delivery: 'app' }, devices: [['kaan-iphone', true]] })
   expect(shown).toEqual([{ id: body.sent.id, project: 'filament', title: 'Spool low', actions: [{ id: 'order', title: 'Order' }] }])
   expect(queryLogs(host, { project: 'filament', invocationId: outcome.invocationId, limit: 10 }).map((l) => l.message)).toContain(
-    'Device kaan-iphone: sent notification "Spool low" (to the app)',
+    'Device kaan-iphone: sent notification "Spool low" (to the Hobwork app)',
   )
 
   await devices.handleEvent(device.id, { capability: 'notifications', name: 'action', data: { id: body.sent.id, action: 'order' } })

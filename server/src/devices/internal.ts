@@ -3,6 +3,7 @@ import type { LiveActivityDelivery } from '../../../packages/sdk/src/live-activi
 import type { DeviceRequest, DeviceResponse } from '../../../packages/sdk/src/runner/protocol.ts'
 import type { Devices } from './devices.ts'
 import { DeviceError } from './registry.ts'
+import { took } from './store.ts'
 
 // Deployed handlers use devices. Workspaces and branch previews run work in
 // progress, and a test that notifies someone's phone has real effects, so
@@ -30,7 +31,6 @@ const STATUS_BY_CODE: Record<string, number> = {
   push_failed: 502,
 }
 
-const HOW = { app: ' (to the app)', push: ' (by push)', scheduled: '' }
 
 // What a command log line says about how it went.
 function describe(value: unknown): string {
@@ -92,7 +92,7 @@ export async function devicesResponse(
     options.log?.({
       invocation,
       level: 'info',
-      message: `Device ${request.device}: ${sent.delivery === 'scheduled' ? 'scheduled' : 'sent'} notification ${JSON.stringify(title)}${HOW[sent.delivery]}`,
+      message: `Device ${request.device}: ${sent.delivery === 'scheduled' ? 'scheduled' : 'sent'} notification ${JSON.stringify(title)}${took(sent)}`,
     })
     return answer({ ok: true, result: sent })
   } catch (err) {
@@ -113,7 +113,7 @@ function targetOf(request: { device?: unknown; person?: unknown }): string {
 }
 
 function liveDeliveries(results: LiveActivityDelivery[]): string {
-  return results.map((r) => ('error' in r ? `${r.device}: ${r.error.code}` : `${r.device} (${r.delivery})`)).join(', ')
+  return results.map((r) => ('error' in r ? `${r.device}: ${r.error.code}` : `${r.device}${took(r)}`)).join(', ')
 }
 
 function checkTarget(request: { device?: unknown; person?: unknown }) {
@@ -181,7 +181,7 @@ async function reloadResponse(
 type NotificationRequest = Extract<DeviceRequest, { action: 'notify' | 'updateNotification' | 'withdrawNotification' }>
 
 function deliveries(results: DeviceDelivery[]): string {
-  return results.map((r) => ('error' in r ? `${r.device}: ${r.error.code}` : `${r.device}${HOW[r.delivery]}`)).join(', ')
+  return results.map((r) => ('error' in r ? `${r.device}: ${r.error.code}` : `${r.device}${took(r)}`)).join(', ')
 }
 
 async function notificationResponse(

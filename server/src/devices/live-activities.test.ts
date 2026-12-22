@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import type { Caller } from '../../../packages/sdk/src/people.ts'
 import { setTags } from '../project-list.ts'
 import { createProject } from '../projects.ts'
+import { queryLogs } from '../runtime/logs.ts'
 import { createTestHost } from '../test-host.ts'
 import { signedIn, startTestApp } from '../test-web.ts'
 import { createDevices, type Devices } from './devices.ts'
@@ -11,7 +12,7 @@ import { devicesResponse } from './internal.ts'
 import { PUSH_INTERVAL_MS, RESTART_AFTER_MS } from './live-activities.ts'
 import { createRelayPush, liveActivitySize } from './push/relay.ts'
 import type { HostMessage } from './registry.ts'
-import { createPairingCode, exchangePairingCode, getDevice, markDeviceActive, recordHello, type Device, setPush } from './store.ts'
+import { createPairingCode, exchangePairingCode, getDevice, appPush, markDeviceActive, recordHello, type Device, setAppPush, setPush } from './store.ts'
 import { pairDevice, pkce } from './test-devices.ts'
 import { startFakeRelay, testPushKeys } from './test-relay.ts'
 
@@ -595,4 +596,123 @@ test('hob list: every hob in web order with its star and tags; PUT starred moves
   expect((await list()).map((h) => h[0])).toEqual(['filament', 'bare'])
   expect(() => devices.surfaces.star('nothing', true)).toThrow(/no hob/)
   void phone
+})
+
+// A hob's own app
+
+// The Filament app on the phone: its grant, and the start token it reports as itself.
+async function hobApp(device: Device, startToken: string | null = `start-app-${device.name}`) {
+  setAppPush(host.db, device.id, 'filament', relay.appPush(`grant-app-${device.name}`))
+  if (startToken) await devices.handleEvent(device.id, { capability: 'liveActivities', name: 'startToken', data: { token: startToken }, app: 'filament' })
+}
+
+function reportFromApp(device: Device, data: Record<string, unknown>) {
+  return devices.handleEvent(device.id, { capability: 'liveActivities', name: 'state', data, app: 'filament' })
+}
+
+const appPushes = (name: string) => pushes(`app-${name}`)
+const sent = (list: ReturnType<typeof pushes>) => list.map((p) => [p.body.event, p.body.activity])
+
+test("a hob app's start token is its own, and leaves the Hobwork app's alone", async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  expect(getDevice(host.db, phone.id)!.liveActivityStartToken).toBe('start-kaan-iphone')
+})
+
+test("a hob's card starts in its own app, also while the Hobwork app is connected", async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+  expect(app.calls).toEqual([])
+  expect(sent(appPushes('kaan-iphone'))).toEqual([['start', 'start-app-kaan-iphone']])
+  expect(pushes('kaan-iphone')).toEqual([])
+})
+
+test("updates and ends go to the app that runs the card, with that app's grant", async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  const id = (appPushes('kaan-iphone')[0]?.plaintext.hobwork.liveActivity as { id: string } | undefined)?.id
+  await reportFromApp(phone, { id, activity: 'ak-app', state: 'active', token: 'update-app' })
+  // A report from the Hobwork app about a card it does not run changes nothing.
+  await report(phone, { id, activity: 'ak-app', state: 'dismissed' })
+
+  clock += PUSH_INTERVAL_MS
+  const updated = await devices.liveActivities.update('filament', 'dryer', { subtitle: 'x' }, 'all')
+  expect(updated.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+  const ended = await devices.liveActivities.end('filament', 'dryer', undefined, 'all')
+  expect(ended.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+  expect(sent(appPushes('kaan-iphone')).slice(1)).toEqual([['update', 'update-app'], ['end', 'update-app']])
+  expect(app.calls).toEqual([])
+  expect(pushes('kaan-iphone')).toEqual([])
+})
+
+test('when the hob app cannot start the card, the Hobwork app does, and the log says why', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  relay.answer((r) => (r.path.includes('grant-app-') ? { status: 410, body: { error: 'activity_gone', message: 'The token is gone' } } : { status: 200 }))
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push' }])
+  expect(sent(pushes('kaan-iphone'))).toEqual([['start', 'start-kaan-iphone']])
+  expect(queryLogs(host, { project: 'filament', limit: 10 }).map((l) => l.message).join('\n')).toMatch(/Filament app on kaan-iphone.*Hobwork app.*activity_gone/)
+})
+
+test('a card already running in the Hobwork app stays there', async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  await hobApp(phone)
+
+  const again = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { ...dryer, subtitle: 'x' })
+  expect(again.devices).toEqual([{ device: 'kaan-iphone', delivery: 'app' }])
+  expect(app.calls.map((c) => c.method)).toEqual(['start', 'update'])
+  expect(appPushes('kaan-iphone')).toEqual([])
+})
+
+test("a hob app's card restarts in the hob app before the 8 hour limit", async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  const id = (appPushes('kaan-iphone')[0]?.plaintext.hobwork.liveActivity as { id: string } | undefined)?.id
+  await reportFromApp(phone, { id, activity: 'ak-app', state: 'active', token: 'update-app' })
+
+  clock += RESTART_AFTER_MS
+  await devices.liveActivities.tick()
+  expect(sent(appPushes('kaan-iphone')).slice(1)).toEqual([['start', 'start-app-kaan-iphone'], ['end', 'update-app']])
+  expect(pushes('kaan-iphone')).toEqual([])
+})
+
+test('a page in a hob app starts the card there, ending the one the Hobwork app showed', async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  setAppPush(host.db, phone.id, 'filament', null)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  await hobApp(phone)
+
+  devices.liveActivities.startHere('filament', getDevice(host.db, phone.id)!, dryer, 'filament')
+  await new Promise((r) => setTimeout(r, 20))
+  expect(app.calls.map((c) => c.method)).toEqual(['start', 'end'])
+  const updated = await devices.liveActivities.update('filament', 'dryer', { subtitle: 'x' }, 'all')
+  // Waits for the hob app's update token, and does not go to the Hobwork app.
+  expect(updated.devices).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+  expect(app.calls.map((c) => c.method)).toEqual(['start', 'end'])
+})
+
+test("a hob app's token goes with its grant", async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  // The same grant again, as on every launch, keeps it.
+  setAppPush(host.db, phone.id, 'filament', appPush(host.db, phone.id, 'filament')!)
+  expect((await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)).devices).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+
+  setAppPush(host.db, phone.id, 'filament', relay.appPush('grant-app2-kaan-iphone'))
+  const next = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { ...dryer, id: 'oven' })
+  expect(next.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push' }])
+  expect(pushes('app2-kaan-iphone')).toEqual([])
 })

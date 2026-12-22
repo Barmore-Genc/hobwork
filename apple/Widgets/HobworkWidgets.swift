@@ -29,7 +29,7 @@ struct AlarmLiveActivity: Widget {
                         if let subtitle = context.attributes.metadata?.subtitle {
                             Text(subtitle)
                                 .font(.subheadline)
-                                .lineLimit(1)
+                                .lineLimit(2)
                         }
                         AlarmStatusText(state: context.state)
                             .font(.subheadline)
@@ -47,7 +47,7 @@ struct AlarmLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.leading) {
                     Text(context.attributes.metadata?.title ?? "Hobwork")
                         .font(.headline)
-                        .lineLimit(1)
+                        .lineLimit(2)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     AlarmCountdown(state: context.state)

@@ -99,11 +99,15 @@ export type SentNotification = {
   // app: over the app's live connection. push: through Apple's push service.
   // scheduled: held until deliverAt.
   delivery: 'app' | 'push' | 'scheduled'
+  // The hob whose own app took it, or its home screen icon. Both are left out
+  // for the Hobwork app.
+  hobApp?: string
+  icon?: true
 }
 
 // How it went on one device.
 export type DeviceDelivery =
-  | { device: string; delivery: 'app' | 'push' }
+  | { device: string; delivery: 'app' | 'push'; hobApp?: string; icon?: true }
   | { device: string; error: { code: string; message: string } }
 
 export interface Notifications {

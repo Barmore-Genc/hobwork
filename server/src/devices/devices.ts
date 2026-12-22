@@ -42,6 +42,8 @@ import {
   findDeviceByName,
   getCommand,
   getDevice,
+  hobApps,
+  isClientName,
   listDevices,
   newNfcTagId,
   nfcTagProject,
@@ -76,7 +78,8 @@ const HANDOFF_METHODS = new Set(['nfc.write', 'nfc.read'])
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const UID = /^[0-9a-f]{2,64}$/
 
-export type AppEvent = { capability: unknown; name: unknown; data?: unknown }
+// app: the hob whose own app sent it, left out for the Hobwork app and older builds.
+export type AppEvent = { capability: unknown; name: unknown; data?: unknown; app?: unknown }
 
 export type DeviceSummary = DeviceInfo & {
   id: number
@@ -86,6 +89,8 @@ export type DeviceSummary = DeviceInfo & {
   // False once the owner was taken off HOBWORK_ALLOWED_USERS. Projects no
   // longer see or reach the device.
   ownerAllowed: boolean
+  // The hobs whose own apps on it get their notifications and Live Activities.
+  hobApps: string[]
 }
 
 export const BACKGROUND_WAIT_MS = 30_000
@@ -330,6 +335,7 @@ export function createDevices(options: {
       push: Boolean(relay) && device.push !== null,
       createdAt: device.createdAt,
       ownerAllowed: ownerAllowed(device),
+      hobApps: hobApps(host.db, device.id),
     }
   }
 
@@ -735,10 +741,11 @@ export function createDevices(options: {
     if (!reachable(device)) return
     const data = event.data
     const pair = `${String(event.capability)}/${String(event.name)}`
+    const app = isClientName(event.app) ? event.app : undefined
     if (pair === 'notifications/action') return notificationAction(device, data)
     if (pair === 'nfc/scanned') return nfcEvent(device.name, data)
-    if (pair === 'liveActivities/state') return liveActivities.stateEvent(device, data)
-    if (pair === 'liveActivities/startToken') return liveActivities.startTokenEvent(device, data)
+    if (pair === 'liveActivities/state') return liveActivities.stateEvent(device, data, app)
+    if (pair === 'liveActivities/startToken') return liveActivities.startTokenEvent(device, data, app)
     if (pair === 'liveActivities/action') return liveActivities.actionEvent(device, data)
     if (event.capability === 'alarms' && ALARM_EVENTS.includes(event.name as string)) return alarmEvent(device.name, event.name as string, data)
     if (pair === 'focus/changed') {

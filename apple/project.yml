@@ -305,6 +305,7 @@ targets:
       - path: Hobwork/Shared/HobAppWidgetData.swift
       - path: Hobwork/Shared/AppGroup.swift
       - path: Hobwork/Shared/SharedFile.swift
+      - path: Hobwork/Shared/WidgetLines.swift
       # The hob's Live Activity: the same view as in the Hobwork app, and its buttons.
       - path: Widgets/HobLiveActivity.swift
       - path: Widgets/Assets.xcassets
@@ -394,6 +395,7 @@ targets:
       - path: Hobwork/Shared/Encoding.swift
       - path: Hobwork/Shared/JSONValue.swift
       - path: Hobwork/Shared/SharedFile.swift
+      - path: Hobwork/Shared/WidgetLines.swift
       - path: Hobwork/Shared/Time.swift
       - path: Hobwork/Shared/Host/HostAPI.swift
       - path: Hobwork/Shared/Host/HostProbe.swift

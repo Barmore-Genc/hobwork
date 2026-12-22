@@ -20,6 +20,10 @@ final class AppModel {
     private(set) var capabilities = CapabilityStatus()
     /// Shown on the pairing screen, for example after the host removed this device.
     var notice: String?
+    /// The app's Sign Out question, asked for the web UI's Sign out.
+    var confirmingSignOut = false
+    /// Asks the host to forget this device. Tests replace it.
+    @ObservationIgnored var removeFromHost: (HostAPI) async throws -> Void = { try await $0.removeDevice() }
     #if os(iOS)
         /// Shown over the web view after scanning a tag or opening a tag link.
         var nfcNotice: String?
@@ -108,6 +112,10 @@ final class AppModel {
         EventSender.model = self
         registerBridge()
         watchNetwork()
+        web.onWebSignOut = { [weak self] in self?.confirmingSignOut = true }
+        #if os(iOS)
+            activityWeb.onWebSignOut = { [weak self] in self?.confirmingSignOut = true }
+        #endif
         #if os(iOS)
             web.hidesWebHeader = true
             activityWeb.hidesWebHeader = true
@@ -222,10 +230,21 @@ final class AppModel {
         activate(Pairing(host: host, credentials: exchange.credentials))
     }
 
+    static let stillListedNotice = "This device is still listed on your host. Remove it there."
+
     /// Removes the device from the host and forgets the host: the device token, the web
     /// view's session and queued events. Local state goes even when the host can't be reached.
     func signOut(notice: String? = nil) async {
-        if notice == nil { try? await api?.removeDevice() }
+        var stillListed = false
+        if notice == nil, let api {
+            do {
+                try await removeFromHost(api)
+            } catch HostError.unauthorized, HostError.failed(status: 404, _) {
+                // The host no longer has it.
+            } catch {
+                stillListed = true
+            }
+        }
         connection?.stop()
         connection = nil
         if let host = pairing?.host { push.forget(host: host) }
@@ -236,7 +255,7 @@ final class AppModel {
             homeKitCommands.removeAll()
         #endif
         pairing = nil
-        self.notice = notice
+        self.notice = stillListed ? Self.stillListedNotice : notice
         #if os(iOS)
             hobs.clear()
             keys.clear()

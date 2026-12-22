@@ -75,7 +75,7 @@ final class ShareBridge: BridgeCapability {
                     } else if completed {
                         continuation.resume(returning: activity?.rawValue)
                     } else {
-                        continuation.resume(throwing: BridgeError.cancelled("Sharing was cancelled"))
+                        continuation.resume(throwing: BridgeError.cancelled("Sharing was canceled"))
                     }
                 }
                 parent.present(sheet, animated: true)
@@ -91,7 +91,7 @@ final class ShareBridge: BridgeCapability {
                 chooser.continuation = continuation
                 picker.show(relativeTo: CGRect(x: view.bounds.midX, y: view.bounds.minY, width: 1, height: 1), of: view, preferredEdge: .minY)
             }
-            guard let service else { throw BridgeError.cancelled("Sharing was cancelled") }
+            guard let service else { throw BridgeError.cancelled("Sharing was canceled") }
             return service
         }
 

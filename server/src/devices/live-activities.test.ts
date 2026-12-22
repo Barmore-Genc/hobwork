@@ -28,12 +28,15 @@ let routed: Routed[]
 let userId: number
 let declarations: Record<string, Declarations>
 let answers: (request: { method: string; path: string; body?: unknown }) => RouteAnswer
+// How the host reaches the relay, so a test can lose the answer to a push.
+let relayFetch: typeof fetch
 
 const ENDS = '2026-10-09T14:00:00.000Z'
 
 beforeEach(async () => {
   host = createTestHost()
   keys = testPushKeys()
+  relayFetch = fetch
   relay = await startFakeRelay(keys)
   clock = Date.parse('2026-10-09T10:00:00Z')
   routed = []
@@ -43,7 +46,7 @@ beforeEach(async () => {
   const now = () => clock
   devices = createDevices({
     host,
-    relay: createRelayPush({ url: relay.url, keys, now }),
+    relay: createRelayPush({ url: relay.url, keys, now, fetch: (...args) => relayFetch(...args) }),
     now,
     triggers: async () => ({}),
     invokeRoute: async (project, request, caller) => {
@@ -660,6 +663,146 @@ test('when the hob app cannot start the card, the Hobwork app does, and the log 
   expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push' }])
   expect(sent(pushes('kaan-iphone'))).toEqual([['start', 'start-kaan-iphone']])
   expect(queryLogs(host, { project: 'filament', limit: 10 }).map((l) => l.message).join('\n')).toMatch(/Filament app on kaan-iphone.*Hobwork app.*activity_gone/)
+})
+
+// The relay takes the push, and its answer is lost on the way back.
+function loseHobAppAnswers() {
+  relayFetch = async (input, init) => {
+    const res = await fetch(input, init)
+    if (String(input).includes('grant-app-')) throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+    return res
+  }
+}
+
+const logged = () => queryLogs(host, { project: 'filament', limit: 20 }).map((l) => l.message).join('\n')
+
+test('a hob app push with no answer in time sends nothing to the Hobwork app, so there are never two cards', async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  loseHobAppAnswers()
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', error: { code: 'push_failed', message: expect.stringContaining('timeout') } }])
+  expect(sent(appPushes('kaan-iphone'))).toEqual([['start', 'start-app-kaan-iphone']])
+  expect(pushes('kaan-iphone')).toEqual([])
+  expect(app.calls).toEqual([])
+
+  // The card may be there, so it is still starting: asking again waits for its token.
+  relayFetch = fetch
+  const again = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(again.devices).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+  expect(relay.received).toHaveLength(1)
+
+  // It did arrive, and the hob can still end it.
+  const id = (appPushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { id: string }).id
+  await reportFromApp(phone, { id, activity: 'ak-app', state: 'active', token: 'update-app' })
+  await devices.liveActivities.end('filament', 'dryer', undefined, 'all')
+  // Asking again saved the content anew, so the token's report sends it first.
+  expect(sent(appPushes('kaan-iphone')).slice(1)).toEqual([['update', 'update-app'], ['end', 'update-app']])
+})
+
+test.each([
+  ['says it does not know what Apple did', { error: 'push_failed', message: 'APNs did not take the push: connection closed', apnsStatus: null }],
+  ['is a proxy in front of the relay', undefined],
+])('a 502 that %s does not fall back to the Hobwork app', async (_, body) => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  relay.answer(() => ({ status: 502, body }))
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', error: { code: 'push_failed', message: expect.any(String) } }])
+  expect(app.calls).toEqual([])
+  expect(relay.received).toHaveLength(1)
+  expect((await devices.liveActivities.update('filament', 'dryer', { subtitle: 'x' }, 'all')).devices).toEqual([
+    { device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' },
+  ])
+})
+
+test('a refusal from Apple falls back to the Hobwork app', async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  relay.answer(() => ({ status: 502, body: { error: 'push_failed', message: 'APNs did not take the push: TooManyRequests', apnsStatus: 429 } }))
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'app' }])
+  expect(app.calls.map((c) => c.method)).toEqual(['start'])
+})
+
+test('a relay that was never reached falls back to the Hobwork app', async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  relayFetch = async () => {
+    throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) })
+  }
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'app' }])
+  expect(app.calls.map((c) => c.method)).toEqual(['start'])
+})
+
+test('a start by the Hobwork app with no answer in time is still starting, and is not sent twice', async () => {
+  pair('kaan-iphone')
+  relayFetch = async (input, init) => {
+    await fetch(input, init)
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+  }
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', error: { code: 'push_failed', message: expect.stringContaining('timeout') } }])
+  const again = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(again.devices).toEqual([{ device: 'kaan-iphone', delivery: 'queued' }])
+  expect(relay.received).toHaveLength(1)
+})
+
+test('a restart before the 8 hour limit with no answer in time sends nothing else', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  const id = (appPushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { id: string }).id
+  await reportFromApp(phone, { id, activity: 'ak-app', state: 'active', token: 'update-app' })
+  loseHobAppAnswers()
+
+  clock += RESTART_AFTER_MS
+  await devices.liveActivities.tick()
+  await devices.liveActivities.tick()
+  expect(sent(appPushes('kaan-iphone')).slice(1)).toEqual([['start', 'start-app-kaan-iphone']])
+  expect(pushes('kaan-iphone')).toEqual([])
+})
+
+async function startFromHandler(): Promise<string[]> {
+  const lines: string[] = []
+  const body = JSON.stringify({ action: 'liveActivity', op: 'start', device: 'kaan-iphone', args: dryer })
+  await devicesResponse(body, { devices, project: 'filament', access: 'full', log: (entry) => lines.push(`${entry.level} ${entry.message}`) })
+  return lines
+}
+
+test("the warning for a card that did not start says why, in the relay's words", async () => {
+  pair('kaan-iphone')
+  relay.answer(() => ({ status: 502, body: { error: 'push_failed', message: 'APNs did not take the push: TooManyProviderTokenUpdates', apnsStatus: 429 } }))
+  expect(await startFromHandler()).toEqual([expect.stringMatching(/^warn Starting Live Activity "dryer" on kaan-iphone: kaan-iphone: push_failed \(.*TooManyProviderTokenUpdates\)$/)])
+})
+
+test('the warning for a device that cannot be reached says why', async () => {
+  pair('kaan-iphone', { startToken: null })
+  expect(await startFromHandler()).toEqual([expect.stringMatching(/kaan-iphone: unreachable \(.*Opening the Hobwork app on it once fixes that\)$/)])
+})
+
+// The relay words an unreachable Apple with the address it asked, which ends in the device's token.
+test('no token or grant reaches the log or the hob in what the relay says', async () => {
+  pair('kaan-iphone')
+  const token = '80f1a9c3'.repeat(8)
+  const grant = 'R3JhbnQtZm9yLXRoZS1hcHA1'
+  const message = `APNs did not take the push: error sending request for url (https://api.push.apple.com/3/device/${token}) for ${token} and ${grant}`
+  relay.answer(() => ({ status: 502, body: { error: 'push_failed', message, apnsStatus: null } }))
+  const lines = (await startFromHandler()).join('\n') + logged()
+  expect(lines).toContain('error sending request for url')
+  expect(lines).not.toContain(token.slice(0, 16))
+  expect(lines).not.toContain(grant)
+  expect(lines).not.toContain('https://')
 })
 
 test('a card already running in the Hobwork app stays there', async () => {

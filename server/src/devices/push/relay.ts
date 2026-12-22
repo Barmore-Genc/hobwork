@@ -30,7 +30,8 @@ export type PushResult =
   | { ok: true }
   // gone: the grant no longer works and should be forgotten. activityGone: the
   // Live Activity token no longer works; the grant still does.
-  | { ok: false; status: number; reason: string; gone: boolean; activityGone?: boolean }
+  // unknown: it is not known whether Apple took the push.
+  | { ok: false; status: number; reason: string; gone: boolean; activityGone?: boolean; unknown?: boolean }
 
 export type LiveActivityEvent = 'start' | 'update' | 'end'
 
@@ -60,6 +61,20 @@ export class PayloadTooLarge extends Error {
     super(`The push is ${size} bytes, and Apple allows ${MAX_PAYLOAD_BYTES}`)
     this.name = 'PayloadTooLarge'
   }
+}
+
+// The request may have reached the relay, so the push may be on its way.
+export class PushMayHaveArrived extends Error {}
+
+// The connection was never made, so nothing was sent.
+const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])
+
+// The relay's words go into logs and to hobs. Its error for an Apple it could not
+// reach names the address it asked, which ends in the device's token, so addresses
+// and anything that looks like a token or a grant are left out. Apple's reasons,
+// such as TooManyProviderTokenUpdates, have no digits.
+function withoutSecrets(text: string): string {
+  return text.replace(/\bhttps?:\/\/[^\s)]+/gi, '(address)').replace(/(?=[\w+/=-]*\d)[\w+/=-]{16,}|[\w+/=-]{32,}/g, '(hidden)')
 }
 
 // What the app gets at pairing and after every hello.
@@ -170,7 +185,7 @@ export function createRelayPush(options: {
     const timestamp = String(Math.floor(sentAt / 1000))
     const nonce = randomBytes(18).toString('base64url')
     const signature = sign(null, Buffer.from(signedMessage(timestamp, nonce, 'POST', endpoint.pathname, body)), keys.signing)
-    const res = await doFetch(endpoint, {
+    const request: RequestInit = {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
@@ -180,17 +195,37 @@ export function createRelayPush(options: {
       },
       body,
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
+    }
+    let res: Response
+    try {
+      res = await doFetch(endpoint, request)
+    } catch (err) {
+      const code = (err as { cause?: { code?: string } }).cause?.code
+      if (code !== undefined && NOT_SENT.has(code)) throw err
+      throw new PushMayHaveArrived(withoutSecrets((err as Error).message), { cause: err })
+    }
     if (res.ok) {
       await res.body?.cancel()
       return { ok: true }
     }
-    const { error, message: text } = relayError(await res.json().catch(() => undefined))
+    const answer: unknown = await res.json().catch(() => undefined)
+    const { error, message: text } = relayError(answer)
     if (error === 'too_large') throw new PayloadTooLarge(size)
     // An unknown or expired grant is as dead as a gone token: the app makes a new one.
     const gone = error === 'gone' || error === 'expired' || error === 'unknown_grant'
     const activityGone = error === 'activity_gone' || error === 'unknown_activity'
-    return { ok: false, status: res.status, reason: `${error}: ${text}`, gone, ...(activityGone ? { activityGone } : {}) }
+    // A 4xx is a refusal, and so is a 502 that carries Apple's status. Any other
+    // server error can come after the push went to Apple.
+    const appleStatus = (answer as { apnsStatus?: unknown } | undefined)?.apnsStatus
+    const unknown = res.status === 408 || (res.status >= 500 && typeof appleStatus !== 'number')
+    return {
+      ok: false,
+      status: res.status,
+      reason: withoutSecrets(`${error}: ${text}`),
+      gone,
+      ...(activityGone ? { activityGone } : {}),
+      ...(unknown ? { unknown } : {}),
+    }
   }
 
   function usable(target: PushTarget): PushResult | undefined {

@@ -5,7 +5,7 @@ import type { Caller } from '../../../packages/sdk/src/people.ts'
 import type { Host } from '../host.ts'
 import { personOf } from '../people.ts'
 import { getProject } from '../projects.ts'
-import { liveActivitySize, MAX_PAYLOAD_BYTES, PayloadTooLarge, type LiveActivityEvent, type PushSender } from './push/relay.ts'
+import { liveActivitySize, MAX_PAYLOAD_BYTES, PayloadTooLarge, PushMayHaveArrived, type LiveActivityEvent, type PushSender } from './push/relay.ts'
 import { DeviceError, type DeviceRegistry } from './registry.ts'
 import { appPush, appStartToken, getDevice, hobAppName as appName, hobApps, setAppPush, setAppStartToken, setLiveActivityStartToken, type Device, type Push } from './store.ts'
 
@@ -445,6 +445,9 @@ const LIVE: DeviceRowState[] = ['starting', 'active']
 
 // Sending
 
+// A push that may have arrived. Sending the card another way could show it twice.
+class MayHaveArrived extends DeviceError {}
+
 // How a card reached a device, and the hob app when it was not the Hobwork app.
 type Sent = { delivery: 'app' | 'push' | 'queued'; app?: string }
 
@@ -591,9 +594,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       })
     } catch (err) {
       if (err instanceof PayloadTooLarge) throw new DeviceError('too_large', err.message)
+      if (err instanceof PushMayHaveArrived) throw new MayHaveArrived('push_failed', `No answer from the push relay for ${who}, so the push may or may not have arrived: ${err.message}`)
       throw new DeviceError('push_failed', `Could not reach the push relay for ${who}: ${(err as Error).message}`)
     }
     if (result.ok) return
+    if (result.unknown) throw new MayHaveArrived('push_failed', `The Live Activity push for ${who} may or may not have arrived: ${result.reason}`)
     if (result.gone) {
       if (app === null) {
         db.prepare('UPDATE devices SET push_grant = NULL, push_key = NULL WHERE id = ?').run(device.id)
@@ -644,7 +649,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
           await startByPush(device, row, app, hobApp.token, state)
           return { delivery: 'push', app }
         } catch (err) {
-          if (!hobwork(device) || (err instanceof DeviceError && err.code === 'too_large')) throw err
+          if (!hobwork(device) || err instanceof MayHaveArrived || (err instanceof DeviceError && err.code === 'too_large')) throw err
           deps.projectLog(
             row.project,
             'warn',
@@ -667,6 +672,9 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       await startByPush(device, row, null, startToken, state)
       return { delivery: 'push' }
     } catch (err) {
+      // A card that may be there stays 'starting', so it is not sent again, and
+      // the app's report of its token makes it active.
+      if (err instanceof MayHaveArrived) throw err
       if (previous) restoreRow(db, previous)
       else forgetDeviceRow(db, row.id, device.id)
       throw err
@@ -948,6 +956,10 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       try {
         started = await startOn(device, row, current.app)
       } catch (err) {
+        if (err instanceof MayHaveArrived) {
+          deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit: ${err.message}. Nothing else is sent, so there are not two cards`)
+          return
+        }
         deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit failed: ${(err as Error).message}. It shows "Still running" instead`)
       }
       if (started) {

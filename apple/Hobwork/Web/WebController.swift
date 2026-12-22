@@ -5,7 +5,10 @@
     import UIKit
 #endif
 import Observation
+import os
 import WebKit
+
+private let log = Logger(subsystem: "dev.bgenc.hobwork", category: "web")
 
 /// Owns the web view that shows the Hobwork web UI and project apps, and keeps it
 /// signed in with one-time web session URLs from the host.
@@ -16,6 +19,30 @@ final class WebController: NSObject {
     /// Whether a page has finished loading since `configure`, for a loading screen until then.
     private(set) var hasLoaded = false
     private(set) var canGoBack = false
+    /// The page on screen finished loading and drew nothing.
+    private(set) var isBlank = false
+    /// How long a page has to draw after it finished loading, before it counts as blank.
+    @ObservationIgnored var blankCheckDelay: Duration = .seconds(4)
+    /// How many times a page has been looked at.
+    @ObservationIgnored private(set) var blankLooks = 0
+    /// A page that has drawn is not checked again.
+    @ObservationIgnored private var hasDrawn = false
+    /// Which page is on screen, so an answer about an earlier one is dropped.
+    @ObservationIgnored private var page = 0
+    @ObservationIgnored private var blankCheck: Task<Void, Never>?
+    /// The page that just loaded still has its time to draw.
+    @ObservationIgnored private var givingTimeToDraw = false
+    /// Reloads nobody asked for since a page last drew.
+    @ObservationIgnored private var automaticReloads = 0
+    /// A look was put off until the web view is on screen.
+    @ObservationIgnored private var waitingForScreen = false
+    /// The empty page `reset` loads.
+    @ObservationIgnored private var emptyPage: WKNavigation?
+
+    /// A page that stays blank, or ends the web process, would otherwise reload forever.
+    private static let automaticReloadLimit = 2
+    /// The longest wait between two looks at a page that stays blank.
+    private static let longestWait: Duration = .seconds(30)
     private(set) var title: String?
     /// The page on screen, for the title and menu of the native frame around a hob.
     private(set) var currentURL: URL?
@@ -75,7 +102,8 @@ final class WebController: NSObject {
         #endif
         let gatekeeper = BridgeGatekeeper(store: DefaultsPermissionStore(), prompter: AlertPrompter())
         bridge = NativeBridge(controller: configuration.userContentController, gatekeeper: gatekeeper)
-        webView = WKWebView(frame: .zero, configuration: configuration)
+        let pageView = PageWebView(frame: .zero, configuration: configuration)
+        webView = pageView
         webView.allowsBackForwardNavigationGestures = true
         webView.allowsLinkPreview = false
         #if os(iOS)
@@ -84,6 +112,7 @@ final class WebController: NSObject {
             webView.scrollView.bouncesZoom = false
         #endif
         super.init()
+        pageView.onShown = { [weak self] in self?.shown() }
         #if os(iOS)
             NotificationCenter.default.addObserver(
                 self,
@@ -151,6 +180,9 @@ final class WebController: NSObject {
         self.onUnauthorized = onUnauthorized
         self.home = home
         signInAttempts = 0
+        automaticReloads = 0
+        hasLoaded = false
+        forgetPage()
         startOpening(home)
     }
 
@@ -295,12 +327,148 @@ final class WebController: NSObject {
 
     func refresh() {
         signInAttempts = 0
-        if loadError != nil || webView.url == nil {
+        if loadError != nil || webView.url == nil || webView.url?.absoluteString == "about:blank" {
             startOpening(currentPath ?? home)
+        } else if isBlank {
+            // What the page is missing may be what is cached.
+            webView.reloadFromOrigin()
         } else {
             webView.reload()
         }
     }
+
+    /// For Try Again over a blank page. One that has drawn since the last look is uncovered
+    /// as it is, so nothing on it is lost.
+    func tryAgain() async {
+        await checkDrawn()
+        if hasDrawn { return }
+        refresh()
+    }
+
+    /// For the app coming to the front: a page that is still blank is asked for again.
+    func retryIfBlank() async {
+        guard !givingTimeToDraw else { return }
+        await checkDrawn()
+        guard isBlank, !webView.isLoading, automaticReloads < Self.automaticReloadLimit else { return }
+        automaticReloads += 1
+        refresh()
+    }
+
+    private func forgetPage() {
+        blankCheck?.cancel()
+        page += 1
+        hasDrawn = false
+        givingTimeToDraw = false
+        waitingForScreen = false
+        isBlank = false
+    }
+
+    /// A web view that is not on screen has no size to draw in.
+    private var isOnScreen: Bool { webView.window != nil && !webView.bounds.isEmpty }
+
+    private func shown() {
+        guard waitingForScreen, isOnScreen else { return }
+        waitingForScreen = false
+        scheduleBlankCheck()
+    }
+
+    /// Looks once the page has had time to draw, and while it is blank keeps looking, less
+    /// and less often, so a page that draws late is uncovered.
+    private func scheduleBlankCheck() {
+        blankCheck?.cancel()
+        guard !hasDrawn else { return }
+        givingTimeToDraw = !isBlank
+        blankCheck = Task { [weak self] in
+            var pause: Duration?
+            var again = true
+            while again {
+                guard let (blank, delay) = self.map({ ($0.isBlank, $0.blankCheckDelay) }) else { return }
+                let wait = blank ? pause.map { min($0 * 2, Self.longestWait) } ?? min(delay, .seconds(1)) : delay
+                pause = blank ? wait : nil
+                try? await Task.sleep(for: wait)
+                if Task.isCancelled { return }
+                again = await self?.checkDrawn() ?? false
+            }
+        }
+    }
+
+    /// Sets `isBlank` from what the page shows. True when it is worth looking again.
+    @discardableResult
+    private func checkDrawn() async -> Bool {
+        givingTimeToDraw = false
+        blankLooks += 1
+        guard hasLoaded, !hasDrawn, loadError == nil, !webView.isLoading else { return isBlank }
+        guard isOnScreen else {
+            waitingForScreen = true
+            return false
+        }
+        let asked = page
+        let drawn = try? await webView.callAsyncJavaScript(Self.drawnScript, contentWorld: .defaultClient) as? Bool
+        guard asked == page else { return false }
+        // No answer is not a blank page.
+        let blank = drawn == false
+        if blank != isBlank {
+            log.notice("Page is \(blank ? "blank" : "drawn", privacy: .public): \(Self.address(self.webView.url), privacy: .public)")
+            isBlank = blank
+        }
+        if drawn == true {
+            hasDrawn = true
+            automaticReloads = 0
+        }
+        return blank
+    }
+
+    /// Without the query, which can hold a sign-in token.
+    private static func address(_ url: URL?) -> String {
+        guard let url, var parts = URLComponents(url: url, resolvingAgainstBaseURL: false) else { return "none" }
+        parts.query = nil
+        parts.fragment = nil
+        parts.user = nil
+        parts.password = nil
+        return parts.string ?? "none"
+    }
+
+    /// Whether the page shows any text, picture or control, or anything with a size inside
+    /// its app's root. The host's own "This page has not started yet." does not count, and a
+    /// page with a field in use is never blank.
+    private static let drawnScript = """
+    if (!['text/html', 'application/xhtml+xml'].includes(document.contentType)) return true
+    const field = document.activeElement
+    if (field && (field.isContentEditable || field.matches('input, textarea, select'))) return true
+    const message = document.getElementById('hobwork-not-started')
+    const media = 'img, svg, canvas, video, iframe, frame, embed, object, input:not([type=hidden]), textarea, select, button'
+    const range = document.createRange()
+    const sized = (rects) => [...rects].some((rect) => rect.width > 1 && rect.height > 1)
+    const seen = (element) => {
+      if (getComputedStyle(element).visibility !== 'visible') return false
+      for (let e = element; e; e = e.parentElement || e.getRootNode().host) {
+        if (getComputedStyle(e).opacity === '0') return false
+      }
+      return true
+    }
+    const drawn = (root) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+        if (message && message.contains(node)) continue
+        if (node.nodeType === Node.TEXT_NODE) {
+          const parent = node.parentElement || node.getRootNode().host
+          if (!node.data.trim() || !parent) continue
+          range.selectNodeContents(node)
+          if (sized(range.getClientRects()) && seen(parent)) return true
+        } else {
+          if (node.shadowRoot && drawn(node.shadowRoot)) return true
+          if (node.localName === 'img' && !(node.complete && node.naturalWidth > 0)) continue
+          if (node.matches(media) && sized(node.getClientRects()) && seen(node)) return true
+        }
+      }
+      return false
+    }
+    // A spinner, skeleton rows or a colored shape has nothing from the list above,
+    // and still is something to see inside the app's root.
+    const app = document.getElementById('root')
+    if (app && [...app.querySelectorAll('*')].some((e) => !message?.contains(e) && sized(e.getClientRects()) && seen(e))) return true
+    return document.body ? drawn(document.body) : false
+    """
 
     /// The Hobwork session can end while the app is in the background.
     func checkSession() {
@@ -313,12 +481,13 @@ final class WebController: NSObject {
         dialogs.cancelAll()
         downloads.removeAll()
         hasLoaded = false
+        forgetPage()
         policy = nil
         bridge.configure(policy: nil)
         requestWebSession = nil
         onUnauthorized = nil
         webView.stopLoading()
-        webView.loadHTMLString("", baseURL: nil)
+        emptyPage = webView.loadHTMLString("", baseURL: nil)
         let store = webView.configuration.websiteDataStore
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
@@ -448,7 +617,35 @@ final class WebController: NSObject {
         // (WebKitErrorFrameLoadInterruptedByPolicyChange), are not failures.
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
         loadError = error.localizedDescription
+        isBlank = false
     }
+}
+
+/// A web view that says when it gets a window and a size.
+private final class PageWebView: WKWebView {
+    var onShown: (() -> Void)?
+
+    #if os(iOS)
+        override func didMoveToWindow() {
+            super.didMoveToWindow()
+            onShown?()
+        }
+
+        override func layoutSubviews() {
+            super.layoutSubviews()
+            onShown?()
+        }
+    #else
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            onShown?()
+        }
+
+        override func setFrameSize(_ newSize: NSSize) {
+            super.setFrameSize(newSize)
+            onShown?()
+        }
+    #endif
 }
 
 extension WebController: WKNavigationDelegate {
@@ -503,6 +700,10 @@ extension WebController: WKNavigationDelegate {
         // The page that asked is gone.
         dialogs.cancelAll()
         bridge.router.reset()
+        // A blank page stays covered until the new one is seen to draw.
+        blankCheck?.cancel()
+        page += 1
+        hasDrawn = false
         if let url = webView.url, url.host == policy?.host.host { fullScreen = false }
         if awaitingEntry {
             awaitingEntry = false
@@ -512,7 +713,9 @@ extension WebController: WKNavigationDelegate {
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let emptyPage, navigation === emptyPage { return }
         endRefreshing()
+        log.notice("Page finished loading: \(Self.address(webView.url), privacy: .public)")
         #if os(iOS)
             if hidesWebHeader, let name = policy?.host.host() {
                 // A constructable style sheet, since the page's CSP refuses inline styles.
@@ -521,6 +724,7 @@ extension WebController: WKNavigationDelegate {
         #endif
         loadError = nil
         hasLoaded = true
+        scheduleBlankCheck()
         checkSession()
     }
 
@@ -533,7 +737,16 @@ extension WebController: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        log.error("Web process ended: \(Self.address(webView.url), privacy: .public)")
         dialogs.cancelAll()
+        hasLoaded = false
+        forgetPage()
+        guard automaticReloads < Self.automaticReloadLimit else {
+            // Covered, with Try Again, instead of reloading forever.
+            isBlank = true
+            return
+        }
+        automaticReloads += 1
         webView.reload()
     }
 }

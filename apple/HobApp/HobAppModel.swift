@@ -189,6 +189,7 @@ final class HobAppModel {
     func sceneBecameActive() {
         reload()
         web.checkSession()
+        Task { await web.retryIfBlank() }
         if pairing != nil {
             push.refresh()
             Task { await liveActivityTokens.reportStartToken(again: true) }

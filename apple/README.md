@@ -100,6 +100,11 @@ and its icon as `hob-apps/spools.png` (1024x1024). The app starts on its icon ov
 `HOB_APP_BACKGROUND`, and the loading view after the launch screen shows the same icon in the
 same place until the page has loaded, then fades out; a spinner shows only when the page takes
 more than a moment. iOS keeps an app's old launch screen until the phone restarts.
+
+A page that loads and draws nothing, for example because its script and style sheet did not
+load, gets the loading view back with Try Again. The check runs a few seconds after the load
+and when the app comes back to the front, which also asks for a blank page again, at most twice
+in a row.
 Always build with `just hob-app`: it puts the hob's icon in the shared asset catalog first. Then:
 
 ```sh

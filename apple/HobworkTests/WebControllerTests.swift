@@ -115,3 +115,152 @@ struct WebControllerTests {
         #expect(links == 2)
     }
 }
+
+/// A page that finished loading and drew nothing, as when its script and style sheet do not
+/// load: WebKit reports that as a finished load, with no error.
+@MainActor
+@Suite(.serialized)
+struct BlankPageTests {
+    final class Sessions {
+        var paths: [String] = []
+    }
+
+    static let delay: Duration = .milliseconds(300)
+    static let broken = """
+    <link rel="stylesheet" href="/assets/index.css"><div id="root"></div><script src="/assets/index.js"></script>
+    """
+
+    let web = WebController()
+    let sessions = Sessions()
+    var window: AnyObject?
+
+    /// Opens a hob whose page is `body`, on screen as in the app.
+    mutating func open(_ body: String) async throws -> LocalPages {
+        let pages = try await LocalPages(["/": .init(body: "<!doctype html><body style=\"margin:0\">\(body)")])
+        window = try onScreen(web)
+        web.blankCheckDelay = Self.delay
+        web.configure(
+            host: pages.host,
+            requestWebSession: { [sessions] path in
+                sessions.paths.append(path)
+                return pages.host.appending(path: path)
+            },
+            onUnauthorized: {}
+        )
+        try #require(try await eventually { web.hasLoaded })
+        return pages
+    }
+
+    /// Long enough for the check, and for a reload it might start.
+    func settle() async throws {
+        try await Task.sleep(for: Self.delay * 4)
+    }
+
+    @Test mutating func aPageWithoutItsScriptAndStyleSheetIsBlank() async throws {
+        _ = try await open(Self.broken)
+        #expect(try await eventually { web.isBlank })
+    }
+
+    @Test(arguments: [
+        "<div id=\"root\"> \n </div>",
+        "<p style=\"display:none\">Spools</p>",
+        "<p style=\"visibility:hidden\">Spools</p>",
+        "<div style=\"opacity:0\"><p>Spools</p><button>Add</button></div>",
+        "<img src=\"/missing.png\" width=\"40\" height=\"40\">",
+        // The host's own message for a page that did not start.
+        "<div id=\"root\"><div id=\"hobwork-not-started\"><form><p>This page did not start.</p><button>Try again</button></form></div></div>",
+    ])
+    mutating func nothingToSeeIsBlank(body: String) async throws {
+        _ = try await open(body)
+        #expect(try await eventually { web.isBlank }, "\(body)")
+    }
+
+    @Test(arguments: [
+        "<p>Spools</p>",
+        "<svg width=\"40\" height=\"40\"><circle cx=\"20\" cy=\"20\" r=\"20\"/></svg>",
+        "<img src=\"data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='40' height='40'/>\">",
+        "<canvas width=\"40\" height=\"40\"></canvas>",
+        "<video width=\"40\" height=\"40\"></video>",
+        "<iframe width=\"40\" height=\"40\"></iframe>",
+        "<input>",
+        "<button></button>",
+        "<div id=\"host\"></div><script>host.attachShadow({mode:'open'}).innerHTML = '<p>Spools</p>'</script>",
+        // A field someone is typing in, even one that cannot be seen.
+        "<input id=\"q\" style=\"opacity:0\"><script>q.focus()</script>",
+    ])
+    mutating func aDrawnPageIsNeverCoveredOrReloaded(body: String) async throws {
+        let pages = try await open(body)
+        try await settle()
+        await web.retryIfBlank()
+        try await settle()
+        #expect(!web.isBlank, "\(body)")
+        #expect(pages.requests(for: "/").count == 1, "\(body)")
+    }
+
+    @Test mutating func aPageThatDrawsLateIsUncovered() async throws {
+        _ = try await open("<div id=\"root\"></div><script>setTimeout(() => root.textContent = 'Spools', 1500)</script>")
+        #expect(try await eventually { web.isBlank })
+        #expect(try await eventually { !web.isBlank })
+    }
+
+    @Test mutating func aPageThatHasDrawnIsNotCheckedAgain() async throws {
+        _ = try await open("<div id=\"root\">Spools</div><script>setTimeout(() => root.textContent = '', 1500)</script>")
+        try await Task.sleep(for: .seconds(3))
+        await web.retryIfBlank()
+        #expect(!web.isBlank)
+    }
+
+    @Test mutating func comingBackAsksForABlankPageAgainButNotForever() async throws {
+        let pages = try await open(Self.broken)
+        try #require(try await eventually { web.isBlank })
+        // Nothing reloads by itself.
+        try await settle()
+        #expect(pages.requests(for: "/").count == 1)
+        for attempt in [2, 3, 3, 3] {
+            await web.retryIfBlank()
+            #expect(try await eventually { pages.requests(for: "/").count == attempt })
+            try await settle()
+            #expect(pages.requests(for: "/").count == attempt)
+            #expect(web.isBlank)
+        }
+    }
+
+    @Test mutating func tryAgainOnABlankPageAsksTheServerForEverything() async throws {
+        let pages = try await open(Self.broken)
+        try #require(try await eventually { web.isBlank })
+        web.refresh()
+        #expect(try await eventually { pages.requests(for: "/").count == 2 })
+        #expect(pages.requests(for: "/").last?.lowercased().contains("cache-control: no-cache") == true)
+    }
+
+    @Test mutating func tryAgainOnAnEmptyAddressOpensHome() async throws {
+        _ = try await open("<p>Spools</p>")
+        web.webView.loadHTMLString("", baseURL: nil)
+        try #require(try await eventually { web.webView.url?.absoluteString == "about:blank" && !web.webView.isLoading })
+        web.refresh()
+        #expect(try await eventually { sessions.paths == ["/", "/"] })
+    }
+
+    @Test mutating func signingOutLeavesNothingLoaded() async throws {
+        _ = try await open("<p>Spools</p>")
+        await web.reset()
+        try await settle()
+        #expect(!web.hasLoaded)
+        #expect(!web.isBlank)
+    }
+
+    /// The delegate is called directly: no process is ended.
+    @Test mutating func theLoadingScreenReturnsWhenTheWebProcessEndsAndReloadsStop() async throws {
+        let pages = try await open(Self.broken)
+        web.webViewWebContentProcessDidTerminate(web.webView)
+        #expect(!web.hasLoaded)
+        try #require(try await eventually { web.hasLoaded })
+        for _ in 0 ..< 4 {
+            web.webViewWebContentProcessDidTerminate(web.webView)
+            try await settle()
+        }
+        #expect(pages.requests(for: "/").count == 3)
+        // With no more reloads, there is still a way to try again.
+        #expect(web.isBlank)
+    }
+}

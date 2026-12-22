@@ -165,6 +165,7 @@
         var body: some View {
             ZStack {
                 WebView(webView: web.webView)
+                if web.isBlank { BlankPageView(web: web) }
                 if let error = web.loadError {
                     ContentUnavailableView {
                         Label("Can't load Hobwork", systemImage: "wifi.exclamationmark")

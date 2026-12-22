@@ -82,6 +82,7 @@ struct MainView: View {
     private var content: some View {
         ZStack {
             WebView(webView: model.web.webView)
+            if model.web.isBlank { BlankPageView(web: model.web) }
             if let error = model.web.loadError {
                 ContentUnavailableView {
                     Label("Can't load Hobwork", systemImage: "wifi.exclamationmark")
@@ -105,6 +106,24 @@ struct MainView: View {
             Binding(get: { model.nfcNotice != nil && model.sheet == nil }, set: { if !$0 { model.nfcNotice = nil } })
         }
     #endif
+}
+
+/// Over a page that loaded and drew nothing.
+struct BlankPageView: View {
+    let web: WebController
+
+    var body: some View {
+        ContentUnavailableView {
+            Label("This page did not start", systemImage: "exclamationmark.triangle")
+        } description: {
+            Text("It loaded with nothing to show.")
+        } actions: {
+            Button("Try Again") { web.refresh() }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+        }
+        .background(.background)
+    }
 }
 
 /// The words of the Sign Out question, asked in Settings and for the web UI's Sign out.

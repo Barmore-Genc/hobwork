@@ -6,6 +6,7 @@
 import Foundation
 import Testing
 import Network
+import os
 import WebKit
 @testable import Hobwork
 
@@ -21,6 +22,8 @@ final class LocalPages: @unchecked Sendable {
     private let listener: NWListener
     private let pages: [String: Page]
     private(set) var port = 0
+    /// Each request as it arrived, oldest first.
+    private let log = OSAllocatedUnfairLock<[String]>(initialState: [])
 
     init(_ pages: [String: Page]) async throws {
         self.pages = pages
@@ -41,14 +44,19 @@ final class LocalPages: @unchecked Sendable {
 
     deinit { listener.cancel() }
 
+    func requests(for path: String) -> [String] {
+        log.withLock { $0.filter { $0.hasPrefix("GET \(path) ") } }
+    }
+
     var host: URL {
         URL(string: "http://localhost:\(port)") ?? URL(filePath: "/")
     }
 
     private func serve(_ connection: NWConnection) {
         connection.start(queue: .global())
-        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [pages] data, _, _, _ in
+        connection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [pages, log] data, _, _, _ in
             let request = data.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+            if !request.isEmpty { log.withLock { $0.append(request) } }
             let path = request.split(separator: " ").dropFirst().first.map(String.init) ?? "/"
             let page = pages[path] ?? Page(status: 404, body: "not found")
             var head = "HTTP/1.1 \(page.status) X\r\nContent-Length: \(page.body.utf8.count)\r\nConnection: close\r\n"

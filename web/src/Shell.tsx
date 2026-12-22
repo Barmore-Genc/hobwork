@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react'
 import { api, type SessionUser } from './api.ts'
+import { signOutOf } from './appSignOut.ts'
 import { useAttention } from './attention.ts'
 import { NAV, PHONE_MORE, PHONE_TABS } from './nav.ts'
 import { Link } from './router.tsx'
@@ -55,9 +56,10 @@ export function Shell({
   async function signOut() {
     setSigningOut(true)
     try {
-      await api.signOut()
+      await signOutOf(api.signOut, onSignedOut)
     } finally {
-      onSignedOut()
+      // The app may have asked and been told no.
+      setSigningOut(false)
     }
   }
 

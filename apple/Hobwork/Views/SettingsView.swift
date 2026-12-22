@@ -200,9 +200,9 @@ struct SettingsView: View {
         case .signOut:
             Section {
                 // On the button, so the iPad popover points at it inside the sheet.
-                Button("Sign Out", role: .destructive) { confirmingSignOut = true }
-                    .confirmationDialog("Sign out of this host?", isPresented: $confirmingSignOut, titleVisibility: .visible) {
-                        Button("Sign Out", role: .destructive) {
+                Button(SignOutQuestion.action, role: .destructive) { confirmingSignOut = true }
+                    .confirmationDialog(SignOutQuestion.title, isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                        Button(SignOutQuestion.action, role: .destructive) {
                             Task {
                                 dismiss()
                                 await model.signOut()
@@ -212,7 +212,7 @@ struct SettingsView: View {
             } header: {
                 Text("Danger zone")
             } footer: {
-                Text("Removes this device from the host. To use it again, connect it again.")
+                Text(SignOutQuestion.consequence)
             }
         }
     }

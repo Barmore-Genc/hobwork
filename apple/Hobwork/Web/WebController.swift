@@ -39,6 +39,11 @@ final class WebController: NSObject {
 
     /// A link is about to show in the web view, which nothing may cover.
     @ObservationIgnored var onLink: (() -> Void)?
+    /// The web UI's Sign out was tapped. Nil leaves signing out to the web page.
+    @ObservationIgnored var onWebSignOut: (() -> Void)?
+    /// `alert()`, `confirm()` and `prompt()` boxes on screen.
+    @ObservationIgnored let dialogs = JavaScriptDialogs()
+    @ObservationIgnored let downloads = WebDownloads()
     @ObservationIgnored let webView: WKWebView
     /// `window.hobworkNative` for hob pages.
     @ObservationIgnored let bridge: NativeBridge
@@ -93,6 +98,12 @@ final class WebController: NSObject {
             )
         #endif
         bridge.attach(to: webView, presenter: self)
+        let messages = AppMessageHandler()
+        messages.controller = self
+        configuration.userContentController.addScriptMessageHandler(
+            messages, contentWorld: .page, name: AppMessageHandler.signOutName
+        )
+        attachPresenters()
         webView.navigationDelegate = self
         webView.uiDelegate = self
         #if os(iOS)
@@ -150,6 +161,7 @@ final class WebController: NSObject {
         if policy.opensInApp(url) {
             onLink?()
             opening?.cancel()
+            dialogs.cancelAll()
             loadError = nil
             entryItem = nil
             fullScreen = policy.hobOrigin(of: url) != nil || url.path().hasPrefix("/p/")
@@ -297,6 +309,8 @@ final class WebController: NSObject {
 
     /// Clears cookies and storage, for signing out.
     func reset() async {
+        dialogs.cancelAll()
+        downloads.removeAll()
         hasLoaded = false
         policy = nil
         bridge.configure(policy: nil)
@@ -316,6 +330,7 @@ final class WebController: NSObject {
     private func startOpening(_ path: String) {
         fullScreen = false
         opening?.cancel()
+        dialogs.cancelAll()
         opening = Task { await open(path: path) }
     }
 
@@ -388,6 +403,41 @@ final class WebController: NSObject {
         #endif
     }
 
+    private func attachPresenters() {
+        #if os(macOS)
+            dialogs.present = { [weak self] dialog, pending in
+                JavaScriptDialogs.present(dialog, pending, in: self?.webView.window)
+            }
+            downloads.offer = { [weak self] file, done in
+                guard let self else { return false }
+                return WebDownloads.save(file, in: webView.window, failed: downloads.failed, done: done)
+            }
+        #else
+            dialogs.present = { [weak self] dialog, pending in
+                JavaScriptDialogs.present(dialog, pending, on: self?.bridgeViewController)
+            }
+            downloads.offer = { [weak self] file, done in
+                guard let self else { return false }
+                return WebDownloads.share(file, on: bridgeViewController, from: webView, done: done)
+            }
+        #endif
+        downloads.failed = { [weak self] name, reason in
+            let dialog = JavaScriptDialog(kind: .alert, title: "Couldn't download \(name)", message: reason)
+            self?.dialogs.show(dialog) { _ in }
+        }
+    }
+
+    /// A navigation that turned into a download never shows a page, so the full screen frame
+    /// meant for one comes off, and a web view with nothing loaded goes home.
+    private func becameDownload(_ download: WKDownload) {
+        download.delegate = downloads
+        endRefreshing()
+        if awaitingEntry {
+            awaitingEntry = false
+            fullScreen = false
+        }
+    }
+
     private func endRefreshing() {
         #if os(iOS)
             webView.scrollView.refreshControl?.endRefreshing()
@@ -415,6 +465,13 @@ extension WebController: WKNavigationDelegate {
             Self.openOutside(url)
             return (.cancel, preferences)
         }
+        if policy.isDownload(
+            url,
+            shouldPerformDownload: action.shouldPerformDownload,
+            linkToNewWindow: action.navigationType == .linkActivated && action.targetFrame == nil
+        ) {
+            return (.download, preferences)
+        }
         let mainFrame = action.targetFrame?.isMainFrame ?? true
         if mainFrame, let returnTo = policy.returnTo(forSignInPage: url, linkDestination: lastReturnTo) {
             Task { await signIn(returnTo: returnTo) }
@@ -427,7 +484,27 @@ extension WebController: WKNavigationDelegate {
         return (.allow, preferences)
     }
 
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
+        guard let url = response.response.url, let policy else { return .allow }
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
+        let save = policy.downloadsResponse(
+            url, disposition: disposition, canShow: response.canShowMIMEType, isMainFrame: response.isForMainFrame
+        )
+        return save ? .download : .allow
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        download.delegate = downloads
+        endRefreshing()
+    }
+
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        becameDownload(download)
+    }
+
     func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        // The page that asked is gone.
+        dialogs.cancelAll()
         bridge.router.reset()
         if let url = webView.url, url.host == policy?.host.host { fullScreen = false }
         if awaitingEntry {
@@ -459,6 +536,7 @@ extension WebController: WKNavigationDelegate {
     }
 
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        dialogs.cancelAll()
         webView.reload()
     }
 }
@@ -473,7 +551,12 @@ extension WebController: WKUIDelegate {
         windowFeatures: WKWindowFeatures
     ) -> WKWebView? {
         if let url = action.request.url {
-            if policy?.opensInApp(url) == true {
+            // `window.open` of data the page made: save it, as there is no window to show it in.
+            if policy?.isDownload(url, shouldPerformDownload: action.shouldPerformDownload, linkToNewWindow: true) == true {
+                // The delegate is set in the completion handler itself: set any later, WebKit
+                // has already dropped the download.
+                webView.startDownload(using: action.request) { [downloads] in $0.delegate = downloads }
+            } else if policy?.opensInApp(url) == true {
                 webView.load(action.request)
             } else {
                 Self.openOutside(url)

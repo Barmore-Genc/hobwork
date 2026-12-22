@@ -132,51 +132,17 @@ struct HobWidgetView: View {
         case .accessoryInline:
             Text(content.subtitle.map { "\(content.title): \($0)" } ?? content.title)
         case .accessoryRectangular:
-            VStack(alignment: .leading, spacing: 1) {
-                Text(content.title)
-                    .font(.headline)
-                    .widgetAccentable()
-                ForEach(Array(lines.prefix(2).enumerated()), id: \.offset) { _, line in
-                    Text(line.detail.map { "\(line.text) \($0)" } ?? line.text)
-                }
-                if lines.isEmpty, let subtitle = content.subtitle { Text(subtitle) }
-            }
-            .lineLimit(1)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            let shown = lines.prefix(2).map { line in line.detail.map { "\(line.text) \($0)" } ?? line.text }
+            WidgetRectangle(title: content.title, lines: shown.isEmpty ? [content.subtitle].compactMap(\.self) : shown)
         default:
-            let count = HobWidgetView.lineCount(family)
-            VStack(alignment: .leading, spacing: 4) {
-                if let swatches = content.swatches, !swatches.isEmpty {
-                    SwatchDots(colors: swatches, size: 12)
+            WidgetList(
+                swatches: content.swatches ?? [],
+                title: content.title,
+                subtitle: content.subtitle,
+                rows: lines.prefix(HobWidgetView.lineCount(family)).map {
+                    WidgetRow(text: $0.text, detail: $0.detail, swatches: $0.swatches ?? [])
                 }
-                Text(content.title)
-                    .font(.headline)
-                    .lineLimit(1)
-                if let subtitle = content.subtitle {
-                    Text(subtitle)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                ForEach(Array(lines.prefix(count).enumerated()), id: \.offset) { _, line in
-                    HStack(spacing: 6) {
-                        if let swatches = line.swatches, !swatches.isEmpty {
-                            SwatchDots(colors: swatches, size: 8)
-                        }
-                        Text(line.text)
-                            .lineLimit(1)
-                        Spacer(minLength: 4)
-                        if let detail = line.detail {
-                            Text(detail)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                        }
-                    }
-                    .font(.caption)
-                }
-                Spacer(minLength: 0)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            )
         }
     }
 }

@@ -80,21 +80,12 @@ struct HobAppWidgetView: View {
             case .accessoryInline:
                 Text(([data.title] + data.lines.prefix(1).map { "\($0.label) \($0.value)" }).joined(separator: " "))
             case .accessoryRectangular:
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(data.title).font(.headline).lineLimit(1)
-                    ForEach(Array(data.lines.prefix(2).enumerated()), id: \.offset) { _, line in
-                        row(line)
-                    }
-                }
+                WidgetRectangle(title: data.title, lines: data.lines.prefix(2).map { "\($0.label) \($0.value)" })
             default:
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(data.title).font(.headline).lineLimit(1)
-                    ForEach(Array(data.lines.prefix(family == .systemSmall ? 3 : 4).enumerated()), id: \.offset) { _, line in
-                        row(line)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
+                WidgetList(
+                    title: data.title,
+                    rows: data.lines.prefix(family == .systemSmall ? 3 : 4).map { WidgetRow(text: $0.label, detail: $0.value) }
+                )
             }
         } else {
             VStack(alignment: .leading, spacing: 4) {
@@ -102,15 +93,5 @@ struct HobAppWidgetView: View {
                 Text("Open the app to fill this widget.").font(.footnote).foregroundStyle(.secondary)
             }
         }
-    }
-
-    private func row(_ line: HobAppWidgetData.Line) -> some View {
-        HStack {
-            Text(line.label).foregroundStyle(.secondary)
-            Spacer(minLength: 4)
-            Text(line.value).bold()
-        }
-        .font(.subheadline)
-        .lineLimit(1)
     }
 }

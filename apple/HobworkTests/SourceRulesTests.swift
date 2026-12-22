@@ -85,6 +85,21 @@ struct SourceRulesTests {
         }
     }
 
+    /// Widget and Live Activity text wraps where there is room (`WidgetLines.swift`), so no
+    /// widget source cuts it to one line.
+    @Test func widgetTextIsNotCutToOneLine() throws {
+        var files = [Self.root.appending(path: "Hobwork/Shared/WidgetLines.swift")]
+        for folder in ["Widgets", "HobAppWidgets"] {
+            let found = try FileManager.default.contentsOfDirectory(at: Self.root.appending(path: folder), includingPropertiesForKeys: nil)
+            files += found.filter { $0.pathExtension == "swift" }
+        }
+        #expect(files.count > 5)
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(!text.contains("lineLimit(1)"), "\(file.lastPathComponent)")
+        }
+    }
+
     @Test func theScanReadsTheSources() {
         #expect(Self.hits(#"^import Foundation"#).count > 20)
     }

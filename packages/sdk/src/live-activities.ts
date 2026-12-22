@@ -89,7 +89,8 @@ export type PersonLiveActivity = LiveActivity & {
 // An error with code "dismissed": the person swiped it away on that device, so
 // it is not shown there again until the activity ends.
 export type LiveActivityDelivery =
-  | { device: string; delivery: 'app' | 'push' | 'queued' }
+  // hobApp: the hob whose own app has the card, left out for the Hobwork app.
+  | { device: string; delivery: 'app' | 'push' | 'queued'; hobApp?: string }
   | { device: string; error: { code: string; message: string } }
 
 export type StartedLiveActivity = {

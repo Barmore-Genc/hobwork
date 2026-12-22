@@ -37,6 +37,7 @@ final class WebController: NSObject {
     @ObservationIgnored private var entryItem: WKBackForwardListItem?
     @ObservationIgnored private var awaitingEntry = false
 
+    @ObservationIgnored var outsideLinks = OutsideLinks()
     /// A link is about to show in the web view, which nothing may cover.
     @ObservationIgnored var onLink: (() -> Void)?
     /// The web UI's Sign out was tapped. Nil leaves signing out to the web page.
@@ -168,7 +169,7 @@ final class WebController: NSObject {
             awaitingEntry = fullScreen
             webView.load(URLRequest(url: url))
         } else {
-            Self.openOutside(url)
+            openOutside(url)
         }
     }
 
@@ -208,7 +209,7 @@ final class WebController: NSObject {
     #if os(iOS)
         /// In-app Safari, which never hands the link back to the app as a universal link would.
         func openInSafari(_ url: URL) {
-            guard let parent = bridgeViewController else { return Self.openOutside(url) }
+            guard let parent = bridgeViewController else { return openOutside(url) }
             parent.present(SFSafariViewController(url: url), animated: true)
         }
     #endif
@@ -394,13 +395,9 @@ final class WebController: NSObject {
         return components.percentEncodedQuery.map { "\(path)?\($0)" } ?? path
     }
 
-    /// Links that leave Hobwork open in the default browser, or the app for their scheme.
-    private static func openOutside(_ url: URL) {
-        #if os(macOS)
-            NSWorkspace.shared.open(url)
-        #else
-            UIApplication.shared.open(url)
-        #endif
+    /// Links that leave Hobwork open in the app they belong to, or the default browser.
+    private func openOutside(_ url: URL) {
+        Task { await outsideLinks.open(url) }
     }
 
     private func attachPresenters() {
@@ -462,7 +459,7 @@ extension WebController: WKNavigationDelegate {
     ) async -> (WKNavigationActionPolicy, WKWebpagePreferences) {
         guard let url = action.request.url, let policy else { return (.allow, preferences) }
         guard let scheme = url.scheme?.lowercased(), ["http", "https", "about", "blob", "data"].contains(scheme) else {
-            Self.openOutside(url)
+            openOutside(url)
             return (.cancel, preferences)
         }
         if policy.isDownload(
@@ -478,7 +475,7 @@ extension WebController: WKNavigationDelegate {
             return (.cancel, preferences)
         }
         if mainFrame, action.navigationType == .linkActivated, !policy.opensInApp(url) {
-            Self.openOutside(url)
+            openOutside(url)
             return (.cancel, preferences)
         }
         return (.allow, preferences)
@@ -559,7 +556,7 @@ extension WebController: WKUIDelegate {
             } else if policy?.opensInApp(url) == true {
                 webView.load(action.request)
             } else {
-                Self.openOutside(url)
+                openOutside(url)
             }
         }
         return nil

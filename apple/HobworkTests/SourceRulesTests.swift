@@ -100,6 +100,58 @@ struct SourceRulesTests {
         }
     }
 
+    /// `HobAppModel` is not in the test target, so its wiring of `HobAppLinks` is read.
+    @Test func theHobAppKeepsItsOwnLinks() throws {
+        let model = try String(contentsOf: Self.root.appending(path: "HobApp/HobAppModel.swift"), encoding: .utf8)
+        #expect(model.contains("links.install()"))
+        #expect(model.contains("links.take(url)"))
+        #expect(model.contains("HobAppLinks.notificationPath("))
+        // A new grant clears the token on the host, so it is told again after the grant.
+        let send = try #require(model.range(of: "func sendGrant"))
+        let after = try #require(model.range(of: "/// A tap on one of", range: send.upperBound ..< model.endIndex))
+        #expect(model[send.upperBound ..< after.lowerBound].contains("reportStartToken(again: true)"))
+    }
+
+    /// Shown and spoken text is American English. A lowercase single word such as
+    /// "cancelled" is a code value hobs read, and stays.
+    static func britishWords(in source: String) -> [String] {
+        let british = #"(?i)\b(favourite|colour|grey|organis|recognis|customis|minimis|maximis|optimis|synchronis|authoris|summaris|categoris|prioritis|personalis|initialis|finalis|apologis|realis|analyse|catalogue|centre|metre|litre|fibre|theatre|behaviour|neighbour|flavour|favour|honour|odour|vapour|humour|labour|rumour|licence|defence|offence|practise|programme|cheque|cancelled|cancelling|labelled|labelling|travelled|modelled|signalled|fuelled|dialled|jewellery|aluminium|mould|tyre|plough|sceptical|whilst|amongst|learnt|burnt|spelt|artefact|judgement|enrol\b|fulfil\b|skilful|ageing|storey|draught|kerb|cosy|tick|untick)"#
+        guard let literal = try? NSRegularExpression(pattern: #""(?:\\.|[^"\\])*"|<string>[^<]*</string>"#),
+              let word = try? NSRegularExpression(pattern: british)
+        else { return ["the patterns do not compile"] }
+        return source.components(separatedBy: "\n").filter { !$0.trimmingCharacters(in: .whitespaces).hasPrefix("//") }.flatMap { line in
+            literal.matches(in: line, range: NSRange(line.startIndex..., in: line)).compactMap { match -> String? in
+                guard let range = Range(match.range, in: line) else { return nil }
+                let text = String(line[range])
+                if text.range(of: #"^"[a-z0-9_.\-]*"$"#, options: .regularExpression) != nil { return nil }
+                return word.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)) == nil ? nil : text
+            }
+        }
+    }
+
+    @Test func shownTextIsAmericanEnglish() throws {
+        var files = Self.swiftFiles() + [Self.root.appending(path: "project.yml")]
+        for folder in ["Hobwork", "HobApp"] {
+            files.append(Self.root.appending(path: folder).appending(path: "Info.plist"))
+        }
+        for file in files {
+            let text = try String(contentsOf: file, encoding: .utf8)
+            #expect(Self.britishWords(in: text) == [], "\(file.lastPathComponent)")
+        }
+        #expect(Self.britishWords(in: #"Text("Favourite colour")"#) == [#""Favourite colour""#])
+        #expect(Self.britishWords(in: #"case "cancelled": "grey""#) == [])
+    }
+
+    /// Every link that leaves an app goes through `OutsideLinks`, which tries the installed
+    /// app's universal link first.
+    @Test func outsideLinksTryTheInstalledApp() throws {
+        for path in ["Hobwork/Web/WebController.swift", "HobApp/HobAppModel.swift"] {
+            let text = try String(contentsOf: Self.root.appending(path: path), encoding: .utf8)
+            #expect(text.contains("outsideLinks.open("), "\(path)")
+            #expect(!text.contains("UIApplication.shared.open("), "\(path)")
+        }
+    }
+
     @Test func theScanReadsTheSources() {
         #expect(Self.hits(#"^import Foundation"#).count > 20)
     }

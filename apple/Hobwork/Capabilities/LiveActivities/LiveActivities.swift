@@ -145,7 +145,7 @@ final class LiveActivityTokens {
     init(
         relay: RelayClient,
         store: PushStore = PushStore(),
-        memory: SharedFile<StartTokenRecord?> = SharedFile(name: "live-activity-start-token.json", empty: nil),
+        memory: SharedFile<StartTokenRecord?> = LiveActivityTokens.memoryFile(),
         host: @escaping () -> URL?,
         send: @escaping (DeviceEvent) async -> Void
     ) {
@@ -154,6 +154,12 @@ final class LiveActivityTokens {
         self.memory = memory
         self.host = host
         self.send = send
+    }
+
+    /// Each app has its own, in the app group they share: its token is registered under its
+    /// own grant.
+    nonisolated static func memoryFile(hob: String? = PushSpace.hob) -> SharedFile<StartTokenRecord?> {
+        SharedFile(name: PushSpace.name("live-activity-start-token.json", hob: hob), empty: nil)
     }
 
     private var context: (host: URL, auth: RelayAuth, grant: String)? {

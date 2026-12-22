@@ -203,7 +203,7 @@ test('the internal endpoint sends for deployed handlers and refuses workspaces a
 
   const ok = await call('full', send)
   expect(await ok.json()).toEqual({ ok: true, result: { id: expect.any(String), delivery: 'push' } })
-  expect(logs).toEqual([{ invocation: 7, level: 'info', message: 'Device kaan-iphone: sent notification "Hi" (by push)' }])
+  expect(logs).toEqual([{ invocation: 7, level: 'info', message: 'Device kaan-iphone: sent notification "Hi" (to the Hobwork app by push)' }])
 
   const unknown = await call('full', { ...send, device: 'nope' })
   expect(unknown.status).toBe(404)

@@ -7,8 +7,9 @@ import WebKit
 /// and nothing of Hobwork's, and uses the device the Hobwork app paired: the credentials
 /// are in the app group's Keychain group, so there is nothing to sign in to here.
 ///
-/// The hob's notifications come here through the push relay, with its own extension to open
-/// them. It has no socket: commands, alarms and Live Activities stay with the Hobwork app.
+/// The hob's notifications and Live Activities come here through the push relay, with its own
+/// extension to open them, and a tap on one opens its page here. It has no socket: commands
+/// and alarms from hobs stay with the Hobwork app.
 /// Which hob it shows comes from `HobworkHob` in its Info.plist (see `just hob-app`).
 @main
 struct HobApp: App {

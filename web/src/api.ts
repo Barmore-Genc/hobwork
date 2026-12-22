@@ -350,6 +350,8 @@ export type Device = {
   createdAt: string
   // False when the owner can no longer sign in to Hobwork.
   ownerAllowed: boolean
+  // Hobs whose own app on it gets their notifications and Live Activities.
+  hobApps: string[]
 }
 
 export type PairingRequest = { displayName: string; platform: 'ios' | 'macos'; name: string }

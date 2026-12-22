@@ -11,6 +11,7 @@ const CAPABILITY_NAMES: Record<string, string> = {
   focus: 'Focus',
   nfc: 'NFC',
   health: 'Health',
+  liveActivities: 'Live Activities',
 }
 const PLATFORM_NAMES: Record<Device['platform'], string> = { ios: 'iPhone or iPad', macos: 'Mac' }
 
@@ -83,7 +84,7 @@ function DeviceRow({
   return (
     <li className="py-4">
       <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1 basis-72">
           <p className="flex items-center gap-2.5">
             <span
               className={`size-2.5 shrink-0 rounded-full ${device.connected ? 'bg-success' : 'bg-border'}`}
@@ -113,6 +114,11 @@ function DeviceRow({
             added <span title={exactTime(device.createdAt)}>{shortDate(device.createdAt)}</span>
             {device.appVersion && ` · app ${device.appVersion}`}
           </p>
+          {device.hobApps.length > 0 && (
+            <p className="text-sm text-muted break-words">
+              Own apps for notifications and Live Activities: {device.hobApps.join(', ')}
+            </p>
+          )}
         </div>
         {!renaming && (
           <div className="flex gap-1">

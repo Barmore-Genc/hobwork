@@ -285,7 +285,9 @@ export function createDeviceRoutes(options: {
     if (!isObject(body)) throw new HttpError(400, 'Send { capability, name, data }')
     if (isUserEvent(body.capability, body.name)) markDeviceActive(db, device.id)
     else touchDevice(db, device.id)
-    await devices.handleEvent(device.id, { capability: body.capability, name: body.name, data: body.data })
+    // A hob app names its hob, since its Live Activity tokens are its own.
+    if (body.app !== undefined && !isClientName(body.app)) throw new HttpError(400, 'app must be the name of a hob, like spools')
+    await devices.handleEvent(device.id, { capability: body.capability, name: body.name, data: body.data, app: body.app })
     res.writeHead(204).end()
   }
 
@@ -347,7 +349,8 @@ export function createDeviceRoutes(options: {
     markDeviceActive(db, device.id)
     const la = devices.liveActivities
     try {
-      if (body.op === 'start') json(res, 200, la.startHere(body.hob, device, body.args))
+      if (body.app !== undefined && !isClientName(body.app)) throw new HttpError(400, 'app must be the name of a hob, like spools')
+      if (body.op === 'start') json(res, 200, la.startHere(body.hob, device, body.args, body.app))
       else if (body.op === 'update') json(res, 200, await la.update(body.hob, body.id, body.args, 'all'))
       else json(res, 200, await la.end(body.hob, body.id, body.args, 'all'))
     } catch (err) {

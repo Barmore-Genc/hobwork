@@ -118,7 +118,7 @@ final class PrintBridge: BridgeCapability {
                     controller.present(animated: true, completionHandler: done)
                 }
             }
-            guard completed else { throw BridgeError.cancelled("Printing was cancelled") }
+            guard completed else { throw BridgeError.cancelled("Printing was canceled") }
             let printer = await controller.printInfo?.printerID.flatMap(URL.init(string:)).asyncMap(Self.printer(at:))
             return (printer, paper.chosen)
         }
@@ -194,7 +194,7 @@ final class PrintBridge: BridgeCapability {
             } else {
                 completed = operation.run()
             }
-            guard completed else { throw BridgeError.cancelled("Printing was cancelled") }
+            guard completed else { throw BridgeError.cancelled("Printing was canceled") }
             let used = operation.printInfo
             let printer = PrinterMemory.Printer(id: used.printer.name, name: used.printer.name, lastUsedAt: Date())
             return (printer, used.paperSize)

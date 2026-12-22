@@ -98,7 +98,7 @@ export function MakeApps() {
           <fieldset>
             <legend className="float-left font-semibold">Which hobs?</legend>
             <button type="button" onClick={() => setChosen(all ? [] : hobs.map(({ hob }) => hob))} className="float-right min-h-10 text-sm font-semibold text-muted underline underline-offset-4">
-              {all ? 'Untick all' : 'Tick all'}
+              {all ? 'Uncheck all' : 'Check all'}
             </button>
             <ul className="clear-both">
               {hobs.map(({ hob }) => (

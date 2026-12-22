@@ -30,7 +30,7 @@ enum CommandSummary {
             let seconds = args?["seconds"]?.numberValue.map { Int($0) } ?? 0
             return "Timer set for \(duration(seconds))"
         case ("alarms", "cancel"):
-            return "Alarm cancelled"
+            return "Alarm canceled"
         case ("alarms", _):
             return "Alarms checked"
         case ("health", _):

@@ -92,7 +92,7 @@ function ConnectForm({ query, request }: { query: Record<string, string>; reques
 
       <div className="mt-6 flex flex-col-reverse gap-3 sm:flex-row sm:justify-end">
         <Button variant="quiet" className="min-h-12 w-full sm:w-auto" onClick={() => answer('deny')} disabled={busy !== null}>
-          {busy === 'deny' ? 'Cancelling…' : 'Cancel'}
+          {busy === 'deny' ? 'Canceling…' : 'Cancel'}
         </Button>
         <Button type="submit" variant="primary" className="min-h-12 w-full sm:w-auto" disabled={busy !== null || !name.trim()}>
           {busy === 'allow' ? 'Connecting…' : 'Connect device'}

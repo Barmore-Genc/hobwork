@@ -82,7 +82,7 @@ async function runTool(
     },
   })
   if (overflow.signal.aborted) throw new ProjectError('The workspace returned too much data')
-  if (options.signal?.aborted) throw new ProjectError('The request was cancelled')
+  if (options.signal?.aborted) throw new ProjectError('The request was canceled')
   if (signal.aborted) throw new ProjectError(`The workspace did not answer within ${timeoutMs / 1000}s`)
 
   let parsed

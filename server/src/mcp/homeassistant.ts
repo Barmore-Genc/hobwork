@@ -596,7 +596,7 @@ export function registerHomeAssistantTools(server: McpServer, ha: HomeAssistant)
         if (outcome === 'timeout') {
           return text(`The trigger did not fire within ${timeout_seconds} seconds.`)
         }
-        if (outcome === 'aborted') return text('Cancelled.')
+        if (outcome === 'aborted') return text('Canceled.')
         return json({ fired: true, variables: outcome.variables, context: outcome.context })
       } finally {
         clearTimeout(timer)

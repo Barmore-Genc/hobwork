@@ -60,3 +60,41 @@ enum HobPageOpener {
         }
     }
 }
+
+/// What a hob's own app does with links to hob pages: the app shows one hob, so it opens
+/// that hob's pages itself and hands the others on.
+@MainActor
+struct HobAppLinks {
+    var hob: String
+    /// Shows a path on the hob's own origin.
+    var openPage: (String) -> Void
+    /// Hands a link to whichever app owns it.
+    var openElsewhere: (URL) -> Void
+
+    /// Takes the pages intents ask for, such as a Live Activity button that opens the app.
+    func install() {
+        HobPageOpener.setHandler(take)
+    }
+
+    func take(_ link: HobLink) {
+        if link.hob == hob {
+            openPage(link.path.isEmpty ? "/" : link.path)
+        } else {
+            openElsewhere(link.url)
+        }
+    }
+
+    /// A widget or Live Activity of this app opens it with a `hobwork://open` link. False
+    /// for a URL that is not a link to a hob page.
+    func take(_ url: URL) -> Bool {
+        guard let link = HobLink(url: url) else { return false }
+        take(link)
+        return true
+    }
+
+    /// A notification that names no page links to the hob's page in the Hobwork web UI,
+    /// which in the hob's own app is its start page.
+    nonisolated static func notificationPath(_ path: String, hob: String) -> String {
+        path == "/projects/\(hob)" ? "/p/\(hob)/" : path
+    }
+}

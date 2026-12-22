@@ -71,8 +71,14 @@ and Battery, and links to the hob (tags, QR codes) open in it. The `HobApp` targ
 built once per hob. It shows `/p/<hob>/` in a web view with the same native bridge as the
 Hobwork app (NFC with hand-off, camera scanning, printing, sharing, clipboard, haptics, local
 notifications). The hob's notifications come to it through the push relay, opened by its own
-notification service extension (built and embedded with it). It has no socket, so
-alarms, Live Activities and Apple Home stay with the Hobwork app.
+notification service extension (built and embedded with it). The hob's Live Activities run in
+it too, started and updated by push with its own tokens, and a tap on a notification, card or
+widget opens the page in this app. It has no socket, so alarms, commands and Apple Home stay
+with the Hobwork app. Open a hob app once after installing or updating it, so the host has its
+grant and start token; until then its cards run in the Hobwork app.
+
+A link that leaves Hobwork, in either app, opens in the installed app its universal link belongs
+to, else in Safari (`OutsideLinks`).
 
 Sign in once: the app reads the Hobwork app's pairing from the Keychain group they share, and
 asks the host for its own web session (`app: <hob>`), so neither app signs the other out.
@@ -239,7 +245,7 @@ The camera bridge (`Web/Bridge/Capabilities/CameraBridge.swift`) presents Vision
 
 Code shared by the app and the widget extension is in `Hobwork/Shared/LiveActivities/` and `Hobwork/Shared/Hobs/` (iOS only, not in the notification service extension). The widget extension also takes the host API, Keychain and push files it needs (see `project.yml`); it reads the device token and pairing keys from the Keychain under the app group's access group.
 
-- **Live Activities**: `HobworkActivityAttributes` (`hob`, `id`, and a `ContentState` of title, subtitle, swatches, icon, tint, `endsAt`, `startedAt`, `progress`, `value`, `valueLabel`, `button`, `open`, `stillRunning`). The relay puts sealed attributes and state under `{ "hobwork": <envelope> }`; decoding opens them with the pairing's keys and falls back to "Open Hobwork to see this." when they do not open. `LiveActivities` (`Capabilities/LiveActivities/`) runs the host's `liveActivities.start`, `update` and `end` calls; a start first ends activities running under the same ID. `LiveActivityTokens` registers the push-to-start token and each activity's token with the relay under the pairing's grant and reports the relay's IDs to the host (`startToken`, `state`); the last start token is kept in the app group so a launch does not report it again. The button runs `LiveActivityButtonIntent`, which sends `liveActivities` / `action` to the host. Hob pages use the `liveActivities` bridge capability.
+- **Live Activities**: `HobworkActivityAttributes` (`hob`, `id`, and a `ContentState` of title, subtitle, swatches, icon, tint, `endsAt`, `startedAt`, `progress`, `value`, `valueLabel`, `button`, `open`, `stillRunning`). The relay puts sealed attributes and state under `{ "hobwork": <envelope> }`; decoding opens them with the pairing's keys and falls back to "Open Hobwork to see this." when they do not open. `LiveActivities` (`Capabilities/LiveActivities/`) runs the host's `liveActivities.start`, `update` and `end` calls; a start first ends activities running under the same ID. `LiveActivityTokens` registers the push-to-start token and each activity's token with the relay under the pairing's grant and reports the relay's IDs to the host (`startToken`, `state`); the last start token is kept in the app group, one file per app, so a launch does not report it again. A hob app names its hob (`app`) in these events and in card starts, and takes `hobwork://open` links of its own hob itself (`HobAppLinks`). The button runs `LiveActivityButtonIntent`, which sends `liveActivities` / `action` to the host. Hob pages use the `liveActivities` bridge capability.
 - **Widget**: "Hob" shows what a hob's widget route answers (`GET /api/devices/widgets/<hob>`), refreshing at `refreshAt` or every 30 minutes, and the host's `widgets.reload` call and background push reload it.
 - **Intents**: "Run Hob Action" asks for the action's parameters one by one, posts it to the host and says its answer; "Open Hob Page" opens a hob page. Both are App Shortcuts, Settings > Siri Shortcuts lists what to say for each, and the "Hob Action" and "Hob Page" controls use them. Taps on widgets and Live Activities use `hobwork://open?hob=<hob>&path=<path>`, which the app opens at `/p/<hob><path>`. iOS refuses `OpenURLIntent` with that scheme, so "Open Hob Page" and Live Activity buttons that open the app run in the foreground, and "Run Hob Action" runs in the background and continues in the foreground (`continueInForeground`) only for actions that open a page. Each loads the page through `HobPageOpener`.
 

@@ -7,7 +7,7 @@ import { personOf } from '../people.ts'
 import { getProject } from '../projects.ts'
 import { liveActivitySize, MAX_PAYLOAD_BYTES, PayloadTooLarge, type LiveActivityEvent, type PushSender } from './push/relay.ts'
 import { DeviceError, type DeviceRegistry } from './registry.ts'
-import { getDevice, setLiveActivityStartToken, type Device } from './store.ts'
+import { appPush, appStartToken, getDevice, hobAppName as appName, hobApps, setAppPush, setAppStartToken, setLiveActivityStartToken, type Device, type Push } from './store.ts'
 
 export const CAPABILITY = 'liveActivities'
 // iOS ends an activity 8 hours after it started. Restarting a quarter of an
@@ -312,6 +312,8 @@ export type DeviceRow = {
   sentAt: number | null
   sentState: DeviceState | null
   stillRunning: boolean
+  // The hob whose own app runs the card, null for the Hobwork app.
+  app: string | null
 }
 
 const SELECT_ACTIVITY = 'SELECT a.*, p.name AS project FROM live_activities a JOIN projects p ON p.id = a.project_id'
@@ -341,6 +343,7 @@ function toDeviceRow(row: Record<string, unknown>): DeviceRow {
     sentAt: row.sent_at === null ? null : Date.parse(String(row.sent_at)),
     sentState: row.sent_state === null ? null : (JSON.parse(String(row.sent_state)) as DeviceState),
     stillRunning: Number(row.still_running) === 1,
+    app: row.app == null ? null : String(row.app),
   }
 }
 
@@ -390,14 +393,34 @@ function deviceRow(db: DatabaseSync, activityId: string, deviceId: number): Devi
 }
 
 // The device was sent a start: the activity there is new.
-function recordStart(db: DatabaseSync, row: ActivityRow, deviceId: number, state: DeviceState, activity: string | null, now: number) {
+function recordStart(db: DatabaseSync, row: ActivityRow, deviceId: number, app: string | null, state: DeviceState, activity: string | null, now: number) {
   db.prepare(
-    `INSERT INTO live_activity_devices (activity_id, device_id, state, activity, token, started_at, sent_revision, sent_at, sent_state, still_running)
-     VALUES (?1, ?2, 'starting', ?3, NULL, ?4, ?5, ?4, ?6, 0)
+    `INSERT INTO live_activity_devices (activity_id, device_id, state, activity, token, started_at, sent_revision, sent_at, sent_state, still_running, app)
+     VALUES (?1, ?2, 'starting', ?3, NULL, ?4, ?5, ?4, ?6, 0, ?7)
      ON CONFLICT (activity_id, device_id) DO UPDATE SET state = 'starting', activity = excluded.activity, token = NULL,
        started_at = excluded.started_at, sent_revision = excluded.sent_revision, sent_at = excluded.sent_at,
-       sent_state = excluded.sent_state, still_running = 0`,
-  ).run(row.id, deviceId, activity, iso(now), row.revision, JSON.stringify(state))
+       sent_state = excluded.sent_state, still_running = 0, app = excluded.app`,
+  ).run(row.id, deviceId, activity, iso(now), row.revision, JSON.stringify(state), app)
+}
+
+// Puts a device's row back as it was before a start that failed.
+function restoreRow(db: DatabaseSync, row: DeviceRow) {
+  db.prepare(
+    `UPDATE live_activity_devices SET state = ?, activity = ?, token = ?, started_at = ?, sent_revision = ?, sent_at = ?, sent_state = ?,
+       still_running = ?, app = ? WHERE activity_id = ? AND device_id = ?`,
+  ).run(
+    row.state,
+    row.activity,
+    row.token,
+    iso(row.startedAt),
+    row.sentRevision,
+    row.sentAt === null ? null : iso(row.sentAt),
+    row.sentState === null ? null : JSON.stringify(row.sentState),
+    row.stillRunning ? 1 : 0,
+    row.app,
+    row.activityId,
+    row.deviceId,
+  )
 }
 
 function recordSent(db: DatabaseSync, activityId: string, deviceId: number, revision: number, state: DeviceState, now: number) {
@@ -421,6 +444,9 @@ function forgetDeviceRow(db: DatabaseSync, activityId: string, deviceId: number)
 const LIVE: DeviceRowState[] = ['starting', 'active']
 
 // Sending
+
+// How a card reached a device, and the hob app when it was not the Hobwork app.
+type Sent = { delivery: 'app' | 'push' | 'queued'; app?: string }
 
 export type LiveActivitiesDeps = {
   host: Host
@@ -456,12 +482,24 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     return row.id
   }
 
-  function allows(device: Device): boolean {
-    return device.platform === 'ios' && device.capabilities.includes(CAPABILITY)
+  // The hob's own app can show its cards, with the relay's ID of its start token.
+  function hobAppStarter(device: Device, hob: string): { push: Push; token: string } | undefined {
+    if (!relay) return undefined
+    const push = appPush(db, device.id, hob)
+    const token = appStartToken(db, device.id, hob)
+    return push && token ? { push, token } : undefined
   }
 
-  function requireAllowed(device: Device): Device {
-    if (!allows(device)) {
+  const hobwork = (device: Device) => device.capabilities.includes(CAPABILITY)
+
+  // hob left out means any of its apps will do.
+  function allows(device: Device, hob?: string): boolean {
+    if (device.platform !== 'ios') return false
+    return hobwork(device) || (hob === undefined ? hobApps(db, device.id) : [hob]).some((app) => hobAppStarter(device, app))
+  }
+
+  function requireAllowed(device: Device, hob?: string): Device {
+    if (!allows(device, hob)) {
       throw new DeviceError(
         'unsupported',
         `${device.name} does not allow Live Activities. Live Activities need the Hobwork app on an iPhone or iPad, with Live Activities turned on for Hobwork in its settings`,
@@ -470,10 +508,10 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     return device
   }
 
-  function personTargets(person: number, which: 'all' | 'lastActive'): Device[] {
+  function personTargets(person: number, which: 'all' | 'lastActive', hob: string): Device[] {
     const owned = deps.personDevices(person)
     if (!owned) throw new DeviceError('unknown_person', `No person with ID ${JSON.stringify(person)}. ctx.people() lists them`)
-    const usable = owned.filter(allows)
+    const usable = owned.filter((d) => allows(d, hob))
     if (!usable.length) throw new DeviceError('unreachable', `Person ${person} has no device that allows Live Activities`)
     return which === 'lastActive' ? usable.slice(0, 1) : usable
   }
@@ -526,16 +564,21 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     }
   }
 
+  // Sends one Live Activity push with the grant of the app it is for: a hob's
+  // own app (app), or the Hobwork app (null).
   async function push(
     device: Device,
     row: ActivityRow,
+    app: string | null,
     options: { event: LiveActivityEvent; token: string; state: DeviceState; priority: 5 | 10; dismissalDate?: number; ttlS: number },
   ): Promise<void> {
+    const who = app === null ? device.name : `the ${appName(app)} on ${device.name}`
     if (!relay) throw new DeviceError('unreachable', `${device.name} is not connected, and this Hobwork host does not send push notifications`)
-    if (!device.push) throw new DeviceError('unreachable', `${device.name} is not connected, and it has not registered for push notifications`)
+    const grant = app === null ? device.push : appPush(db, device.id, app)
+    if (!grant) throw new DeviceError('unreachable', `${who} is not connected, and it has not registered for push notifications`)
     let result
     try {
-      result = await relay.sendLiveActivity(device.push, {
+      result = await relay.sendLiveActivity(grant, {
         activity: options.token,
         event: options.event,
         priority: options.priority,
@@ -548,103 +591,135 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       })
     } catch (err) {
       if (err instanceof PayloadTooLarge) throw new DeviceError('too_large', err.message)
-      throw new DeviceError('push_failed', `Could not reach the push relay for ${device.name}: ${(err as Error).message}`)
+      throw new DeviceError('push_failed', `Could not reach the push relay for ${who}: ${(err as Error).message}`)
     }
     if (result.ok) return
     if (result.gone) {
-      db.prepare('UPDATE devices SET push_grant = NULL, push_key = NULL WHERE id = ?').run(device.id)
-      setLiveActivityStartToken(db, device.id, null)
+      if (app === null) {
+        db.prepare('UPDATE devices SET push_grant = NULL, push_key = NULL WHERE id = ?').run(device.id)
+        setLiveActivityStartToken(db, device.id, null)
+      } else setAppPush(db, device.id, app, null)
     } else if (result.activityGone) {
-      if (options.event === 'start') setLiveActivityStartToken(db, device.id, null)
-      else db.prepare('UPDATE live_activity_devices SET token = NULL WHERE activity_id = ? AND device_id = ? AND token = ?').run(row.id, device.id, options.token)
+      if (options.event !== 'start') {
+        db.prepare('UPDATE live_activity_devices SET token = NULL WHERE activity_id = ? AND device_id = ? AND token = ?').run(row.id, device.id, options.token)
+      } else if (app === null) setLiveActivityStartToken(db, device.id, null)
+      else setAppStartToken(db, device.id, app, null)
     }
-    throw new DeviceError('push_failed', `The push relay refused the Live Activity push for ${device.name}: ${result.reason}`)
+    throw new DeviceError('push_failed', `The push relay refused the Live Activity push for ${who}: ${result.reason}`)
   }
 
-  // A new activity on the device: started by the app when it is open, else by
-  // a push-to-start push. The row comes first, since the app may report the
-  // activity before the call returns.
-  async function startOn(device: Device, row: ActivityRow): Promise<'app' | 'push'> {
+  // Ends the card another app on the device still shows, before a new one of
+  // the same activity starts elsewhere, so there are never two.
+  async function retire(device: Device, row: ActivityRow, previous: DeviceRow): Promise<void> {
+    const state = deviceState(row.content, previous.stillRunning)
+    const at = Math.floor(now() / 1000)
+    try {
+      if (previous.app === null && (await overSocket(device, 'end', { id: row.id, state, dismissAt: at })).sent) return
+      if (previous.token) await push(device, row, previous.app, { event: 'end', token: previous.token, state, priority: 10, dismissalDate: at, ttlS: 12 * 60 * 60 })
+    } catch (err) {
+      deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`)
+    }
+  }
+
+  // A push that starts the card: recorded first, since the app may report the
+  // activity before the call returns, and recorded as behind when there is a
+  // picture, so the app's token report sends it.
+  async function startByPush(device: Device, row: ActivityRow, app: string | null, token: string, state: DeviceState): Promise<void> {
+    const started = withoutImage(state)
+    recordStart(db, row, device.id, app, started, null, now())
+    if (state.image !== undefined) recordSent(db, row.id, device.id, row.revision - 1, started, now())
+    await push(device, row, app, { event: 'start', token, state: started, priority: 10, ttlS: 60 * 60 })
+  }
+
+  // A new activity on the device. It starts in the hob's own app when that can
+  // take it (app null asks for the Hobwork app), else in the Hobwork app: by
+  // its socket when it is open, else by a push-to-start push.
+  async function startOn(device: Device, row: ActivityRow, app: string | null = row.project): Promise<Sent> {
     const previous = deviceRow(db, row.id, device.id)
     const state = deviceState(row.content, false)
-    recordStart(db, row, device.id, state, null, now())
     try {
+      const hobApp = app === null ? undefined : hobAppStarter(device, app)
+      if (app !== null && hobApp) {
+        try {
+          await startByPush(device, row, app, hobApp.token, state)
+          return { delivery: 'push', app }
+        } catch (err) {
+          if (!hobwork(device) || (err instanceof DeviceError && err.code === 'too_large')) throw err
+          deps.projectLog(
+            row.project,
+            'warn',
+            `Live Activity ${JSON.stringify(row.key)} did not start in the ${appName(app)} on ${device.name}, so the Hobwork app gets it: ${(err as Error).message}`,
+          )
+        }
+      }
+      recordStart(db, row, device.id, null, state, null, now())
       const socket = await overSocket(device, 'start', { hob: row.project, ...socketArgs(row, state) })
       if (socket.sent) {
         const activity = isObject(socket.value) && typeof socket.value.activity === 'string' ? socket.value.activity : null
         if (activity) db.prepare('UPDATE live_activity_devices SET activity = ? WHERE activity_id = ? AND device_id = ? AND activity IS NULL').run(activity, row.id, device.id)
-        return 'app'
+        return { delivery: 'app' }
       }
       const offline = socket.reason ? `${device.name} did not answer (${socket.reason})` : `${device.name} is not connected`
-      if (!device.liveActivityStartToken) {
+      const startToken = getDevice(db, device.id)?.liveActivityStartToken
+      if (!startToken) {
         throw new DeviceError('unreachable', `${offline}, and its app has not allowed starting Live Activities while it is closed. Opening the Hobwork app on it once fixes that`)
       }
-      const started = withoutImage(state)
-      // Recorded as behind before the push, so the app's token report sends the picture.
-      if (state.image !== undefined) recordSent(db, row.id, device.id, row.revision - 1, started, now())
-      await push(device, row, { event: 'start', token: device.liveActivityStartToken, state: started, priority: 10, ttlS: 60 * 60 })
-      return 'push'
+      await startByPush(device, row, null, startToken, state)
+      return { delivery: 'push' }
     } catch (err) {
-      if (previous) {
-        db.prepare(
-          'UPDATE live_activity_devices SET state = ?, activity = ?, token = ?, started_at = ?, sent_revision = ?, sent_at = ?, sent_state = ?, still_running = ? WHERE activity_id = ? AND device_id = ?',
-        ).run(
-          previous.state,
-          previous.activity,
-          previous.token,
-          iso(previous.startedAt),
-          previous.sentRevision,
-          previous.sentAt === null ? null : iso(previous.sentAt),
-          previous.sentState === null ? null : JSON.stringify(previous.sentState),
-          previous.stillRunning ? 1 : 0,
-          row.id,
-          device.id,
-        )
-      } else forgetDeviceRow(db, row.id, device.id)
+      if (previous) restoreRow(db, previous)
+      else forgetDeviceRow(db, row.id, device.id)
       throw err
     }
   }
 
   // The latest content to a device that shows the activity. force skips the
-  // wait for progress-only changes.
-  async function updateOn(device: Device, row: ActivityRow, current: DeviceRow, force = false): Promise<'app' | 'push' | 'queued'> {
+  // wait for progress-only changes. A hob app has no socket.
+  async function updateOn(device: Device, row: ActivityRow, current: DeviceRow, force = false): Promise<Sent> {
     const state = deviceState(row.content, current.stillRunning)
-    const socket = await overSocket(device, 'update', socketArgs(row, state))
-    if (socket.sent) {
-      recordSent(db, row.id, device.id, row.revision, state, now())
-      if (isObject(socket.value) && socket.value.updated === false && current.state === 'active') setDeviceState(db, row.id, device.id, 'ended')
-      return 'app'
+    const app = current.app ?? undefined
+    if (current.app === null) {
+      const socket = await overSocket(device, 'update', socketArgs(row, state))
+      if (socket.sent) {
+        recordSent(db, row.id, device.id, row.revision, state, now())
+        if (isObject(socket.value) && socket.value.updated === false && current.state === 'active') setDeviceState(db, row.id, device.id, 'ended')
+        return { delivery: 'app' }
+      }
     }
-    if (!current.token) return 'queued'
+    if (!current.token) return { delivery: 'queued', app }
     const minor = current.sentState !== null && onlyProgressChanged(current.sentState, state)
     if (minor && !force && current.sentAt !== null && now() - current.sentAt < PUSH_INTERVAL_MS) {
-      if (Math.abs((state.progress ?? 0) - (current.sentState?.progress ?? 0)) < PROGRESS_STEP) return 'queued'
+      if (Math.abs((state.progress ?? 0) - (current.sentState?.progress ?? 0)) < PROGRESS_STEP) return { delivery: 'queued', app }
     }
-    await push(device, row, { event: 'update', token: current.token, state, priority: minor ? 5 : 10, ttlS: 60 * 60 })
+    await push(device, row, current.app, { event: 'update', token: current.token, state, priority: minor ? 5 : 10, ttlS: 60 * 60 })
     recordSent(db, row.id, device.id, row.revision, state, now())
-    return 'push'
+    return { delivery: 'push', app }
   }
 
-  async function endOn(device: Device, row: ActivityRow, current: DeviceRow, dismissAt: number | undefined): Promise<'app' | 'push' | 'queued'> {
+  async function endOn(device: Device, row: ActivityRow, current: DeviceRow, dismissAt: number | undefined): Promise<Sent> {
     const state = deviceState(row.content, current.stillRunning)
+    const app = current.app ?? undefined
     setDeviceState(db, row.id, device.id, 'ended')
-    const socket = await overSocket(device, 'end', { id: row.id, state, ...(dismissAt !== undefined ? { dismissAt } : {}) })
-    if (socket.sent) {
-      recordSent(db, row.id, device.id, row.revision, state, now())
-      return 'app'
+    if (current.app === null) {
+      const socket = await overSocket(device, 'end', { id: row.id, state, ...(dismissAt !== undefined ? { dismissAt } : {}) })
+      if (socket.sent) {
+        recordSent(db, row.id, device.id, row.revision, state, now())
+        return { delivery: 'app' }
+      }
     }
     // Ended once the app reports the token (stateEvent).
-    if (!current.token) return 'queued'
-    await push(device, row, { event: 'end', token: current.token, state, priority: 10, dismissalDate: dismissAt, ttlS: 12 * 60 * 60 })
+    if (!current.token) return { delivery: 'queued', app }
+    await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: dismissAt, ttlS: 12 * 60 * 60 })
     recordSent(db, row.id, device.id, row.revision, state, now())
-    return 'push'
+    return { delivery: 'push', app }
   }
 
-  async function each(rows: { device: Device; run: () => Promise<'app' | 'push' | 'queued'> }[]): Promise<LiveActivityDelivery[]> {
+  async function each(rows: { device: Device; run: () => Promise<Sent> }[]): Promise<LiveActivityDelivery[]> {
     return Promise.all(
       rows.map(async ({ device, run }): Promise<LiveActivityDelivery> => {
         try {
-          return { device: device.name, delivery: await run() }
+          const { delivery, app } = await run()
+          return { device: device.name, delivery, ...(app !== undefined ? { hobApp: app } : {}) }
         } catch (err) {
           const error = err instanceof DeviceError ? err : new DeviceError('device_error', (err as Error).message)
           return { device: device.name, error: { code: error.code, message: error.message } }
@@ -735,13 +810,17 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
 
   // The bridge's start from a page in the app: the app starts the activity
   // itself, so this only records it and answers what to show.
-  function startHere(project: string, device: Device, args: unknown) {
-    requireAllowed(device)
+  // from is the hob app the page is in, undefined for the Hobwork app.
+  function startHere(project: string, device: Device, args: unknown, from?: string) {
+    if (from === undefined) requireAllowed(device)
     const parsed = parseStart(args)
     checkSize(project, parsed.content)
     const row = saveStart(db, projectId(project), parsed, now())
     const state = deviceState(row.content, false)
-    recordStart(db, row, device.id, state, null, now())
+    const app = from ?? null
+    const previous = deviceRow(db, row.id, device.id)
+    recordStart(db, row, device.id, app, state, null, now())
+    if (previous && LIVE.includes(previous.state) && previous.app !== app) void retire(device, row, previous)
     return { id: row.key, activity: { hob: project, ...socketArgs(row, state) } }
   }
 
@@ -756,13 +835,14 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
 
   // The app reports activities it runs, their push tokens, and when the
   // person dismissed one or iOS ended it.
-  async function stateEvent(device: Device, data: Record<string, unknown>): Promise<void> {
+  async function stateEvent(device: Device, data: Record<string, unknown>, from?: string): Promise<void> {
     const { id, activity, state, token } = data
     if (typeof id !== 'string' || !UUID.test(id) || typeof activity !== 'string' || !activity || activity.length > 128) return
     if (token !== undefined && (typeof token !== 'string' || !TOKEN.test(token))) return
     const current = deviceRow(db, id, device.id)
     const row = getActivity(db, id)
-    if (!current || !row) return
+    // Only the app that runs the card says what happens to it.
+    if (!current || !row || current.app !== (from ?? null)) return
     if (state === 'active') {
       if (current.activity !== null && current.activity !== activity) return
       db.prepare('UPDATE live_activity_devices SET activity = ?, token = coalesce(?, token) WHERE activity_id = ? AND device_id = ?').run(
@@ -773,7 +853,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       )
       const next = deviceRow(db, id, device.id)!
       if (current.state === 'ended' && next.token) {
-        await push(device, row, { event: 'end', token: next.token, state: deviceState(row.content, next.stillRunning), priority: 10, ttlS: 12 * 60 * 60 }).catch(
+        await push(device, row, next.app, { event: 'end', token: next.token, state: deviceState(row.content, next.stillRunning), priority: 10, ttlS: 12 * 60 * 60 }).catch(
           (err: unknown) => deps.projectLog(row.project, 'warn', `Ending Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
         )
         return
@@ -792,10 +872,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     setDeviceState(db, id, device.id, state)
   }
 
-  function startTokenEvent(device: Device, data: Record<string, unknown>) {
+  function startTokenEvent(device: Device, data: Record<string, unknown>, from?: string) {
     const { token } = data
     if (token !== null && (typeof token !== 'string' || !TOKEN.test(token))) return
-    setLiveActivityStartToken(db, device.id, token)
+    if (from === undefined) setLiveActivityStartToken(db, device.id, token)
+    else setAppStartToken(db, device.id, from, token)
   }
 
   // The button: runs its route like a notification action. Resolves once the
@@ -856,21 +937,23 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
   }
 
   async function pastLimit(device: Device, row: ActivityRow, current: DeviceRow): Promise<void> {
-    const canRestart = registry.connected(device.id) || Boolean(relay && device.push && device.liveActivityStartToken)
+    // It restarts in the app that runs it.
+    const canRestart =
+      registry.connected(device.id) || Boolean(relay && device.push && device.liveActivityStartToken) || Boolean(current.app && hobAppStarter(device, current.app))
     // The new activity starts before the old one ends, so a failed start
     // leaves the old one to show "Still running". The app ends an activity
     // with the same ID itself when it starts one.
     if (row.pastLimit === 'restart' && canRestart) {
-      let delivery: 'app' | 'push' | undefined
+      let started: Sent | undefined
       try {
-        delivery = await startOn(device, row)
+        started = await startOn(device, row, current.app)
       } catch (err) {
         deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit failed: ${(err as Error).message}. It shows "Still running" instead`)
       }
-      if (delivery) {
-        if (delivery === 'push' && current.token) {
+      if (started) {
+        if (started.delivery === 'push' && current.token) {
           const state = deviceState(row.content, false)
-          await push(device, row, { event: 'end', token: current.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
+          await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
             (err: unknown) => deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
           )
         }
@@ -887,12 +970,12 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
 
   return {
     async startOnDevice(project: string, deviceName: string, args: unknown) {
-      const device = requireAllowed(deps.findReachable(deviceName))
+      const device = requireAllowed(deps.findReachable(deviceName), project)
       return startFor(project, parseStart(args), [device])
     },
     async startForPerson(project: string, person: number, args: unknown) {
       const parsed = parseStart(args, { person: true })
-      return startFor(project, parsed, personTargets(person, parsed.devices))
+      return startFor(project, parsed, personTargets(person, parsed.devices, project))
     },
     update: (project: string, key: unknown, changes: unknown, scope: Scope) => update(project, key, changes, scope),
     end: (project: string, key: unknown, options: unknown, scope: Scope) => end(project, key, options, scope),

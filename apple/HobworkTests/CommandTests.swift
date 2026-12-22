@@ -222,7 +222,7 @@ struct CommandSummaryTests {
         #expect(summary("alarms", "set", #"{"title":"Bins","at":"2026-05-04T19:00:00Z"}"#) == "Alarm \u{201C}Bins\u{201D} set for 19:00")
         #expect(summary("alarms", "set", #"{"at":"2026-05-05T09:30:00Z"}"#) == "Alarm set for Tue 09:30")
         #expect(summary("alarms", "timer", #"{"title":"Tea","seconds":270}"#) == "Timer set for 4 min 30 s")
-        #expect(summary("alarms", "cancel", #"{"id":"x"}"#) == "Alarm cancelled")
+        #expect(summary("alarms", "cancel", #"{"id":"x"}"#) == "Alarm canceled")
     }
 
     @Test func describesFailures() {

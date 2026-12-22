@@ -442,6 +442,8 @@ function forgetDeviceRow(db: DatabaseSync, activityId: string, deviceId: number)
 }
 
 const LIVE: DeviceRowState[] = ['starting', 'active']
+// How long Apple keeps trying to deliver a start push.
+const START_TTL_S = 60 * 60
 
 // Sending
 
@@ -633,7 +635,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     const started = withoutImage(state)
     recordStart(db, row, device.id, app, started, null, now())
     if (state.image !== undefined) recordSent(db, row.id, device.id, row.revision - 1, started, now())
-    await push(device, row, app, { event: 'start', token, state: started, priority: 10, ttlS: 60 * 60 })
+    await push(device, row, app, { event: 'start', token, state: started, priority: 10, ttlS: START_TTL_S })
   }
 
   // A new activity on the device. It starts in the hob's own app when that can
@@ -736,6 +738,12 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     )
   }
 
+  // Still starting with nothing heard from the device after Apple has dropped
+  // the start push, so there is no card and there will be none.
+  function startExpired(row: DeviceRow): boolean {
+    return row.state === 'starting' && !row.token && !row.activity && now() - row.startedAt > START_TTL_S * 1000
+  }
+
   async function startFor(project: string, parsed: ParsedStart, targets: Device[]): Promise<{ id: string; devices: LiveActivityDelivery[] }> {
     const id = projectId(project)
     checkSize(project, parsed.content)
@@ -749,7 +757,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
             run: () => Promise.reject(new DeviceError('dismissed', `${device.name} dismissed this Live Activity, so it is not shown there again until it ends`)),
           }
         }
-        if (current && LIVE.includes(current.state)) return { device, run: () => updateOn(device, row, current, true) }
+        if (current && LIVE.includes(current.state) && !startExpired(current)) return { device, run: () => updateOn(device, row, current, true) }
         return { device, run: () => startOn(device, row) }
       }),
     )
@@ -952,23 +960,28 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     // leaves the old one to show "Still running". The app ends an activity
     // with the same ID itself when it starts one.
     if (row.pastLimit === 'restart' && canRestart) {
+      const endOld = async () => {
+        if (!current.token) return
+        const state = deviceState(row.content, false)
+        await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
+          (err: unknown) => deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
+        )
+      }
       let started: Sent | undefined
       try {
         started = await startOn(device, row, current.app)
       } catch (err) {
         if (err instanceof MayHaveArrived) {
-          deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit: ${err.message}. Nothing else is sent, so there are not two cards`)
+          deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit: ${err.message}. No other start is sent, so there are not two new cards`)
+          // The new card's start has replaced the old one's token here, so this
+          // is the last chance to end it.
+          await endOld()
           return
         }
         deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit failed: ${(err as Error).message}. It shows "Still running" instead`)
       }
       if (started) {
-        if (started.delivery === 'push' && current.token) {
-          const state = deviceState(row.content, false)
-          await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
-            (err: unknown) => deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
-          )
-        }
+        if (started.delivery === 'push') await endOld()
         return
       }
     }

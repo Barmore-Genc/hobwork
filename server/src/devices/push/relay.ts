@@ -68,6 +68,19 @@ export class PushMayHaveArrived extends Error {}
 
 // The connection was never made, so nothing was sent.
 const NOT_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'ENETUNREACH', 'EHOSTUNREACH', 'UND_ERR_CONNECT_TIMEOUT'])
+// A certificate the TLS handshake refused, which comes before the request.
+const BAD_CERTIFICATE = /CERT|SELF_SIGNED|UNABLE_TO_VERIFY_LEAF|^ERR_TLS_/
+
+type ConnectError = { code?: string; syscall?: string; errors?: { syscall?: string }[] }
+
+function neverSent(cause: ConnectError | undefined): boolean {
+  const code = cause?.code
+  if (code === undefined) return false
+  if (NOT_SENT.has(code) || BAD_CERTIFICATE.test(code)) return true
+  // Also how a connection that was already made times out, so only the connect counts.
+  // With more than one address, each one's error is listed.
+  return code === 'ETIMEDOUT' && (cause!.errors ?? [cause!]).every((error) => error.syscall === 'connect')
+}
 
 // The relay's words go into logs and to hobs. Its error for an Apple it could not
 // reach names the address it asked, which ends in the device's token, so addresses
@@ -200,8 +213,7 @@ export function createRelayPush(options: {
     try {
       res = await doFetch(endpoint, request)
     } catch (err) {
-      const code = (err as { cause?: { code?: string } }).cause?.code
-      if (code !== undefined && NOT_SENT.has(code)) throw err
+      if (neverSent((err as { cause?: ConnectError }).cause)) throw err
       throw new PushMayHaveArrived(withoutSecrets((err as Error).message), { cause: err })
     }
     if (res.ok) {

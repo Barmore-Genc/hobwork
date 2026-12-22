@@ -731,17 +731,40 @@ test('a refusal from Apple falls back to the Hobwork app', async () => {
   expect(app.calls.map((c) => c.method)).toEqual(['start'])
 })
 
-test('a relay that was never reached falls back to the Hobwork app', async () => {
+// What fetch throws when the connection was never made, as Node words each case.
+const failed = (cause: object) => new TypeError('fetch failed', { cause: Object.assign(new Error('connect'), cause) })
+
+test.each([
+  ['refused the connection', { code: 'ECONNREFUSED' }],
+  ['has a certificate nobody signed', { code: 'DEPTH_ZERO_SELF_SIGNED_CERT' }],
+  ['has an expired certificate', { code: 'CERT_HAS_EXPIRED' }],
+  ['has a certificate for another name', { code: 'ERR_TLS_CERT_ALTNAME_INVALID' }],
+  ['did not answer the connection', { code: 'ETIMEDOUT', syscall: 'connect' }],
+  ['did not answer on any address', { code: 'ETIMEDOUT', errors: [{ syscall: 'connect' }, { syscall: 'connect' }] }],
+])('a relay that %s was never reached, so the Hobwork app gets the card', async (_, cause) => {
   const phone = pair('kaan-iphone')
   const app = connect(phone)
   await hobApp(phone)
   relayFetch = async () => {
-    throw new TypeError('fetch failed', { cause: Object.assign(new Error('connect ECONNREFUSED'), { code: 'ECONNREFUSED' }) })
+    throw failed(cause)
   }
 
   const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
   expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'app' }])
   expect(app.calls.map((c) => c.method)).toEqual(['start'])
+})
+
+test('a connection that timed out after it was made may have carried the push', async () => {
+  const phone = pair('kaan-iphone')
+  const app = connect(phone)
+  await hobApp(phone)
+  relayFetch = async () => {
+    throw failed({ code: 'ETIMEDOUT', syscall: 'read' })
+  }
+
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', error: { code: 'push_failed', message: expect.any(String) } }])
+  expect(app.calls).toEqual([])
 })
 
 test('a start by the Hobwork app with no answer in time is still starting, and is not sent twice', async () => {
@@ -769,8 +792,25 @@ test('a restart before the 8 hour limit with no answer in time sends nothing els
   clock += RESTART_AFTER_MS
   await devices.liveActivities.tick()
   await devices.liveActivities.tick()
-  expect(sent(appPushes('kaan-iphone')).slice(1)).toEqual([['start', 'start-app-kaan-iphone']])
+  // The old card's token is forgotten with the new start, so it is ended now or never.
+  expect(sent(appPushes('kaan-iphone')).slice(1)).toEqual([['start', 'start-app-kaan-iphone'], ['end', 'update-app']])
   expect(pushes('kaan-iphone')).toEqual([])
+})
+
+// Apple drops a start push it could not deliver within an hour.
+test('a card still starting after the push expired is sent again', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  loseHobAppAnswers()
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  relayFetch = fetch
+
+  clock += 59 * 60_000
+  expect((await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)).devices).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+  expect(relay.received).toHaveLength(1)
+  clock += 2 * 60_000
+  expect((await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)).devices).toEqual([{ device: 'kaan-iphone', delivery: 'push', hobApp: 'filament' }])
+  expect(sent(appPushes('kaan-iphone'))).toEqual([['start', 'start-app-kaan-iphone'], ['start', 'start-app-kaan-iphone']])
 })
 
 async function startFromHandler(): Promise<string[]> {

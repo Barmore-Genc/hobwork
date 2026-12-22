@@ -6,6 +6,7 @@ import { contentSecurityPolicy, type CspSources } from './csp.ts'
 import { fileStats, sendFile, within } from '../static.ts'
 import { ADD_PAGE_PATH, addPage } from './add-page.ts'
 import { PUSH_SCRIPT_TAG } from '../apps/push-page.ts'
+import { withStartFallback, withoutRetry } from './page-start.ts'
 
 export function uiHeaders(frameAncestors: string, csp?: CspSources): Record<string, string> {
   return {
@@ -53,7 +54,13 @@ function sendIndex(req: IncomingMessage, res: ServerResponse, options: UiOptions
   const { build, project, frameAncestors, csp } = options
   const path = join(build, 'index.html')
   if (!fileStats(path)) return sendUiText(res, frameAncestors, 404, `${project} has no app to show.`, csp)
-  const html = Buffer.from(withHead(readFileSync(path, 'utf8'), { base: '/', icons: hasIcons(build), push: options.push ?? false }))
+  const retried = withoutRetry(req.url ?? '/')
+  if (retried !== undefined) {
+    res.writeHead(303, { ...uiHeaders(frameAncestors, csp), location: retried, 'cache-control': 'no-store' }).end()
+    return
+  }
+  const page = withHead(readFileSync(path, 'utf8'), { base: '/', icons: hasIcons(build), push: options.push ?? false })
+  const html = Buffer.from(withStartFallback(page, req.url ?? '/'))
   res.writeHead(200, {
     ...uiHeaders(frameAncestors, csp),
     'content-type': 'text/html; charset=utf-8',

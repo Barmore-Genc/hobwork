@@ -311,7 +311,7 @@ test('route writes from the app need the CSRF header and its own origin', async 
 })
 
 // A hob whose script or style sheet did not load would otherwise be a blank page with no way out.
-test('an empty root says the page did not start, with a button that loads it again', async () => {
+test('an empty root says the page has not started, with a button that loads it again', async () => {
   const index = '<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/assets/a.js"></script></body></html>'
   const build = `mkdir -p dist/handlers/src && printf '%s' '${index}' > dist/index.html`
   await createProject(host, 'blank')
@@ -322,7 +322,7 @@ test('an empty root says the page did not start, with a button that loads it aga
 
   const root = /<div id="root">([\s\S]*)<\/div><script/.exec(res.body)?.[1] ?? ''
   expect(root).toContain('id="hobwork-not-started"')
-  expect(root).toContain('This page did not start.')
+  expect(root).toContain('This page has not started yet.')
   expect(root).toMatch(/<form[^>]*>[\s\S]*<button[^>]*type="submit"[^>]*>Try again<\/button>/)
   // No script, which the policy blocks, and no link, which <base href="/"> would send to the start page.
   expect(root).not.toMatch(/<script|\son[a-z]+=|href=/i)
@@ -342,8 +342,14 @@ test('trying again keeps the query of a deep link', async () => {
   await release('blank', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
   const { cookie } = signedIn(host)
   const headers = { cookie: appSessionCookie(host, cookie, 'blank'), ...page }
-  const res = await send('http://blank.apps.hobwork.test/spools/3?tab=all&q=a+%22b%22%20%3Cc%3E&tab=two', { headers })
-  expect([...res.body.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m) => [m[1], m[2]])).toEqual([
+  // The mark of an earlier try is left out, so trying again never piles them up.
+  const res = await send('http://blank.apps.hobwork.test/spools/3?tab=all&q=a+%22b%22%20%3Cc%3E&tab=two&hobwork-retry=12', { headers })
+  const fields = [...res.body.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m) => [m[1], m[2]])
+  // A new address each time: WebKit does not load the same one again when it has a fragment.
+  const retry = fields.pop()!
+  expect(retry[0]).toBe('hobwork-retry')
+  expect(Number(retry[1])).toBeGreaterThan(12)
+  expect(fields).toEqual([
     ['tab', 'all'],
     ['q', 'a &quot;b&quot; &lt;c&gt;'],
     ['tab', 'two'],

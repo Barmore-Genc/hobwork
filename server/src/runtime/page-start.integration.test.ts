@@ -38,6 +38,8 @@ let server: Server
 let base = ''
 let browser: Browser
 let assets: 'served' | 'missing' | 'slow' = 'served'
+// A slow connection or a large bundle: well short of the wait for the message.
+const SLOW_MS = 12_000
 
 async function build(): Promise<string> {
   const source = join(dir, 'source')
@@ -67,7 +69,7 @@ beforeAll(async () => {
     const rest = new URL(req.url!, 'http://page').pathname.slice(1)
     const serve = () => serveProjectUi(req, res, { project: 'spools', build: dist, rest, frameAncestors: "'none'" })
     if (!rest.startsWith('assets/') || assets === 'served') return serve()
-    if (assets === 'slow') return void setTimeout(serve, 3000)
+    if (assets === 'slow') return void setTimeout(serve, SLOW_MS)
     res.writeHead(404, { 'cache-control': 'no-store' }).end()
   })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -82,7 +84,7 @@ afterAll(async () => {
   if (dir) rmSync(dir, { recursive: true, force: true })
 })
 
-const messageText = (page: Page) => page.getByText('This page did not start.')
+const messageText = (page: Page) => page.getByText('This page has not started yet.')
 
 describe.skipIf(!enabled)('a hob page in a real browser', () => {
   test('that loses its script and style sheet says so after a while, and starts when tried again', async () => {
@@ -91,10 +93,10 @@ describe.skipIf(!enabled)('a hob page in a real browser', () => {
     try {
       await page.goto(`${base}/spools/3?tab=all`)
       expect(await page.evaluate('document.visibilityState')).toBe('visible')
-      await page.waitForTimeout(2000)
+      await page.waitForTimeout(12_000)
       expect(await messageText(page).isVisible()).toBe(false)
 
-      await messageText(page).waitFor({ state: 'visible', timeout: 10_000 })
+      await messageText(page).waitFor({ state: 'visible', timeout: 15_000 })
       const colors = () =>
         page.evaluate<string[]>("(({ backgroundColor, color }) => [backgroundColor, color])(getComputedStyle(document.getElementById('hobwork-not-started')))")
       await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' })
@@ -105,8 +107,19 @@ describe.skipIf(!enabled)('a hob page in a real browser', () => {
       expect(dark[0]).not.toBe(dark[1])
       expect(dark[0]).not.toBe(light[0])
 
-      // Text at 200%: nothing leaves the screen and the button stays easy to hit.
-      await page.evaluate("document.documentElement.style.fontSize = '200%'")
+      // Text at 310%: nothing leaves the screen, no word is split and the button stays easy to hit.
+      await page.evaluate("document.documentElement.style.fontSize = '310%'")
+      // The number of lines each word of the message and the button is drawn on.
+      const split = await page.evaluate<string[]>(`[...document.querySelectorAll('#hobwork-not-started p, #hobwork-not-started button')].flatMap((el) => {
+        const text = el.firstChild
+        return [...text.data.matchAll(/\\S+/g)].filter((word) => {
+          const range = document.createRange()
+          range.setStart(text, word.index)
+          range.setEnd(text, word.index + word[0].length)
+          return range.getClientRects().length > 1
+        }).map((word) => word[0])
+      })`)
+      expect(split).toEqual([])
       const button = page.getByRole('button', { name: 'Try again' })
       const box = (await button.boundingBox())!
       expect(box.height).toBeGreaterThanOrEqual(44)
@@ -119,7 +132,25 @@ describe.skipIf(!enabled)('a hob page in a real browser', () => {
       await button.click()
       await page.getByRole('heading', { name: 'Spools' }).waitFor({ timeout: 10_000 })
       expect(await page.locator('#hobwork-not-started').count()).toBe(0)
-      expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/spools/3?tab=all')
+      expect(new URL(page.url()).pathname).toBe('/spools/3')
+      expect(new URL(page.url()).searchParams.get('tab')).toBe('all')
+    } finally {
+      await page.close()
+    }
+  }, 60_000)
+
+  test('is loaded again by every try, with a fragment in its address', async () => {
+    assets = 'missing'
+    const page = await browser.newPage()
+    try {
+      await page.goto(`${base}/spools/3?tab=all#sec`)
+      for (let attempt = 0; attempt < 3; attempt++) {
+        await page.evaluate("window.mark = 1; document.querySelector('#hobwork-not-started button').click()")
+        await page.waitForFunction('window.mark === undefined', undefined, { timeout: 10_000 })
+        await page.waitForLoadState()
+      }
+      const url = new URL(page.url())
+      expect([url.pathname, url.searchParams.get('tab'), url.hash, url.searchParams.getAll('hobwork-retry').length]).toEqual(['/spools/3', 'all', '#sec', 1])
     } finally {
       await page.close()
     }
@@ -132,7 +163,7 @@ describe.skipIf(!enabled)('a hob page in a real browser', () => {
       await page.goto(`${base}/`, { waitUntil: 'commit' })
       await messageText(page).waitFor({ state: 'attached' })
       // While the script is on its way.
-      await page.waitForTimeout(1000)
+      await page.waitForTimeout(SLOW_MS - 1500)
       expect(await messageText(page).isVisible()).toBe(false)
       await page.getByRole('heading', { name: 'Spools' }).waitFor({ timeout: 10_000 })
       expect(await page.locator('#hobwork-not-started').count()).toBe(0)

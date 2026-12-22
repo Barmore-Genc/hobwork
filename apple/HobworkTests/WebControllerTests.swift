@@ -259,9 +259,20 @@ struct BlankPageTests {
     @Test mutating func tryAgainOnABlankPageAsksTheServerForEverything() async throws {
         let pages = try await open(Self.broken)
         try #require(try await eventually { web.isBlank })
-        web.refresh()
+        await web.tryAgain()
         #expect(try await eventually { pages.requests(for: "/").count == 2 })
         #expect(pages.requests(for: "/").last?.lowercased().contains("cache-control: no-cache") == true)
+    }
+
+    /// It drew after the last look, so there is nothing to reload.
+    @Test mutating func tryAgainUncoversAPageThatHasDrawnSinceTheLastLook() async throws {
+        let pages = try await open(#"<div id="root"></div>"#)
+        try #require(try await eventually { web.isBlank })
+        _ = try await web.webView.evaluateJavaScript("document.getElementById('root').textContent = 'Spools'")
+        await web.tryAgain()
+        #expect(!web.isBlank)
+        try await settle()
+        #expect(pages.requests(for: "/").count == 1)
     }
 
     @Test mutating func tryAgainOnAnEmptyAddressOpensHome() async throws {

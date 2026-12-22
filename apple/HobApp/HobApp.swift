@@ -146,7 +146,7 @@ struct HobAppView: View {
                     HobWebView(webView: model.web.webView)
                         .ignoresSafeArea(edges: .bottom)
                     if !model.web.hasLoaded || model.web.isBlank, model.web.loadError == nil {
-                        HobLoadingView(name: model.name, blank: model.web.isBlank, retry: { model.web.refresh() })
+                        HobLoadingView(name: model.name, blank: model.web.isBlank, retry: { Task { await model.web.tryAgain() } })
                             .transition(.opacity)
                     }
                     if let error = model.web.loadError {

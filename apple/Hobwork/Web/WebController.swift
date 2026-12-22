@@ -337,6 +337,14 @@ final class WebController: NSObject {
         }
     }
 
+    /// For Try Again over a blank page. One that has drawn since the last look is uncovered
+    /// as it is, so nothing on it is lost.
+    func tryAgain() async {
+        await checkDrawn()
+        if hasDrawn { return }
+        refresh()
+    }
+
     /// For the app coming to the front: a page that is still blank is asked for again.
     func retryIfBlank() async {
         guard !givingTimeToDraw else { return }

@@ -118,7 +118,7 @@ struct BlankPageView: View {
         } description: {
             Text("It loaded with nothing to show.")
         } actions: {
-            Button("Try Again") { web.refresh() }
+            Button("Try Again") { Task { await web.tryAgain() } }
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
         }

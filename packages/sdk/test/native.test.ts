@@ -479,6 +479,15 @@ test('shortcuts.set sends the list under one key, and has() tells whether the ap
   expect(seen).toEqual([{ shortcuts: [{ id: 'light', title: 'Light a candle', url: '/#light' }] }])
 })
 
+test('image.removeBackground sends the picture and answers a PNG', async () => {
+  const seen: unknown[] = []
+  bridge = createFakeBridge({ 'image.removeBackground': (args) => (seen.push(args), { data: 'AQID', type: 'image/png' }) })
+  const cut = await native.image.removeBackground(new Blob([new Uint8Array([4, 5])]))
+  expect(seen).toEqual([{ data: 'BAU=' }])
+  expect(cut.type).toBe('image/png')
+  expect([...new Uint8Array(await cut.arrayBuffer())]).toEqual([1, 2, 3])
+})
+
 test('text.read sends the picture as base64 and the words, and has() tells whether the app offers it', async () => {
   const seen: unknown[] = []
   bridge = createFakeBridge({ 'text.read': (args) => (seen.push(args), { text: 'A\nB', lines: [], codes: [] }) })

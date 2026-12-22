@@ -240,6 +240,7 @@ final class HobAppModel {
         ))
         router.register(PermissionsBridge(source: permissions))
         router.register(ClipboardBridge())
+        router.register(ImageBridge())
         router.register(TextBridge())
         router.register(WidgetsBridge(hob: hob) { WidgetCenter.shared.reloadAllTimelines() })
         router.register(LocalNotificationsBridge())

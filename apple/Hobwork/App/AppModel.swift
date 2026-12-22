@@ -590,6 +590,7 @@ final class AppModel {
         ))
         router.register(PermissionsBridge(source: permissions))
         router.register(ClipboardBridge())
+        router.register(ImageBridge())
         router.register(TextBridge())
         router.register(LocalNotificationsBridge())
         router.register(PrintBridge(memory: printers))

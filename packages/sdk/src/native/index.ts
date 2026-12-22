@@ -23,6 +23,7 @@ import { openSettings, permissions } from './permissions.ts'
 import { print } from './print.ts'
 import { share } from './share.ts'
 import { shortcuts } from './shortcuts.ts'
+import { image } from './image.ts'
 import { text } from './text.ts'
 import { widgets } from './widgets.ts'
 
@@ -95,5 +96,6 @@ export const native = {
   share,
   shortcuts,
   text,
+  image,
   widgets,
 }

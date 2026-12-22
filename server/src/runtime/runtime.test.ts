@@ -1155,3 +1155,33 @@ test('handlers browse through the host, only for the sites hobwork.json declares
   expect(await allowed.json()).toMatchObject({ ok: true })
   expect(calls[1]).toMatchObject({ session: { project: 'filament', branch: 'add-spools' } })
 })
+
+test('a VM lost while the runner starts leaves no rejection unhandled', async () => {
+  const unhandled: unknown[] = []
+  const record = (reason: unknown) => void unhandled.push(reason)
+  process.on('unhandledRejection', record)
+  try {
+    start({
+      createSandbox: async (options) => ({
+        ...(await sandboxes.factory(options)),
+        exec: (command) => ({
+          result: command.includes('main.ts')
+            ? Promise.reject(new Error('the VM is gone'))
+            : Promise.resolve({ exitCode: 0, timedOut: false, killed: false, stdout: '', stderr: '' }),
+          async kill() {},
+        }),
+        // Fails before anything waits for the runner's result.
+        async ingress() {
+          await new Promise((resolve) => setImmediate(resolve))
+          throw new Error('the VM is gone')
+        },
+      }),
+    })
+    // Going live starts the runtime.
+    await expect(deploy()).rejects.toThrow('the VM is gone')
+    await new Promise((resolve) => setImmediate(resolve))
+    expect(unhandled).toEqual([])
+  } finally {
+    process.off('unhandledRejection', record)
+  }
+})

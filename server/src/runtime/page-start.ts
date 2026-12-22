@@ -33,7 +33,6 @@ const escape = (text: string): string => text.replace(/[&<>"]/g, (c) => ENTITIES
 // would follow <base href="/"> to the start page. A form without an action goes to
 // the page's own address, with its query replaced by the fields, so they repeat it.
 function message(query: URLSearchParams): string {
-  query.delete(RETRY)
   query.append(RETRY, String(Date.now()))
   const fields = [...query].map(([name, value]) => `<input type="hidden" name="${escape(name)}" value="${escape(value)}">`).join('')
   // Inline and important, so a hob's reduced motion rules cannot cancel the wait.
@@ -41,6 +40,19 @@ function message(query: URLSearchParams): string {
     `<div id="${ID}" style="animation: ${ID} 0s ${SHOW_AFTER_SECONDS}s forwards !important">${STYLE}` +
     `<form>${fields}<p>This page has not started yet.</p><button type="submit">Try again</button></form></div>`
   )
+}
+
+// The address a try landed on without its mark, for a redirect, so that a shared link
+// does not carry it. Nothing for any other address.
+export function withoutRetry(requestUrl: string): string | undefined {
+  const query = requestUrl.indexOf('?')
+  if (query === -1) return undefined
+  const fields = requestUrl.slice(query + 1).split('&')
+  const rest = fields.filter((field) => !field.startsWith(`${RETRY}=`))
+  if (rest.length === fields.length) return undefined
+  // One leading slash: two would name another site.
+  const path = `/${requestUrl.slice(0, query).replace(/^[/\\]+/, '')}`
+  return rest.length ? `${path}?${rest.join('&')}` : path
 }
 
 export function withStartFallback(html: string, requestUrl: string): string {

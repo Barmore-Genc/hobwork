@@ -342,18 +342,34 @@ test('trying again keeps the query of a deep link', async () => {
   await release('blank', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
   const { cookie } = signedIn(host)
   const headers = { cookie: appSessionCookie(host, cookie, 'blank'), ...page }
-  // The mark of an earlier try is left out, so trying again never piles them up.
-  const res = await send('http://blank.apps.hobwork.test/spools/3?tab=all&q=a+%22b%22%20%3Cc%3E&tab=two&hobwork-retry=12', { headers })
+  const res = await send('http://blank.apps.hobwork.test/spools/3?tab=all&q=a+%22b%22%20%3Cc%3E&tab=two', { headers })
   const fields = [...res.body.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m) => [m[1], m[2]])
   // A new address each time: WebKit does not load the same one again when it has a fragment.
   const retry = fields.pop()!
   expect(retry[0]).toBe('hobwork-retry')
-  expect(Number(retry[1])).toBeGreaterThan(12)
+  expect(Number(retry[1])).toBeGreaterThan(0)
   expect(fields).toEqual([
     ['tab', 'all'],
     ['q', 'a &quot;b&quot; &lt;c&gt;'],
     ['tab', 'two'],
   ])
+})
+
+// The mark has done its work once the request is here, and a shared link should not carry it.
+test('a try again is redirected to the address without its mark', async () => {
+  const index = '<!doctype html><html><head></head><body><div id="root"></div></body></html>'
+  const build = `mkdir -p dist/handlers/src && printf '%s' '${index}' > dist/index.html`
+  await createProject(host, 'retried')
+  await release('retried', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
+  const { cookie } = signedIn(host)
+  const headers = { cookie: appSessionCookie(host, cookie, 'retried'), ...page }
+  const get = (path: string) => send(`http://retried.apps.hobwork.test${path}`, { headers })
+
+  const res = await get('/spools/3?tab=all&q=a+b&hobwork-retry=12')
+  expect([res.status, res.headers.location, res.headers['cache-control']]).toEqual([303, '/spools/3?tab=all&q=a+b', 'no-store'])
+  expect((await get('/?hobwork-retry=12')).headers.location).toBe('/')
+  // Never to another site.
+  expect((await get('//elsewhere.test/x?hobwork-retry=12')).headers.location ?? '/').toMatch(/^\/(?![/\\])/)
 })
 
 test('a page with no empty root is served as built', async () => {

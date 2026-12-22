@@ -150,7 +150,7 @@ describe.skipIf(!enabled)('a hob page in a real browser', () => {
         await page.waitForLoadState()
       }
       const url = new URL(page.url())
-      expect([url.pathname, url.searchParams.get('tab'), url.hash, url.searchParams.getAll('hobwork-retry').length]).toEqual(['/spools/3', 'all', '#sec', 1])
+      expect([url.pathname, url.searchParams.get('tab'), url.hash, url.searchParams.getAll('hobwork-retry').length]).toEqual(['/spools/3', 'all', '#sec', 0])
     } finally {
       await page.close()
     }

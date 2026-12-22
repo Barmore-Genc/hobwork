@@ -293,7 +293,7 @@ type GuestFiles = {
   writeGuestFile(path: string, data: Buffer | Uint8Array | string): Promise<void>
 }
 
-class GondolinSandbox implements Sandbox {
+export class GondolinSandbox implements Sandbox {
   readonly id: string
   readonly exited: Promise<void>
   #vm: VM
@@ -340,6 +340,10 @@ class GondolinSandbox implements Sandbox {
     const kill = (): Promise<void> => {
       killed = true
       killing ??= this.#kill(execId, proc)
+      // The kill script fails when the VM stops under it. Timeouts and aborts
+      // do not wait for it, so it needs a handler here. Callers that await
+      // still get the error.
+      killing.catch(() => {})
       return killing
     }
 
@@ -390,7 +394,11 @@ class GondolinSandbox implements Sandbox {
       write: (data) => proc.write(Buffer.from(data)),
       end: () => proc.end(),
       resize: (rows, cols) => proc.resize(rows, cols),
-      kill: () => (killing ??= this.#kill(execId, proc)),
+      kill: () => {
+        killing ??= this.#kill(execId, proc)
+        killing.catch(() => {})
+        return killing
+      },
     }
   }
 

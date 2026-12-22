@@ -121,6 +121,13 @@ export function sendFile(
   }
   const stream = handle ? handle.createReadStream({ start, end }) : createReadStream(path, { start, end })
   stream.on('error', () => res.destroy())
+  // pipe leaves the source open when the client goes away, and Node ends the
+  // process when it garbage collects an open FileHandle.
+  if (res.destroyed) {
+    stream.destroy()
+    return
+  }
+  res.on('close', () => stream.destroy())
   stream.pipe(res)
 }
 

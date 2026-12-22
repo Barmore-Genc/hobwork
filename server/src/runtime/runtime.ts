@@ -600,6 +600,8 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         },
         onOutput: outputLogger(project, deployed.branch, tail),
       })
+      // Nothing awaits this until waitReady, and the VM can be lost before then.
+      proc.result.catch(() => {})
       const url = await sandbox.ingress(RUNNER_PORT)
       await waitReady(url, token, proc.result, tail)
       inst = {

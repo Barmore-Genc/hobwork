@@ -5,7 +5,7 @@ import type { Caller } from '../../../packages/sdk/src/people.ts'
 import type { Host } from '../host.ts'
 import { personOf } from '../people.ts'
 import { getProject } from '../projects.ts'
-import { liveActivitySize, MAX_PAYLOAD_BYTES, PayloadTooLarge, type LiveActivityEvent, type PushSender } from './push/relay.ts'
+import { liveActivitySize, MAX_PAYLOAD_BYTES, PayloadTooLarge, PushMayHaveArrived, type LiveActivityEvent, type PushSender } from './push/relay.ts'
 import { DeviceError, type DeviceRegistry } from './registry.ts'
 import { appPush, appStartToken, getDevice, hobAppName as appName, hobApps, setAppPush, setAppStartToken, setLiveActivityStartToken, type Device, type Push } from './store.ts'
 
@@ -442,8 +442,13 @@ function forgetDeviceRow(db: DatabaseSync, activityId: string, deviceId: number)
 }
 
 const LIVE: DeviceRowState[] = ['starting', 'active']
+// How long Apple keeps trying to deliver a start push.
+const START_TTL_S = 60 * 60
 
 // Sending
+
+// A push that may have arrived. Sending the card another way could show it twice.
+class MayHaveArrived extends DeviceError {}
 
 // How a card reached a device, and the hob app when it was not the Hobwork app.
 type Sent = { delivery: 'app' | 'push' | 'queued'; app?: string }
@@ -591,9 +596,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       })
     } catch (err) {
       if (err instanceof PayloadTooLarge) throw new DeviceError('too_large', err.message)
+      if (err instanceof PushMayHaveArrived) throw new MayHaveArrived('push_failed', `No answer from the push relay for ${who}, so the push may or may not have arrived: ${err.message}`)
       throw new DeviceError('push_failed', `Could not reach the push relay for ${who}: ${(err as Error).message}`)
     }
     if (result.ok) return
+    if (result.unknown) throw new MayHaveArrived('push_failed', `The Live Activity push for ${who} may or may not have arrived: ${result.reason}`)
     if (result.gone) {
       if (app === null) {
         db.prepare('UPDATE devices SET push_grant = NULL, push_key = NULL WHERE id = ?').run(device.id)
@@ -628,7 +635,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     const started = withoutImage(state)
     recordStart(db, row, device.id, app, started, null, now())
     if (state.image !== undefined) recordSent(db, row.id, device.id, row.revision - 1, started, now())
-    await push(device, row, app, { event: 'start', token, state: started, priority: 10, ttlS: 60 * 60 })
+    await push(device, row, app, { event: 'start', token, state: started, priority: 10, ttlS: START_TTL_S })
   }
 
   // A new activity on the device. It starts in the hob's own app when that can
@@ -644,7 +651,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
           await startByPush(device, row, app, hobApp.token, state)
           return { delivery: 'push', app }
         } catch (err) {
-          if (!hobwork(device) || (err instanceof DeviceError && err.code === 'too_large')) throw err
+          if (!hobwork(device) || err instanceof MayHaveArrived || (err instanceof DeviceError && err.code === 'too_large')) throw err
           deps.projectLog(
             row.project,
             'warn',
@@ -667,6 +674,13 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       await startByPush(device, row, null, startToken, state)
       return { delivery: 'push' }
     } catch (err) {
+      // A card that may be there stays 'starting', so it is not sent again, and
+      // the app's report of its token makes it active.
+      if (err instanceof MayHaveArrived) {
+        // No sent time marks a start nothing answered for, see startExpired.
+        db.prepare('UPDATE live_activity_devices SET sent_at = NULL WHERE activity_id = ? AND device_id = ?').run(row.id, device.id)
+        throw err
+      }
       if (previous) restoreRow(db, previous)
       else forgetDeviceRow(db, row.id, device.id)
       throw err
@@ -728,6 +742,13 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     )
   }
 
+  // A start with no clear answer, still not heard of after Apple has dropped the
+  // push, so there is no card and there will be none. An accepted start stays:
+  // its card may be on screen with an app that never woke to report it.
+  function startExpired(row: DeviceRow): boolean {
+    return row.state === 'starting' && row.sentAt === null && !row.token && !row.activity && now() - row.startedAt > START_TTL_S * 1000
+  }
+
   async function startFor(project: string, parsed: ParsedStart, targets: Device[]): Promise<{ id: string; devices: LiveActivityDelivery[] }> {
     const id = projectId(project)
     checkSize(project, parsed.content)
@@ -741,7 +762,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
             run: () => Promise.reject(new DeviceError('dismissed', `${device.name} dismissed this Live Activity, so it is not shown there again until it ends`)),
           }
         }
-        if (current && LIVE.includes(current.state)) return { device, run: () => updateOn(device, row, current, true) }
+        if (current && LIVE.includes(current.state) && !startExpired(current)) return { device, run: () => updateOn(device, row, current, true) }
         return { device, run: () => startOn(device, row) }
       }),
     )
@@ -769,7 +790,8 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     const targets = liveRows(current, scope)
     if (!targets.length) return { updated: false, devices: [] }
     const row = saveContent(db, current.id, content, now())
-    const devices = await each(targets.map(({ device, current }) => ({ device, run: () => updateOn(device, row, current) })))
+    // A hob told a start is on its way only updates, so an expired one starts here.
+    const devices = await each(targets.map(({ device, current }) => ({ device, run: () => (startExpired(current) ? startOn(device, row) : updateOn(device, row, current)) })))
     return { updated: true, devices }
   }
 
@@ -944,19 +966,28 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     // leaves the old one to show "Still running". The app ends an activity
     // with the same ID itself when it starts one.
     if (row.pastLimit === 'restart' && canRestart) {
+      const endOld = async () => {
+        if (!current.token) return
+        const state = deviceState(row.content, false)
+        await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
+          (err: unknown) => deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
+        )
+      }
       let started: Sent | undefined
       try {
         started = await startOn(device, row, current.app)
       } catch (err) {
+        if (err instanceof MayHaveArrived) {
+          deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit: ${err.message}. No other start is sent, so there are not two new cards`)
+          // The new card's start has replaced the old one's token here, so this
+          // is the last chance to end it.
+          await endOld()
+          return
+        }
         deps.projectLog(row.project, 'warn', `Restarting Live Activity ${JSON.stringify(row.key)} on ${device.name} before iOS's 8 hour limit failed: ${(err as Error).message}. It shows "Still running" instead`)
       }
       if (started) {
-        if (started.delivery === 'push' && current.token) {
-          const state = deviceState(row.content, false)
-          await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
-            (err: unknown) => deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
-          )
-        }
+        if (started.delivery === 'push') await endOld()
         return
       }
     }

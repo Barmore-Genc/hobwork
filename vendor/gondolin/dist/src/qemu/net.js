@@ -401,6 +401,11 @@ export class QemuNetworkBackend extends EventEmitter {
             cleanupSshTcpSession(this, session);
         }
         this.tcpSessions.clear();
+        // An answer waiting for the guest to take more can never go on now. Fail
+        // it, so its body is canceled and what it reads from is closed.
+        for (const key of [...this.flowResumeWaiters.keys()]) {
+            this.settleFlowResume(key, GUEST_CLOSED_ERR);
+        }
     }
     pickTrustedDnsServer() {
         const servers = this.trustedDnsServers;

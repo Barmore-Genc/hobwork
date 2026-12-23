@@ -65,9 +65,10 @@ struct OnboardingView: View {
                             .focused($focused)
                             .submitLabel(.go)
                             .onSubmit(pair)
-                        PasteButton(payloadType: String.self) { strings in
-                            if let text = strings.first { hostInput = text.trimmingCharacters(in: .whitespacesAndNewlines) }
+                        PasteControl { text in
+                            hostInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         }
+                        .frame(width: 112, height: Family.minTap)
                         .frame(minHeight: 44)
                     } header: {
                         Text("Host address")

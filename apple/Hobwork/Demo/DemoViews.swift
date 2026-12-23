@@ -38,9 +38,13 @@
         }
 
         private var exit: some View {
-            Button("Exit Demo") { model.exitDemo() }
-                .font(.subheadline.weight(.semibold))
-                .frame(minHeight: 44)
+            Button { model.exitDemo() } label: {
+                // Inside the button, so all of it takes the tap, not just the words.
+                Text("Exit Demo")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(minWidth: Family.minTap, minHeight: Family.minTap)
+                    .contentShape(.rect)
+            }
         }
     }
 

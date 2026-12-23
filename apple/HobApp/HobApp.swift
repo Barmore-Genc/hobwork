@@ -145,8 +145,8 @@ struct HobAppView: View {
                 ZStack {
                     HobWebView(webView: model.web.webView)
                         .ignoresSafeArea(edges: .bottom)
-                    if !model.web.hasLoaded, model.web.loadError == nil {
-                        HobLoadingView(name: model.name, retry: { model.web.refresh() })
+                    if !model.web.hasLoaded || model.web.isBlank, model.web.loadError == nil {
+                        HobLoadingView(name: model.name, blank: model.web.isBlank, retry: { Task { await model.web.tryAgain() } })
                             .transition(.opacity)
                     }
                     if let error = model.web.loadError {
@@ -164,6 +164,7 @@ struct HobAppView: View {
                 }
                 .background(topColor.ignoresSafeArea())
                 .animation(.easeOut(duration: 0.3), value: model.web.hasLoaded)
+                .animation(.easeOut(duration: 0.3), value: model.web.isBlank)
                 .alert(model.notice ?? "", isPresented: noticeShown) {
                     Button("OK", role: .cancel) {}
                 }
@@ -190,9 +191,11 @@ struct HobAppView: View {
 /// Until the hob's page has drawn: the launch screen again (the hob's icon, 96 points, in the
 /// middle of its background), so the switch from one to the other cannot be seen. The icon
 /// breathes gently, a spinner fades in below it only when the page is slow, and the whole
-/// view fades out once the page is ready.
+/// view fades out once the page is ready. A page that loaded and drew nothing brings it back,
+/// with Try Again at once.
 struct HobLoadingView: View {
     let name: String
+    let blank: Bool
     let retry: () -> Void
     @State private var slow = false
     @State private var verySlow = false
@@ -210,20 +213,23 @@ struct HobLoadingView: View {
             ProgressView()
                 .tint(.white)
                 .controlSize(.large)
-                .opacity(slow ? 1 : 0)
+                .opacity(slow && !blank ? 1 : 0)
                 .offset(y: 96)
                 .accessibilityLabel("Opening \(name)")
-            if verySlow {
+            if verySlow || blank {
                 VStack(spacing: 12) {
-                    Text("Still opening \(name)")
+                    Text(blank ? "\(name) did not start" : "Still opening \(name)")
                         .font(.subheadline)
                         .foregroundStyle(.white.opacity(0.65))
                         .multilineTextAlignment(.center)
+                        .fixedSize(horizontal: false, vertical: true)
                     Button("Try Again", action: retry)
                         .buttonStyle(FamilySecondaryButton())
-                        .frame(width: 200)
+                        .frame(maxWidth: 320)
                 }
-                .offset(y: 160)
+                .padding(.horizontal, 28)
+                // Starts under the icon, or under the spinner, and grows downward with large text.
+                .alignmentGuide(VerticalAlignment.center) { _ in blank ? -80 : -128 }
                 .transition(.opacity)
             }
         }

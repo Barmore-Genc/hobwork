@@ -310,6 +310,80 @@ test('route writes from the app need the CSRF header and its own origin', async 
   expect(JSON.parse(ok.body)).toEqual({ added: 'red' })
 })
 
+// A hob whose script or style sheet did not load would otherwise be a blank page with no way out.
+test('an empty root says the page has not started, with a button that loads it again', async () => {
+  const index = '<!doctype html><html><head></head><body><div id="root"></div><script type="module" src="/assets/a.js"></script></body></html>'
+  const build = `mkdir -p dist/handlers/src && printf '%s' '${index}' > dist/index.html`
+  await createProject(host, 'blank')
+  await release('blank', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
+  const { cookie } = signedIn(host)
+  const headers = { cookie: appSessionCookie(host, cookie, 'blank'), ...page }
+  const res = await send('http://blank.apps.hobwork.test/', { headers })
+
+  const root = /<div id="root">([\s\S]*)<\/div><script/.exec(res.body)?.[1] ?? ''
+  expect(root).toContain('id="hobwork-not-started"')
+  expect(root).toContain('This page has not started yet.')
+  expect(root).toMatch(/<form[^>]*>[\s\S]*<button[^>]*type="submit"[^>]*>Try again<\/button>/)
+  // No script, which the policy blocks, and no link, which <base href="/"> would send to the start page.
+  expect(root).not.toMatch(/<script|\son[a-z]+=|href=/i)
+  expect(root).not.toMatch(/<form[^>]*action=/)
+  // The inline style that hides it for a while is allowed by the policy.
+  expect(root).toContain('<style>')
+  expect(res.headers['content-security-policy']).toContain("style-src 'self' 'unsafe-inline'")
+  expect(Number(res.headers['content-length'])).toBe(Buffer.byteLength(res.body))
+  const head = await send('http://blank.apps.hobwork.test/', { method: 'HEAD', headers })
+  expect(head.headers['content-length']).toBe(res.headers['content-length'])
+})
+
+// A GET form replaces the query with its own fields, so the page's query has to be among them.
+test('trying again keeps the query of a deep link', async () => {
+  const build = `mkdir -p dist/handlers/src && printf '%s' '<!doctype html><head></head><div id="root"></div>' > dist/index.html`
+  await createProject(host, 'blank')
+  await release('blank', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
+  const { cookie } = signedIn(host)
+  const headers = { cookie: appSessionCookie(host, cookie, 'blank'), ...page }
+  const res = await send('http://blank.apps.hobwork.test/spools/3?tab=all&q=a+%22b%22%20%3Cc%3E&tab=two', { headers })
+  const fields = [...res.body.matchAll(/<input type="hidden" name="([^"]*)" value="([^"]*)">/g)].map((m) => [m[1], m[2]])
+  // A new address each time: WebKit does not load the same one again when it has a fragment.
+  const retry = fields.pop()!
+  expect(retry[0]).toBe('hobwork-retry')
+  expect(Number(retry[1])).toBeGreaterThan(0)
+  expect(fields).toEqual([
+    ['tab', 'all'],
+    ['q', 'a &quot;b&quot; &lt;c&gt;'],
+    ['tab', 'two'],
+  ])
+})
+
+// The mark has done its work once the request is here, and a shared link should not carry it.
+test('a try again is redirected to the address without its mark', async () => {
+  const index = '<!doctype html><html><head></head><body><div id="root"></div></body></html>'
+  const build = `mkdir -p dist/handlers/src && printf '%s' '${index}' > dist/index.html`
+  await createProject(host, 'retried')
+  await release('retried', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
+  const { cookie } = signedIn(host)
+  const headers = { cookie: appSessionCookie(host, cookie, 'retried'), ...page }
+  const get = (path: string) => send(`http://retried.apps.hobwork.test${path}`, { headers })
+
+  const res = await get('/spools/3?tab=all&q=a+b&hobwork-retry=12')
+  expect([res.status, res.headers.location, res.headers['cache-control']]).toEqual([303, '/spools/3?tab=all&q=a+b', 'no-store'])
+  expect((await get('/?hobwork-retry=12')).headers.location).toBe('/')
+  // Never to another site.
+  expect((await get('//elsewhere.test/x?hobwork-retry=12')).headers.location ?? '/').toMatch(/^\/(?![/\\])/)
+})
+
+test('a page with no empty root is served as built', async () => {
+  const index = '<!doctype html><html><head></head><body><div id="root">spools</div><div id="other"></div></body></html>'
+  const build = `mkdir -p dist/handlers/src && printf '%s' '${index}' > dist/index.html`
+  await createProject(host, 'static')
+  await release('static', { 'package.json': fakePackageJson({ build }), 'hobwork.json': '{}' })
+  const { cookie } = signedIn(host)
+  const headers = { cookie: appSessionCookie(host, cookie, 'static'), ...page }
+  const res = await send('http://static.apps.hobwork.test/', { headers })
+  expect(res.body).toContain('<div id="root">spools</div><div id="other"></div>')
+  expect(res.body).not.toContain('hobwork-not-started')
+})
+
 test('app origins serve only the UI, never handler bundles or other files', async () => {
   const { cookie } = signedIn(host)
   const headers = { cookie: appSessionCookie(host, cookie, 'filament') }

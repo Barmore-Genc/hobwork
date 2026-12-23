@@ -113,7 +113,9 @@ function targetOf(request: { device?: unknown; person?: unknown }): string {
 }
 
 function liveDeliveries(results: LiveActivityDelivery[]): string {
-  return results.map((r) => ('error' in r ? `${r.device}: ${r.error.code}` : `${r.device}${took(r)}`)).join(', ')
+  // A card that did not show says why, such as the push relay's reason.
+  const why = ({ code, message }: { code: string; message: string }) => (code === 'push_failed' || code === 'unreachable' ? `${code} (${message})` : code)
+  return results.map((r) => ('error' in r ? `${r.device}: ${why(r.error)}` : `${r.device}${took(r)}`)).join(', ')
 }
 
 function checkTarget(request: { device?: unknown; person?: unknown }) {

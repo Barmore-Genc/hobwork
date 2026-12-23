@@ -279,6 +279,10 @@ final class AppModel {
         push.refresh()
         if hasLoadError { retryLoads() }
         web.checkSession()
+        Task { await web.retryIfBlank() }
+        #if os(iOS)
+            Task { await activityWeb.retryIfBlank() }
+        #endif
         Task { await refreshCapabilities() }
     }
 

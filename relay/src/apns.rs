@@ -40,6 +40,15 @@ pub struct ApnsRequest {
     pub app: Option<String>,
 }
 
+impl ApnsRequest {
+    /// Each delivery of a start makes another Live Activity.
+    fn starts_activity(&self) -> bool {
+        self.push_type == PushType::LiveActivity
+            && serde_json::from_slice::<serde_json::Value>(&self.payload)
+                .is_ok_and(|payload| payload["aps"]["event"] == "start")
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ApnsOutcome {
     Sent { apns_id: Option<String> },
@@ -80,6 +89,8 @@ pub struct ApnsClient {
     key_id: String,
     team_id: String,
     topic: String,
+    /// Sent to in place of Apple's hosts, for tests.
+    host: Option<String>,
     http: RwLock<reqwest::Client>,
     jwt: Mutex<Option<(String, Instant)>>,
 }
@@ -123,6 +134,7 @@ impl ApnsClient {
             key_id: config.key_id,
             team_id: config.team_id,
             topic: config.topic,
+            host: None,
             http: RwLock::new(http_client()?),
             jwt: Mutex::new(None),
         })
@@ -157,7 +169,8 @@ impl ApnsClient {
     }
 
     async fn request(&self, request: &ApnsRequest) -> Result<ApnsOutcome, reqwest::Error> {
-        let url = format!("{}/3/device/{}", origin(request.environment), request.token);
+        let host = self.host.as_deref().unwrap_or(origin(request.environment));
+        let url = format!("{host}/3/device/{}", request.token);
         let push_type = match request.push_type {
             PushType::Alert => "alert",
             PushType::Background => "background",
@@ -202,11 +215,16 @@ impl ApnsClient {
 impl Apns for ApnsClient {
     async fn send(&self, request: &ApnsRequest) -> ApnsOutcome {
         // One retry on a new connection when the pooled one turns out to be dead.
-        // The collapse ID keeps a push that did arrive from showing twice.
+        // The collapse ID keeps a push that did arrive from showing twice. A
+        // Live Activity start has none, so it goes again only when the first
+        // never connected.
         let mut result = self.request(request).await;
-        if result.is_err() {
+        if let Err(err) = &result {
+            let again = err.is_connect() || !request.starts_activity();
             self.reset_http();
-            result = self.request(request).await;
+            if again {
+                result = self.request(request).await;
+            }
         }
         if let Ok(ApnsOutcome::Refused { status: 403, reason }) = &result
             && reason == "ExpiredProviderToken"
@@ -214,7 +232,8 @@ impl Apns for ApnsClient {
             *self.jwt.lock().unwrap_or_else(|p| p.into_inner()) = None;
             result = self.request(request).await;
         }
-        result.unwrap_or_else(|err| ApnsOutcome::Unreachable(err.to_string()))
+        // The address ends in the device token, and hosts log this text.
+        result.unwrap_or_else(|err| ApnsOutcome::Unreachable(err.without_url().to_string()))
     }
 }
 
@@ -223,6 +242,9 @@ mod tests {
     use super::*;
     use p256::ecdsa::signature::Verifier;
     use p256::pkcs8::EncodePrivateKey;
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn test_key() -> SigningKey {
         let mut secret = [0u8; 32];
@@ -253,6 +275,97 @@ mod tests {
             topic("dev.bgenc.hobwork", PushType::LiveActivity),
             "dev.bgenc.hobwork.push-type.liveactivity"
         );
+    }
+
+    /// A server that reads what a connection sends first and hangs up. With
+    /// `answer`, it answers with that before it does. Counts the connections.
+    fn hangs_up(answer: &'static [u8]) -> (std::net::SocketAddr, Arc<AtomicUsize>) {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = listener.local_addr().unwrap();
+        let connections = Arc::new(AtomicUsize::new(0));
+        let count = connections.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.read(&mut [0; 4096]);
+                let _ = stream.write_all(answer);
+            }
+        });
+        (address, connections)
+    }
+
+    fn client_of(host: String) -> ApnsClient {
+        let pem = test_key().to_pkcs8_pem(Default::default()).unwrap();
+        let mut client = ApnsClient::new(ApnsConfig {
+            key_pem: pem.to_string(),
+            key_id: "ABCDEFGHIJ".into(),
+            team_id: "ABCDEFGHIJ".into(),
+            topic: "dev.bgenc.hobwork".into(),
+        })
+        .unwrap();
+        client.host = Some(host);
+        client
+    }
+
+    const FAKE_TOKEN: &str = "not-a-real-token";
+
+    fn live_activity(event: &str) -> ApnsRequest {
+        ApnsRequest {
+            environment: Environment::Sandbox,
+            token: FAKE_TOKEN.into(),
+            push_type: PushType::LiveActivity,
+            priority: 10,
+            expiration: 0,
+            collapse_id: None,
+            payload: serde_json::json!({ "aps": { "event": event } })
+                .to_string()
+                .into_bytes(),
+            app: None,
+        }
+    }
+
+    /// Apple's address ends in the device token, and the host logs this text.
+    #[tokio::test]
+    async fn the_unreachable_text_has_no_address_or_token() {
+        let (address, _) = hangs_up(b"");
+        let outcome = client_of(format!("http://{address}"))
+            .send(&live_activity("update"))
+            .await;
+        let ApnsOutcome::Unreachable(text) = outcome else {
+            panic!("{outcome:?}")
+        };
+        assert!(!text.is_empty());
+        assert!(!text.contains(FAKE_TOKEN), "the token is in the text");
+        assert!(!text.contains("/3/device/"), "the address is in the text");
+    }
+
+    #[tokio::test]
+    async fn a_start_that_may_have_arrived_is_not_sent_again() {
+        let (address, connections) = hangs_up(b"");
+        client_of(format!("http://{address}"))
+            .send(&live_activity("start"))
+            .await;
+        assert_eq!(connections.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn other_pushes_are_sent_again_on_a_new_connection() {
+        let (address, connections) = hangs_up(b"");
+        client_of(format!("http://{address}"))
+            .send(&live_activity("update"))
+            .await;
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
+    }
+
+    /// The TLS handshake fails, so nothing of the request left.
+    #[tokio::test]
+    async fn a_start_that_never_connected_is_sent_again() {
+        let (address, connections) = hangs_up(b"not TLS\r\n\r\n");
+        client_of(format!("https://{address}"))
+            .send(&live_activity("start"))
+            .await;
+        assert_eq!(connections.load(Ordering::SeqCst), 2);
     }
 
     /// Talks to Apple's sandbox with a key Apple does not know, to check that

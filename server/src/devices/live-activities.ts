@@ -695,8 +695,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     if (current.app === null) {
       const socket = await overSocket(device, 'update', socketArgs(row, state))
       if (socket.sent) {
-        recordSent(db, row.id, device.id, row.revision, state, now())
-        if (isObject(socket.value) && socket.value.updated === false && current.state === 'active') setDeviceState(db, row.id, device.id, 'ended')
+        const missing = isObject(socket.value) && socket.value.updated === false
+        // With no such card after an unclear start, nothing was sent, and no sent
+        // time is what lets it start again (see startExpired).
+        if (!missing || current.sentAt !== null) recordSent(db, row.id, device.id, row.revision, state, now())
+        if (missing && current.state === 'active') setDeviceState(db, row.id, device.id, 'ended')
         return { delivery: 'app' }
       }
     }

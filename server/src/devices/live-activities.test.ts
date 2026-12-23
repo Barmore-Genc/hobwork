@@ -861,6 +861,23 @@ test('a restart whose push did not arrive comes back at the first update after a
   expect(sent(appPushes('kaan-iphone')).at(-1)).toEqual(['start', 'start-app-kaan-iphone'])
 })
 
+// The app has no card to update, which says nothing new about the lost start.
+test('the open app answering that it has no such card does not stop an unclear start from being sent again', async () => {
+  const phone = pair('kaan-iphone')
+  relayFetch = async (input, init) => {
+    await fetch(input, init)
+    throw new DOMException('The operation was aborted due to timeout', 'TimeoutError')
+  }
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  relayFetch = fetch
+  const app = connect(phone, (call) => (call.method === 'start' ? { activity: 'ak-1' } : { updated: false }))
+
+  await onlyUpdate('a')
+  clock += 61 * 60_000
+  await onlyUpdate('b')
+  expect(app.calls.map((c) => c.method)).toEqual(['update', 'start'])
+})
+
 async function startFromHandler(): Promise<string[]> {
   const lines: string[] = []
   const body = JSON.stringify({ action: 'liveActivity', op: 'start', device: 'kaan-iphone', args: dryer })

@@ -30,6 +30,23 @@ struct HobScreenTests {
         #expect(page.minY >= window.safeAreaInsets.top + HobScreen.backButtonSize)
     }
 
+    /// It used to end above the home indicator, with an empty band below it.
+    @Test(arguments: [true, false]) func thePageReachesTheBottomEdge(fullScreen: Bool) async throws {
+        let model = AppModel()
+        if fullScreen { model.web.enterFullScreen() }
+        let host = UIHostingController(rootView: NavigationStack { HobScreen(model: model) })
+        let scene = try #require(UIApplication.shared.connectedScenes.first as? UIWindowScene)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = host
+        window.isHidden = false
+        defer { window.isHidden = true }
+        try await Task.sleep(for: .milliseconds(500))
+        window.layoutIfNeeded()
+        try #require(window.safeAreaInsets.bottom > 0)
+        let page = model.web.webView.convert(model.web.webView.bounds, to: window)
+        #expect(abs(page.maxY - window.bounds.maxY) < 1)
+    }
+
     @Test func goingBackToTheListEndsFullScreen() {
         let model = AppModel()
         model.hobPath = [AppModel.HobRoute()]

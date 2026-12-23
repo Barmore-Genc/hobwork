@@ -171,7 +171,10 @@
 
         var body: some View {
             ZStack {
+                // Down to the bottom edge, as in the hob apps: the page keeps clear of the home
+                // indicator itself. Still ends above the keyboard.
                 WebView(webView: web.webView)
+                    .ignoresSafeArea(.container, edges: .bottom)
                 if web.isBlank { BlankPageView(web: web) }
                 if let error = web.loadError {
                     ContentUnavailableView {

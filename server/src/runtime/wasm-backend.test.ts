@@ -98,7 +98,7 @@ test('rejects a build without a valid component before spawning a sidecar', asyn
   await expect(backend.start(spec(dir))).rejects.toThrow(/unsupported interface "local:custom\/host@1.0.0"/)
 })
 
-test('reports a sidecar that exits during component startup before it is ready', async (context) => {
+test('fails startup for a component Wasmtime cannot load and cleans up', async (context) => {
   let sidecar: string | undefined
   try {
     sidecar = locateWasmRuntimeBinary()
@@ -108,15 +108,11 @@ test('reports a sidecar that exits during component startup before it is ready',
   if (!sidecar) return context.skip()
   const dir = tempDir()
   const tmpBase = tempDir()
-  // Synthetic component bytes pass the host name check but are not valid enough
-  // for Wasmtime to load, so the sidecar exits before opening its socket. The
-  // runtime's ready wait turns this into a failed deploy and auto-revert.
+  // Synthetic bytes pass the host name check but are not valid enough for
+  // Wasmtime to compile, so adding the instance fails before it is ready.
   writeFileSync(join(dir, 'handler.wasm'), testComponent())
   const backend = createWasmRuntimeBackend({ binary: sidecar, tmpBase })
-  const handle = await backend.start(spec(dir))
-  const result = (await handle.exited) as { exitCode?: number }
-  expect(result.exitCode).not.toBe(0)
-  await handle.stop()
+  await expect(backend.start(spec(dir))).rejects.toThrow(/loading Wasm component/)
   await backend.stopAll()
   expect(readdirSync(tmpBase)).toEqual([])
 })

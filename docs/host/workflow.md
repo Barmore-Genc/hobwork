@@ -25,7 +25,7 @@ category: workflow
 
 - A preview runs the branch's latest committed commit, not workspace files. Each request reads branch head; a new commit starts a new instance and retires the old one.
 - Previews build on first use from that commit using the branch commit's `runtime` (rootless Podman builder for container/Wasm, pipeline VM for vm); builds keyed by tree so merging unchanged reuses the build.
-- A preview has a separate runtime instance (VM, container pod or Wasm sidecar) labelled `preview <hob>/<branch>`, same resources, egress and secrets as deployed. Preview idle timeout is the branch `idleTimeout` capped at 15 minutes; all runtimes share the 1-hour maximum lifetime and 5-minute request timeout.
+- A preview has a separate runtime instance (VM, container pod or guest in the shared Wasm sidecar) labelled `preview <hob>/<branch>`, same resources, egress and secrets as deployed. Preview idle timeout is the branch `idleTimeout` capped at 15 minutes; all runtimes share the 1-hour maximum lifetime and 5-minute request timeout.
 - Preview data: DB is the branch DB copy (production copy with preview commit migrations applied; refreshed when the workspace VM restarts). **Files are shared with production** — preview writes/deletes affect real `ctx.files`; use a `preview/` prefix and clean up or test with `createTestContext`.
 - Preview UI/routes are at the branch app origin; `invoke` with `branch` runs a handler entry; logs/invocations with `-b <branch>` or `branch` show that preview's records; `rotate_webhook_token` with `branch` creates a preview webhook URL. A preview crons/triggers do not fire automatically; run them manually with `invoke`.
 - Previews are never watched by auto-revert.

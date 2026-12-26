@@ -35,18 +35,20 @@ function clamp(value: number, limit: { min: number; max: number }): number {
 }
 
 // A hob can ask for less or more than the defaults, within the limits. A
-// fraction is only allowed where the host can hold the VM to it.
+// fraction is only allowed where the host can hold the guest to it: with a VM
+// that needs cgroup v2, while the shared Wasm sidecar limits its guests itself.
 export function resolveResources(
   kind: ResourceKind,
   requested: ResourceRequest | undefined,
   defaults: Resources = defaultResources()[kind],
+  options: { fractional?: boolean } = {},
 ): Resources {
   const ask = requested?.[kind]
   const resources = {
     memoryMb: clamp(ask?.memoryMb ?? defaults.memoryMb, resourceLimits.memoryMb),
     cpus: clamp(ask?.cpus ?? defaults.cpus, resourceLimits.cpus),
   }
-  const problem = cpuShareProblem(resources.cpus)
+  const problem = options.fractional ? undefined : cpuShareProblem(resources.cpus)
   if (problem) throw new Error(`resources.${kind}.cpus: ${problem}`)
   return resources
 }

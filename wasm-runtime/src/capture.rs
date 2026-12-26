@@ -9,6 +9,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 use std::task::{Context, Poll};
 
+use base64::Engine as _;
 use tokio::io::{self, AsyncWrite};
 use wasmtime_wasi::cli::{IsTerminal, StdoutStream};
 
@@ -26,13 +27,17 @@ pub enum StreamKind {
 
 struct LineCapture {
     kind: StreamKind,
+    // Shared sidecar output is framed with the instance it belongs to, so the
+    // host can route each line to the right runtime log.
+    instance: Option<Arc<str>>,
     buffer: Mutex<Vec<u8>>,
 }
 
 impl LineCapture {
-    fn new(kind: StreamKind) -> Arc<Self> {
+    fn new(kind: StreamKind, instance: Option<Arc<str>>) -> Arc<Self> {
         Arc::new(Self {
             kind,
+            instance,
             buffer: Mutex::new(Vec::new()),
         })
     }
@@ -61,6 +66,23 @@ impl LineCapture {
 
     fn emit(&self, bytes: &[u8]) {
         let _guard = output_lock().lock().unwrap();
+        if let Some(instance) = &self.instance {
+            let stream = match self.kind {
+                StreamKind::Stdout => "stdout",
+                StreamKind::Stderr => "stderr",
+            };
+            let encoded = base64::engine::general_purpose::STANDARD.encode(bytes);
+            let line = serde_json::json!({
+                "type": "output",
+                "instance": instance.as_ref(),
+                "stream": stream,
+                "data": encoded,
+            });
+            let mut out = std::io::stdout().lock();
+            let _ = writeln!(out, "{line}");
+            let _ = out.flush();
+            return;
+        }
         match self.kind {
             StreamKind::Stdout => {
                 let mut out = std::io::stdout().lock();
@@ -82,9 +104,9 @@ pub struct CaptureStream {
 }
 
 impl CaptureStream {
-    pub fn new(kind: StreamKind) -> Self {
+    pub fn new(kind: StreamKind, instance: Option<Arc<str>>) -> Self {
         Self {
-            capture: LineCapture::new(kind),
+            capture: LineCapture::new(kind, instance),
         }
     }
 

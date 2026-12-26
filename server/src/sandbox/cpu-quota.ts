@@ -215,6 +215,13 @@ export function assertCpuShare(cpus: number, where: string, quota: CpuQuota = cp
 
 export type CpuCap = { readonly dir: string, release(): Promise<void> }
 
+export type ProcessCap = CpuCap & {
+  // Writes new limits to the cgroup of a still-running process. Raising them
+  // takes effect at once; lowering memory.max can make the next allocation
+  // reclaim or fail if the process still holds more than the new cap.
+  update(limits: ProcessLimits): void
+}
+
 // Holds QEMU and every process below it to `cpus` of a core, and resolves only
 // once they are all inside the cgroup, so the share is in force and not just
 // written down. Removing it afterwards is the caller's job, when QEMU is gone.
@@ -240,23 +247,27 @@ export async function capVmCpu(quota: CpuQuota, pid: number, cpus: number, io: C
 
 export type ProcessLimits = { memoryMb?: number; cpus?: number }
 
+function writeProcessLimits(dir: string, limits: ProcessLimits, io: CgroupIo): void {
+  if (limits.cpus !== undefined) {
+    io.write(join(dir, 'cpu.max'), `${Math.max(1000, Math.round(limits.cpus * PERIOD_US))} ${PERIOD_US}`)
+  }
+  if (limits.memoryMb !== undefined) {
+    io.write(join(dir, 'memory.max'), String(Math.max(1, Math.round(limits.memoryMb)) * 1024 * 1024))
+    try {
+      io.write(join(dir, 'memory.swap.max'), '0')
+    } catch {}
+  }
+}
+
 // Holds one process (and anything it starts) to a memory and CPU cap, and
 // resolves only once the process is inside its cgroup so the limits are in
 // force before it runs guest code.
-export async function capProcess(quota: CpuQuota, pid: number, limits: ProcessLimits, io: CgroupIo = realIo): Promise<CpuCap> {
+export async function capProcess(quota: CpuQuota, pid: number, limits: ProcessLimits, io: CgroupIo = realIo): Promise<ProcessCap> {
   if (quota.mode !== 'cgroup') throw new Error(`this host cannot cap a process, because ${quota.reason}`)
   const dir = join(quota.base, `process-${pid}`)
   try {
     io.mkdir(dir)
-    if (limits.cpus !== undefined) {
-      io.write(join(dir, 'cpu.max'), `${Math.max(1000, Math.round(limits.cpus * PERIOD_US))} ${PERIOD_US}`)
-    }
-    if (limits.memoryMb !== undefined) {
-      io.write(join(dir, 'memory.max'), String(Math.max(1, Math.round(limits.memoryMb)) * 1024 * 1024))
-      try {
-        io.write(join(dir, 'memory.swap.max'), '0')
-      } catch {}
-    }
+    writeProcessLimits(dir, limits, io)
   } catch (err) {
     await releaseCgroup(dir, io)
     throw new Error(`this host cannot cap the process at ${describeLimits(limits)} (${messageOf(err)})`)
@@ -268,7 +279,13 @@ export async function capProcess(quota: CpuQuota, pid: number, limits: ProcessLi
       `could not hold the process to ${describeLimits(limits)}: ${left.length} of its processes stayed outside its cgroup (${left.join(', ')})`,
     )
   }
-  return { dir, release: () => releaseCgroup(dir, io) }
+  return {
+    dir,
+    update(next: ProcessLimits) {
+      writeProcessLimits(dir, next, io)
+    },
+    release: () => releaseCgroup(dir, io),
+  }
 }
 
 function describeLimits(limits: ProcessLimits): string {

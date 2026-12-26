@@ -34,6 +34,13 @@ test('a fraction is only allowed where the host can hold a VM to it', () => {
   }
 })
 
+test('the shared Wasm sidecar can hold a guest to a fraction on any host', () => {
+  expect(resolveResources('runtime', { runtime: { cpus: 0.25 } }, undefined, { fractional: true })).toEqual({
+    memoryMb: 384,
+    cpus: 0.25,
+  })
+})
+
 test('parses memory sizes', () => {
   expect(memoryMbOf('512M')).toBe(512)
   expect(memoryMbOf('2G')).toBe(2048)

@@ -68,11 +68,16 @@ function configProblems(config: unknown): string[] {
   return problems
 }
 
-// A share of a core is only real where the host can cap the VM's CPU time.
+// A share of a core is only real where the host can cap the VM's CPU time. The
+// shared Wasm sidecar holds each guest to its share itself on every host.
 function resourceProblems(config: unknown): string[] {
-  const resources = (config as { resources?: Record<string, { cpus?: number }> }).resources ?? {}
+  const { resources = {}, runtime } = config as {
+    resources?: Record<string, { cpus?: number }>
+    runtime?: string
+  }
   return Object.entries(resources).flatMap(([kind, { cpus }]) => {
-    const problem = cpus === undefined ? undefined : cpuShareProblem(cpus)
+    const problem =
+      cpus === undefined || (runtime === 'wasm' && kind === 'runtime') ? undefined : cpuShareProblem(cpus)
     return problem === undefined ? [] : [`/resources/${kind}/cpus: ${problem}`]
   })
 }

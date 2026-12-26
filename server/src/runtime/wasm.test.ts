@@ -335,7 +335,7 @@ test('deploys and invokes componentized handlers with ctx, logs, secrets, egress
   expect(readdirSync(tmpBase)).toEqual([])
 })
 
-test('kills the sidecar when an invocation times out and starts a fresh one next time', async (context) => {
+test('cancels a timed-out instance and starts a fresh one next time without losing the shared sidecar', async (context) => {
   if (!sidecar) return context.skip()
   const built = await buildProject(projectFiles())
   const { commit, version } = await seedBuiltProject('filament', projectFiles(), built)
@@ -440,7 +440,7 @@ test('auto-reverts a merged Wasm version whose component fails to start', async 
   expect(revert?.message).toContain(`Version ${badVersion} is broken`)
 })
 
-test('uses one persistent instance for app-mode components and serializes requests', async (context) => {
+test('shares one sidecar between app-mode components, isolates their instances and keeps it up until the last stops', async (context) => {
   if (!sidecar) return context.skip()
   const source = `
 import { Fields, OutgoingBody, OutgoingResponse, ResponseOutparam } from 'wasi:http/types@0.2.12'
@@ -454,7 +454,9 @@ let count = 0
 export const incomingHandler = {
   async handle(request, responseOut) {
     count += 1
-    const text = (request.pathWithQuery() || '/') + ' ' + count
+    const path = request.pathWithQuery() || '/'
+    console.log('app-output ' + path + ' ' + count)
+    const text = path + ' ' + count
     const headers = new Fields()
     headers.append('content-type', encoder.encode('text/plain'))
     const response = new OutgoingResponse(headers)
@@ -475,71 +477,121 @@ export const incomingHandler = {
     sourcePath,
     witPath: WIT_DIR,
     worldName: 'wasi:http/proxy@0.2.12',
-    disableFeatures: ['fetch-event', 'stdio'],
+    disableFeatures: ['fetch-event'],
   })
   const componentDir = join(dir, 'build')
   mkdirSync(componentDir)
   writeFileSync(join(componentDir, 'app.wasm'), result.component)
   const backend = createWasmRuntimeBackend({ ...(sidecar ? { binary: sidecar } : {}), tmpBase })
-  const handle = await backend.start({
-    project: 'filament',
-    version: 1,
-    config: {
-      runtime: 'wasm',
-      mode: 'app',
-      scripts: {},
-      routes: {},
-      crons: {},
-      webhooks: {},
-      triggers: {},
+  const outputs = new Map<number, string>()
+  const startApp = (port: number) =>
+    backend.start({
+      project: 'filament',
+      version: 1,
+      config: {
+        runtime: 'wasm',
+        mode: 'app',
+        scripts: {},
+        routes: {},
+        crons: {},
+        webhooks: {},
+        triggers: {},
+        egress: [],
+        browser: { sites: [] },
+        csp: {},
+        crossAppRequests: [],
+        static: [],
+        uploads: {},
+        idleTimeoutMs: 60_000,
+        resources: {},
+        intents: [],
+        share: [],
+        appLinks: { exclude: [] },
+      },
+      commit: 'a'.repeat(40),
+      buildDir: componentDir,
+      port,
+      label: `app test ${port}`,
       egress: [],
-      browser: { sites: [] },
-      csp: {},
-      crossAppRequests: [],
-      static: [],
-      uploads: {},
-      idleTimeoutMs: 60_000,
-      resources: {},
-      intents: [],
-      share: [],
-      appLinks: { exclude: [] },
-    },
-    commit: 'a'.repeat(40),
-    buildDir: componentDir,
-    port: 8080,
-    label: 'app test',
-    egress: [],
-    secrets: {},
-    resources: { memoryMb: 128, cpus: 1 },
-    env: {},
-    internal: async () => new Response(null, { status: 204 }),
-    onOutput: () => {},
-  })
-  try {
-    let first: Response | undefined
+      secrets: {},
+      resources: { memoryMb: 128, cpus: 1 },
+      env: {},
+      internal: async () => new Response(null, { status: 204 }),
+      onOutput: (chunk) => {
+        outputs.set(port, (outputs.get(port) ?? '') + chunk.text)
+      },
+    })
+  const waitReady = async (handle: Awaited<ReturnType<typeof startApp>>): Promise<void> => {
     for (let i = 0; i < 600; i++) {
       try {
         const res = await transportFetch(handle.transport, '/')
         if (res.ok) {
-          first = res
-          break
+          await res.body?.cancel()
+          return
         }
       } catch {
         // Sidecar socket not ready yet.
       }
       await new Promise((resolveWait) => setTimeout(resolveWait, 25))
     }
-    expect(first?.status).toBe(200)
-    expect(await first!.text()).toBe('/ 1')
-    const second = await transportFetch(handle.transport, '/hello?x=1')
-    expect(second.status).toBe(200)
-    expect(await second.text()).toBe('/hello?x=1 2')
+    throw new Error('app did not answer')
+  }
+  const first = await startApp(8080)
+  const second = await startApp(8081)
+  try {
+    await waitReady(first)
+    await waitReady(second)
+    expect(readdirSync(tmpBase).filter((name) => name.startsWith('s-'))).toHaveLength(1)
+
+    expect(await (await transportFetch(first.transport, '/first-only')).text()).toBe('/first-only 2')
+    expect(await (await transportFetch(second.transport, '/second-only')).text()).toBe('/second-only 2')
+    await vi.waitFor(() => {
+      expect(outputs.get(8080)).toContain('app-output /first-only 2')
+      expect(outputs.get(8080)).not.toContain('/second-only')
+      expect(outputs.get(8081)).toContain('app-output /second-only 2')
+      expect(outputs.get(8081)).not.toContain('/first-only')
+    })
+
+    await first.stop()
+    const stillUp = await transportFetch(second.transport, '/hello?x=1')
+    expect(stillUp.status).toBe(200)
+    expect(await stillUp.text()).toBe('/hello?x=1 3')
+    await vi.waitFor(() => expect(outputs.get(8081)).toContain('app-output /hello?x=1 3'))
   } finally {
-    await handle.stop()
+    await first.stop()
+    await second.stop()
     await backend.stopAll()
   }
   expect(existsSync(join(tmpBase))).toBe(true)
   expect(readdirSync(tmpBase)).toEqual([])
+})
+
+test('holds a CPU-bound guest to its CPU share', async (context) => {
+  if (!sidecar) return context.skip()
+  const files = projectFiles()
+  files['hobwork.json'] = JSON.stringify({
+    runtime: 'wasm',
+    routes: { 'GET /test': { handler: 'src/test.ts' } },
+    resources: { runtime: { memoryMb: 128, cpus: 0.1 } },
+  })
+  const built = await buildProject(files)
+  const { commit, version } = await seedBuiltProject('filament', files, built)
+  const { runtime: rt } = await startRuntime(
+    { readyTimeoutMs: 15_000, invocationTimeoutMs: 10_000 },
+    { cpuMs: 3000 },
+  )
+  await rt.deploy({ project: 'filament', version, commit, reason: 'merge' })
+  const started = Date.now()
+  const outcome = await rt.invoke('filament', {
+    kind: 'route',
+    name: 'GET /test',
+    manual: true,
+    params: { kind: 'loop' },
+  })
+  const elapsed = Date.now() - started
+  expect(outcome.ok).toBe(false)
+  if (!outcome.ok) expect(outcome.error.message).toMatch(/CPU limit/)
+  expect(elapsed).toBeGreaterThanOrEqual(700)
 })
 
 beforeAll(() => {

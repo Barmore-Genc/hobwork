@@ -64,6 +64,7 @@ test('a share of a core is only valid where the host can hold a VM to one', () =
       `/resources/runtime/cpus: this host cannot cap a VM at 0.1 vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`,
     ])
   }
+  expect(validateHobworkJson('{ "runtime": "wasm", "resources": { "runtime": { "cpus": 0.1 } } }')).toEqual([])
 })
 
 test('accepts runtime fields and rejects conflicting modes clearly', () => {

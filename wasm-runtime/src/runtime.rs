@@ -1,8 +1,12 @@
 //! Wasm component runtime: component validation, bounded stores, and the
 //! handler/app HTTP entrypoints over the sidecar Unix socket.
 use std::collections::BTreeMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context as TaskContext, Poll};
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, bail};
 use base64::Engine as _;
@@ -12,7 +16,7 @@ use http::{HeaderMap, StatusCode, Uri};
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use wasmtime::component::{Component, Linker, ResourceTable};
-use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
+use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder, UpdateDeadline};
 use wasmtime_wasi::{WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_http::p2::bindings::ProxyPre;
 use wasmtime_wasi_http::p2::bindings::http::types::{ErrorCode, Scheme};
@@ -21,6 +25,7 @@ use wasmtime_wasi_http::{WasiHttpCtxView, WasiHttpView};
 
 use crate::bridge::BridgeHooks;
 use crate::capture::{CaptureStream, StreamKind};
+use crate::limit::CpuLimiter;
 
 const CONFIG_HEADER: &str = "x-hobwork-config";
 
@@ -64,7 +69,8 @@ const ALLOWED_IMPORT_PREFIXES: &[&str] = &[
 
 const REQUIRED_EXPORT_PREFIX: &str = "wasi:http/incoming-handler@";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Mode {
     Handler,
     App,
@@ -94,9 +100,8 @@ impl SidecarConfig {
             .unwrap_or_else(|| self.cpu_ms.saturating_mul(1_000_000).max(1_000_000))
     }
 
-    fn epoch_ticks(&self) -> u64 {
-        let wall = self.invoke_timeout_ms.max(1000);
-        (wall / self.epoch_ms.max(1)).max(1)
+    fn invoke_timeout(&self) -> Duration {
+        Duration::from_millis(self.invoke_timeout_ms.max(1))
     }
 }
 
@@ -108,6 +113,7 @@ struct State {
     limits: StoreLimits,
     stdout: CaptureStream,
     stderr: CaptureStream,
+    deadline: Option<Instant>,
 }
 
 impl WasiView for State {
@@ -142,10 +148,41 @@ pub struct Sidecar {
     // handler or app mode alike, so its resource limits cover the whole hob.
     instance: Arc<tokio::sync::Mutex<Option<Instance>>>,
     config_header: Option<HeaderValue>,
+    limiter: Arc<CpuLimiter>,
+    cancel: Arc<AtomicBool>,
+    output_id: Option<Arc<str>>,
 }
 
 type GuestResponse = http::Response<HyperOutgoingBody>;
 type Outcome = Result<http::Response<Full<Bytes>>, (StatusCode, String)>;
+
+// Charges CPU share for the time guest execution spends in each poll. Host
+// awaits suspend the future and return Pending, so waiting on I/O is free.
+struct Metered<F> {
+    inner: Pin<Box<F>>,
+    limiter: Arc<CpuLimiter>,
+}
+
+impl<F> Metered<F> {
+    fn new(inner: F, limiter: Arc<CpuLimiter>) -> Self {
+        Self {
+            inner: Box::pin(inner),
+            limiter,
+        }
+    }
+}
+
+impl<F: Future> Future for Metered<F> {
+    type Output = F::Output;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
+        let this = self.get_mut();
+        this.limiter.begin_slice();
+        let output = this.inner.as_mut().poll(cx);
+        this.limiter.end_slice();
+        output
+    }
+}
 
 fn validate_config(config: &SidecarConfig) -> anyhow::Result<()> {
     if config.memory_mb == 0 {
@@ -230,28 +267,53 @@ fn build_config_header(env: &BTreeMap<String, String>) -> Option<HeaderValue> {
     HeaderValue::from_str(&encoded).ok()
 }
 
+pub fn new_engine() -> anyhow::Result<Engine> {
+    let mut engine_config = Config::new();
+    engine_config.wasm_component_model(true);
+    engine_config.wasm_component_model_async(true);
+    engine_config.epoch_interruption(true);
+    engine_config.consume_fuel(true);
+    Engine::new(&engine_config).map_err(wt)
+}
+
+pub fn start_epoch_ticker(engine: &Engine, epoch_ms: u64) -> anyhow::Result<()> {
+    let ticker_engine = engine.clone();
+    let interval = Duration::from_millis(epoch_ms.max(1));
+    std::thread::Builder::new()
+        .name("hobwork-wasm-epoch".into())
+        .spawn(move || {
+            loop {
+                std::thread::sleep(interval);
+                ticker_engine.increment_epoch();
+            }
+        })
+        .context("starting the epoch ticker")?;
+    Ok(())
+}
+
 impl Sidecar {
     pub async fn new(config: SidecarConfig) -> anyhow::Result<Self> {
         validate_config(&config)?;
-        let mut engine_config = Config::new();
-        engine_config.wasm_component_model(true);
-        engine_config.wasm_component_model_async(true);
-        engine_config.epoch_interruption(true);
-        engine_config.consume_fuel(true);
-        let engine = Engine::new(&engine_config).map_err(wt)?;
+        let engine = new_engine()?;
+        start_epoch_ticker(&engine, config.epoch_ms)?;
+        Self::new_with_engine(
+            engine,
+            config,
+            CpuLimiter::unlimited(),
+            Arc::new(AtomicBool::new(false)),
+            None,
+        )
+        .await
+    }
 
-        let ticker_engine = engine.clone();
-        let interval = Duration::from_millis(config.epoch_ms.max(1));
-        std::thread::Builder::new()
-            .name("hobwork-wasm-epoch".into())
-            .spawn(move || {
-                loop {
-                    std::thread::sleep(interval);
-                    ticker_engine.increment_epoch();
-                }
-            })
-            .context("starting the epoch ticker")?;
-
+    pub async fn new_with_engine(
+        engine: Engine,
+        config: SidecarConfig,
+        limiter: Arc<CpuLimiter>,
+        cancel: Arc<AtomicBool>,
+        output_id: Option<Arc<str>>,
+    ) -> anyhow::Result<Self> {
+        validate_config(&config)?;
         let component = Component::from_file(&engine, &config.component).map_err(|err| {
             anyhow::anyhow!(
                 "loading Wasm component {}: {err}",
@@ -277,6 +339,9 @@ impl Sidecar {
             config,
             instance: Arc::new(tokio::sync::Mutex::new(None)),
             config_header,
+            limiter,
+            cancel,
+            output_id,
         };
 
         // Catch instantiation traps before reporting ready, so a version whose
@@ -307,8 +372,8 @@ impl Sidecar {
         for (key, value) in &self.config.env {
             builder.env(key, value);
         }
-        let stdout = CaptureStream::new(StreamKind::Stdout);
-        let stderr = CaptureStream::new(StreamKind::Stderr);
+        let stdout = CaptureStream::new(StreamKind::Stdout, self.output_id.clone());
+        let stderr = CaptureStream::new(StreamKind::Stderr, self.output_id.clone());
         builder.stdout(stdout.clone()).stderr(stderr.clone());
         let ctx = builder.build();
         let limits = StoreLimitsBuilder::new()
@@ -330,17 +395,40 @@ impl Sidecar {
             limits,
             stdout,
             stderr,
+            deadline: Some(Instant::now() + self.config.invoke_timeout()),
         };
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.limits);
         let _ = store.set_fuel(self.config.fuel_budget());
-        store.set_epoch_deadline(self.config.epoch_ticks());
+        let limiter = self.limiter.clone();
+        let cancel = self.cancel.clone();
+        store.epoch_deadline_callback(move |hook| {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(UpdateDeadline::Interrupt);
+            }
+            let now = Instant::now();
+            if hook.data().deadline.is_some_and(|deadline| now >= deadline) {
+                return Ok(UpdateDeadline::Interrupt);
+            }
+            if limiter.sample_over_budget() {
+                let limiter = limiter.clone();
+                return Ok(UpdateDeadline::YieldCustom(
+                    1,
+                    Box::pin(async move {
+                        limiter.wait_until_available().await;
+                    }),
+                ));
+            }
+            Ok(UpdateDeadline::Continue(1))
+        });
+        store.set_epoch_deadline(1);
         store
     }
 
     fn reset_limits(&self, store: &mut Store<State>) {
         let _ = store.set_fuel(self.config.fuel_budget());
-        store.set_epoch_deadline(self.config.epoch_ticks());
+        store.data_mut().deadline = Some(Instant::now() + self.config.invoke_timeout());
+        store.set_epoch_deadline(1);
     }
 
     pub async fn handle(&self, request: hyper::Request<Incoming>) -> http::Response<Full<Bytes>> {
@@ -405,6 +493,10 @@ impl Sidecar {
     }
 
     async fn handle_instance(&self, request: hyper::Request<Incoming>) -> Outcome {
+        self.limiter.wait_until_available().await;
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "instance stopped".into()));
+        }
         let mut guard = self.instance.lock().await;
         let mut poison = false;
         let outcome: Outcome = async {
@@ -444,7 +536,7 @@ impl Sidecar {
                     )
                 })?;
             let call = proxy.wasi_http_incoming_handler().call_handle(store, req, out);
-            tokio::pin!(call);
+            let mut call = Metered::new(call, self.limiter.clone());
 
             enum First {
                 Response(Result<GuestResponse, ErrorCode>),
@@ -456,7 +548,7 @@ impl Sidecar {
                     Ok(value) => value,
                     Err(_) => Err(ErrorCode::InternalError(Some("response-outparam sender dropped".into()))),
                 }),
-                result = call.as_mut() => First::CallDone(result),
+                result = &mut call => First::CallDone(result),
             };
             match first {
                 First::CallDone(result) => {
@@ -500,7 +592,7 @@ impl Sidecar {
                     let head = response_head(&response);
                     let body = response.into_body();
                     let max = self.config.max_response_bytes;
-                    let (body_result, call_result) = tokio::join!(collect_body(body, max), call.as_mut());
+                    let (body_result, call_result) = tokio::join!(collect_body(body, max), &mut call);
                     stdout.flush();
                     stderr.flush();
                     if let Err(err) = call_result {
@@ -632,7 +724,7 @@ fn guest_error_code(code: &ErrorCode) -> String {
     format!("Wasm guest failed the request: {code:?}")
 }
 
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
     }
@@ -722,7 +814,7 @@ mod tests {
         let base = config();
         validate_config(&base).unwrap();
         assert_eq!(base.fuel_budget(), 2_000_000_000);
-        assert_eq!(base.epoch_ticks(), 500);
+        assert_eq!(base.invoke_timeout(), Duration::from_millis(5000));
 
         let mut zero_memory = config();
         zero_memory.memory_mb = 0;
@@ -765,7 +857,7 @@ mod tests {
         assert_eq!(fuel.fuel_budget(), 42);
         let mut tiny_wall = config();
         tiny_wall.invoke_timeout_ms = 1;
-        assert_eq!(tiny_wall.epoch_ticks(), 100);
+        assert_eq!(tiny_wall.invoke_timeout(), Duration::from_millis(1));
     }
 
     #[test]

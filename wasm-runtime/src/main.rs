@@ -1,30 +1,49 @@
 mod bridge;
 mod capture;
+mod limit;
+mod manager;
 mod runtime;
+mod socket;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::os::unix::fs::FileTypeExt;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use anyhow::{Context, bail};
-use tokio::net::UnixListener;
 use wasmtime_wasi_http::io::TokioIo;
 
 use crate::runtime::{Mode, Sidecar, SidecarConfig};
 
 #[derive(Debug)]
+struct SharedArgs {
+    control_socket: PathBuf,
+    control_token: String,
+    epoch_ms: u64,
+}
+
+#[derive(Debug)]
+enum RunMode {
+    Single {
+        socket: PathBuf,
+        config: SidecarConfig,
+    },
+    Shared(SharedArgs),
+}
+
+#[derive(Debug)]
 struct Args {
-    config: SidecarConfig,
-    socket: PathBuf,
+    mode: RunMode,
 }
 
 fn usage() -> &'static str {
-    "hobwork-wasm-runtime --socket PATH --component PATH --bridge PATH --bridge-token TOKEN\n\
-     \x20 [--token TOKEN] [--mode handler|app] [--memory-mb N] [--cpu-ms N] [--fuel N]\n\
-     \x20 [--epoch-ms N] [--invoke-timeout-ms N]\n\
-     \x20 [--max-response-bytes N] [--env-json JSON | --env-file PATH]"
+    "shared sidecar:\n\
+     \x20 hobwork-wasm-runtime --control-socket PATH --control-token TOKEN [--epoch-ms N]\n\
+     single instance:\n\
+     \x20 hobwork-wasm-runtime --socket PATH --component PATH --bridge PATH --bridge-token TOKEN\n\
+     \x20   [--token TOKEN] [--mode handler|app] [--memory-mb N] [--cpu-ms N] [--fuel N]\n\
+     \x20   [--epoch-ms N] [--invoke-timeout-ms N]\n\
+     \x20   [--max-response-bytes N] [--env-json JSON | --env-file PATH]"
 }
 
 fn parse_args() -> anyhow::Result<Args> {
@@ -34,6 +53,8 @@ fn parse_args() -> anyhow::Result<Args> {
 fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Args> {
     let mut iter = args.into_iter();
     let mut socket: Option<PathBuf> = None;
+    let mut control_socket: Option<PathBuf> = None;
+    let mut control_token: Option<String> = None;
     let mut component: Option<PathBuf> = None;
     let mut bridge: Option<PathBuf> = None;
     let mut bridge_token: Option<String> = None;
@@ -59,6 +80,8 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Arg
                 std::process::exit(0);
             }
             "--socket" => socket = Some(PathBuf::from(value("--socket")?)),
+            "--control-socket" => control_socket = Some(PathBuf::from(value("--control-socket")?)),
+            "--control-token" => control_token = Some(value("--control-token")?),
             "--component" => component = Some(PathBuf::from(value("--component")?)),
             "--bridge" => bridge = Some(PathBuf::from(value("--bridge")?)),
             "--bridge-token" => bridge_token = Some(value("--bridge-token")?),
@@ -109,6 +132,33 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Arg
         }
     }
 
+    if control_socket.is_some() || control_token.is_some() {
+        let mixed = socket.is_some()
+            || component.is_some()
+            || bridge.is_some()
+            || bridge_token.is_some()
+            || token.is_some()
+            || env_json.is_some()
+            || env_file.is_some();
+        if mixed {
+            bail!("--control-socket cannot be combined with single-instance flags");
+        }
+        let control_socket =
+            control_socket.ok_or_else(|| anyhow::anyhow!("--control-socket is required"))?;
+        let control_token =
+            control_token.ok_or_else(|| anyhow::anyhow!("--control-token is required"))?;
+        if control_token.is_empty() {
+            bail!("--control-token must not be empty");
+        }
+        return Ok(Args {
+            mode: RunMode::Shared(SharedArgs {
+                control_socket,
+                control_token,
+                epoch_ms,
+            }),
+        });
+    }
+
     let env: BTreeMap<String, String> = match (env_json, env_file) {
         (Some(raw), None) => {
             serde_json::from_str(&raw).context("--env-json must be a JSON object of strings")?
@@ -124,26 +174,28 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Arg
     };
 
     Ok(Args {
-        socket: socket.ok_or_else(|| anyhow::anyhow!("--socket is required"))?,
-        config: SidecarConfig {
-            component: component.ok_or_else(|| anyhow::anyhow!("--component is required"))?,
-            bridge: bridge.ok_or_else(|| anyhow::anyhow!("--bridge is required"))?,
-            bridge_token: bridge_token
-                .ok_or_else(|| anyhow::anyhow!("--bridge-token is required"))?,
-            token,
-            mode,
-            memory_mb,
-            epoch_ms,
-            cpu_ms,
-            fuel,
-            env,
-            invoke_timeout_ms,
-            max_response_bytes,
+        mode: RunMode::Single {
+            socket: socket.ok_or_else(|| anyhow::anyhow!("--socket is required"))?,
+            config: SidecarConfig {
+                component: component.ok_or_else(|| anyhow::anyhow!("--component is required"))?,
+                bridge: bridge.ok_or_else(|| anyhow::anyhow!("--bridge is required"))?,
+                bridge_token: bridge_token
+                    .ok_or_else(|| anyhow::anyhow!("--bridge-token is required"))?,
+                token,
+                mode,
+                memory_mb,
+                epoch_ms,
+                cpu_ms,
+                fuel,
+                env,
+                invoke_timeout_ms,
+                max_response_bytes,
+            },
         },
     })
 }
 
-async fn wait_for_shutdown() {
+pub(crate) async fn wait_for_shutdown() {
     use tokio::signal::unix::{SignalKind, signal};
     let mut terminate = match signal(SignalKind::terminate()) {
         Ok(signal) => signal,
@@ -159,24 +211,9 @@ async fn wait_for_shutdown() {
     }
 }
 
-async fn serve(args: Args) -> anyhow::Result<()> {
-    let sidecar = std::sync::Arc::new(Sidecar::new(args.config).await?);
-    if let Some(parent) = args.socket.parent() {
-        fs::create_dir_all(parent)
-            .with_context(|| format!("creating socket directory {}", parent.display()))?;
-    }
-    match fs::symlink_metadata(&args.socket) {
-        Ok(meta) if meta.file_type().is_socket() => {
-            let _ = fs::remove_file(&args.socket);
-        }
-        Ok(_) => bail!(
-            "socket path {} already exists and is not a socket",
-            args.socket.display()
-        ),
-        Err(_) => {}
-    }
-    let listener = UnixListener::bind(&args.socket)
-        .with_context(|| format!("binding sidecar socket {}", args.socket.display()))?;
+async fn serve_single(socket: PathBuf, config: SidecarConfig) -> anyhow::Result<()> {
+    let sidecar = std::sync::Arc::new(Sidecar::new(config).await?);
+    let listener = socket::bind_listener(&socket)?;
     let shutdown = wait_for_shutdown();
     tokio::pin!(shutdown);
     loop {
@@ -204,8 +241,17 @@ async fn serve(args: Args) -> anyhow::Result<()> {
             }
         }
     }
-    let _ = fs::remove_file(&args.socket);
+    let _ = fs::remove_file(&socket);
     Ok(())
+}
+
+async fn serve(args: Args) -> anyhow::Result<()> {
+    match args.mode {
+        RunMode::Single { socket, config } => serve_single(socket, config).await,
+        RunMode::Shared(shared) => {
+            manager::serve(shared.control_socket, shared.control_token, shared.epoch_ms).await
+        }
+    }
 }
 
 #[tokio::main]
@@ -234,53 +280,96 @@ mod tests {
         parse_args_from(values.iter().map(|value| (*value).to_owned()))
     }
 
+    fn single(parsed: Args) -> (PathBuf, SidecarConfig) {
+        match parsed.mode {
+            RunMode::Single { socket, config } => (socket, config),
+            RunMode::Shared(_) => panic!("expected single-instance mode"),
+        }
+    }
+
     #[test]
     fn parses_handler_server_flags_and_env_json() {
-        let parsed = args(&[
-            "--socket",
-            "/tmp/sidecar.sock",
-            "--component",
-            "/app/handler.wasm",
-            "--bridge",
-            "/tmp/bridge.sock",
-            "--bridge-token",
-            "bridge",
-            "--token",
-            "runner",
-            "--mode",
-            "handler",
-            "--memory-mb",
-            "128",
-            "--epoch-ms",
-            "5",
-            "--cpu-ms",
-            "250",
-            "--fuel",
-            "1000000",
-            "--invoke-timeout-ms",
-            "2000",
-            "--max-response-bytes",
-            "65536",
-            "--env-json",
-            r#"{"API_KEY":"GONDOLIN_SECRET_test"}"#,
-        ])
-        .unwrap();
-        assert_eq!(parsed.socket, PathBuf::from("/tmp/sidecar.sock"));
-        assert_eq!(parsed.config.component, PathBuf::from("/app/handler.wasm"));
-        assert_eq!(parsed.config.bridge, PathBuf::from("/tmp/bridge.sock"));
-        assert_eq!(parsed.config.bridge_token, "bridge");
-        assert_eq!(parsed.config.token.as_deref(), Some("runner"));
-        assert!(matches!(parsed.config.mode, Mode::Handler));
-        assert_eq!(parsed.config.memory_mb, 128);
-        assert_eq!(parsed.config.epoch_ms, 5);
-        assert_eq!(parsed.config.cpu_ms, 250);
-        assert_eq!(parsed.config.fuel, Some(1_000_000));
-        assert_eq!(parsed.config.invoke_timeout_ms, 2000);
-        assert_eq!(parsed.config.max_response_bytes, 65536);
+        let (socket, config) = single(
+            args(&[
+                "--socket",
+                "/tmp/sidecar.sock",
+                "--component",
+                "/app/handler.wasm",
+                "--bridge",
+                "/tmp/bridge.sock",
+                "--bridge-token",
+                "bridge",
+                "--token",
+                "runner",
+                "--mode",
+                "handler",
+                "--memory-mb",
+                "128",
+                "--epoch-ms",
+                "5",
+                "--cpu-ms",
+                "250",
+                "--fuel",
+                "1000000",
+                "--invoke-timeout-ms",
+                "2000",
+                "--max-response-bytes",
+                "65536",
+                "--env-json",
+                r#"{"API_KEY":"GONDOLIN_SECRET_test"}"#,
+            ])
+            .unwrap(),
+        );
+        assert_eq!(socket, PathBuf::from("/tmp/sidecar.sock"));
+        assert_eq!(config.component, PathBuf::from("/app/handler.wasm"));
+        assert_eq!(config.bridge, PathBuf::from("/tmp/bridge.sock"));
+        assert_eq!(config.bridge_token, "bridge");
+        assert_eq!(config.token.as_deref(), Some("runner"));
+        assert!(matches!(config.mode, Mode::Handler));
+        assert_eq!(config.memory_mb, 128);
+        assert_eq!(config.epoch_ms, 5);
+        assert_eq!(config.cpu_ms, 250);
+        assert_eq!(config.fuel, Some(1_000_000));
+        assert_eq!(config.invoke_timeout_ms, 2000);
+        assert_eq!(config.max_response_bytes, 65536);
         assert_eq!(
-            parsed.config.env.get("API_KEY").map(String::as_str),
+            config.env.get("API_KEY").map(String::as_str),
             Some("GONDOLIN_SECRET_test")
         );
+    }
+
+    #[test]
+    fn parses_shared_control_mode() {
+        let parsed = args(&[
+            "--control-socket",
+            "/tmp/control.sock",
+            "--control-token",
+            "secret",
+            "--epoch-ms",
+            "20",
+        ])
+        .unwrap();
+        match parsed.mode {
+            RunMode::Shared(shared) => {
+                assert_eq!(shared.control_socket, PathBuf::from("/tmp/control.sock"));
+                assert_eq!(shared.control_token, "secret");
+                assert_eq!(shared.epoch_ms, 20);
+            }
+            RunMode::Single { .. } => panic!("expected shared mode"),
+        }
+        let mixed = args(&[
+            "--control-socket",
+            "c",
+            "--control-token",
+            "t",
+            "--component",
+            "x",
+        ])
+        .unwrap_err()
+        .to_string();
+        assert!(mixed.contains("cannot be combined"), "{mixed}");
+        let missing = args(&["--control-socket", "c"]).unwrap_err().to_string();
+        assert!(missing.contains("--control-token is required"), "{missing}");
     }
 
     #[test]
@@ -369,29 +458,27 @@ mod tests {
         let path =
             std::env::temp_dir().join(format!("hobwork-wasm-env-{}.json", std::process::id()));
         fs::write(&path, r#"{"HOBWORK_HANDLERS":"[\"src/a.ts\"]"}"#).unwrap();
-        let parsed = args(&[
-            "--socket",
-            "s",
-            "--component",
-            "c",
-            "--bridge",
-            "b",
-            "--bridge-token",
-            "t",
-            "--env-file",
-            path.to_str().unwrap(),
-        ])
-        .unwrap();
+        let (_, config) = single(
+            args(&[
+                "--socket",
+                "s",
+                "--component",
+                "c",
+                "--bridge",
+                "b",
+                "--bridge-token",
+                "t",
+                "--env-file",
+                path.to_str().unwrap(),
+            ])
+            .unwrap(),
+        );
         let _ = fs::remove_file(&path);
-        assert!(matches!(parsed.config.mode, Mode::Handler));
+        assert!(matches!(config.mode, Mode::Handler));
         assert_eq!(
-            parsed
-                .config
-                .env
-                .get("HOBWORK_HANDLERS")
-                .map(String::as_str),
+            config.env.get("HOBWORK_HANDLERS").map(String::as_str),
             Some(r#"["src/a.ts"]"#)
         );
-        assert_eq!(parsed.config.memory_mb, 256);
+        assert_eq!(config.memory_mb, 256);
     }
 }

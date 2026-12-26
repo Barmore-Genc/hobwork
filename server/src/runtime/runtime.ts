@@ -628,10 +628,15 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     const egress = [...new Set([...deployed.config.egress, ...(options.secrets?.hosts(project) ?? [])])]
     let inst: Instance | undefined
     const defaults = defaultResources().runtime
-    const resources = resolveResources('runtime', deployed.config.resources, {
-      ...defaults,
-      memoryMb: options.memory ? memoryMbOf(options.memory) : defaults.memoryMb,
-    })
+    const resources = resolveResources(
+      'runtime',
+      deployed.config.resources,
+      {
+        ...defaults,
+        memoryMb: options.memory ? memoryMbOf(options.memory) : defaults.memoryMb,
+      },
+      { fractional: runtimeName === 'wasm' },
+    )
     const label = deployed.branch === undefined ? `runtime ${project} v${deployed.version}` : `preview ${project}/${deployed.branch}`
     let entrypoint: Entrypoint | undefined = deployed.config.entrypoint
     if (entrypoint === undefined && deployed.config.mode === 'app') {

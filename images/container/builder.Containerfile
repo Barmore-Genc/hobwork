@@ -8,7 +8,9 @@ FROM node:24-trixie-slim
 
 # Pinned toolchain versions for reproducible Wasm builds.
 ARG RUST_VERSION=1.101.0
+ARG GO_VERSION=1.26.12
 ARG TINYGO_VERSION=0.45.0
+ARG WASM_TOOLS_VERSION=1.264.0
 ARG COMPONENTIZE_PY_VERSION=0.26.0
 ARG UV_VERSION=0.14.0
 
@@ -20,7 +22,6 @@ RUN apt-get update \
       git \
       python3 \
       python3-pip \
-      golang-go \
       clang \
       lld \
       libc6-dev \
@@ -34,10 +35,20 @@ RUN apt-get update \
       "componentize-py==${COMPONENTIZE_PY_VERSION}" "uv==${UV_VERSION}" \
   && arch="$(uname -m)" \
   && case "$arch" in \
-       x86_64|amd64) tinygo_arch=amd64; rustup_host=x86_64-unknown-linux-gnu ;; \
-       aarch64|arm64) tinygo_arch=arm64; rustup_host=aarch64-unknown-linux-gnu ;; \
+       x86_64|amd64) go_arch=amd64; tinygo_arch=amd64; wasm_tools_arch=x86_64; rustup_host=x86_64-unknown-linux-gnu ;; \
+       aarch64|arm64) go_arch=arm64; tinygo_arch=arm64; wasm_tools_arch=aarch64; rustup_host=aarch64-unknown-linux-gnu ;; \
        *) echo "unsupported build architecture: $arch" >&2; exit 1 ;; \
      esac \
+  && curl -fsSL -o /tmp/go.tar.gz \
+      "https://go.dev/dl/go${GO_VERSION}.linux-${go_arch}.tar.gz" \
+  && tar -xzf /tmp/go.tar.gz -C /usr/local \
+  && rm /tmp/go.tar.gz \
+  && curl -fsSL -o /tmp/wasm-tools.tar.gz \
+      "https://github.com/bytecodealliance/wasm-tools/releases/download/v${WASM_TOOLS_VERSION}/wasm-tools-${WASM_TOOLS_VERSION}-${wasm_tools_arch}-linux.tar.gz" \
+  && tar -xzf /tmp/wasm-tools.tar.gz -C /tmp \
+  && cp "/tmp/wasm-tools-${WASM_TOOLS_VERSION}-${wasm_tools_arch}-linux/wasm-tools" /usr/local/bin/wasm-tools \
+  && chmod +x /usr/local/bin/wasm-tools \
+  && rm -rf /tmp/wasm-tools.tar.gz "/tmp/wasm-tools-${WASM_TOOLS_VERSION}-${wasm_tools_arch}-linux" \
   && curl -fsSL -o /tmp/tinygo.tar.gz \
       "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo${TINYGO_VERSION}.linux-${tinygo_arch}.tar.gz" \
   && tar -xzf /tmp/tinygo.tar.gz -C /opt \
@@ -74,9 +85,9 @@ RUN cd /opt/hobwork/platform \
   && rm -rf /opt/hobwork/pnpm-store /root/.npm /root/.cache /root/.local /tmp/* \
   && mkdir -p /opt/hobwork/fonts /opt/hobwork/icons /workspace /tmp/home /tmp/.cache /tmp/.config /tmp/.local/share \
   && cp /usr/share/fonts/opentype/inter/Inter-*.otf /opt/hobwork/fonts/ \
-  && printf '%s\n' 'export PATH=/opt/cargo/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' > /etc/profile.d/hobwork-path.sh
+  && printf '%s\n' 'export PATH=/opt/cargo/bin:/usr/local/go/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' > /etc/profile.d/hobwork-path.sh
 
-ENV PATH=/opt/cargo/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+ENV PATH=/opt/cargo/bin:/usr/local/go/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     RUSTUP_HOME=/opt/rustup \
     CI=true \
     pnpm_config_minimum_release_age=4320 \

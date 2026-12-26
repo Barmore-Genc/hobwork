@@ -115,6 +115,7 @@ jobs:
         with:
           name: hobwork-wasm-runtime-linux-x86_64
           path: wasm-runtime/target/release
+      - run: chmod +x wasm-runtime/target/release/hobwork-wasm-runtime
       - run: images/build.sh
         env:
           HOBWORK_IMAGE_ARCH: x86_64

@@ -1,10 +1,12 @@
 // Offline host docs: read Markdown guides straight from the docs directory
 // mounted read-only into workspace VMs (/opt/hobwork/docs). No host API or
 // network is involved, so this works over bash and SSH as well.
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, posix, relative, sep } from 'node:path'
 
 export const DEFAULT_DOCS_DIR = '/opt/hobwork/docs'
+export const DOCS_SKILL_NAME = 'SKILL.md'
 
 export type Doc = {
   id: string
@@ -96,6 +98,15 @@ function listMarkdown(dir: string, current = dir): string[] {
   return out.sort()
 }
 
+// SKILL.md is the mount's agent entry point, not part of the guide corpus.
+function isSkillFile(relativePath: string): boolean {
+  return relativePath.split(sep).join('/').toLowerCase() === DOCS_SKILL_NAME.toLowerCase()
+}
+
+function guideMarkdown(dir: string): string[] {
+  return listMarkdown(dir).filter((path) => !isSkillFile(path))
+}
+
 function parseDoc(root: string, relativePath: string): Doc {
   const text = readFileSync(join(root, relativePath), 'utf8')
   const { title, description = '', category, body } = parseFrontmatter(text)
@@ -121,7 +132,44 @@ export function loadDocs(dir = DEFAULT_DOCS_DIR): Doc[] {
   if (!existsSync(dir)) {
     throw new Error(`No host docs at ${dir}. Expected the host docs mount (or set HOBWORK_DOCS_DIR)`)
   }
-  return listMarkdown(dir).map((path) => parseDoc(dir, path))
+  return guideMarkdown(dir).map((path) => parseDoc(dir, path))
+}
+
+export function loadSkill(dir = DEFAULT_DOCS_DIR): string {
+  const path = join(dir, DOCS_SKILL_NAME)
+  if (!existsSync(path)) {
+    throw new Error(`No host docs skill at ${path}. Expected the host docs mount (or set HOBWORK_DOCS_DIR)`)
+  }
+  return readFileSync(path, 'utf8')
+}
+
+// Deterministic hash of the mounted corpus (guides and SKILL.md), so an agent
+// or test can tell which host docs build it read without any network call.
+export function docsVersion(dir = DEFAULT_DOCS_DIR): { hash: string; guides: number } {
+  if (!existsSync(dir)) {
+    throw new Error(`No host docs at ${dir}. Expected the host docs mount (or set HOBWORK_DOCS_DIR)`)
+  }
+  const hash = createHash('sha256')
+  const files = listMarkdown(dir)
+  for (const path of files) {
+    hash.update(path.split(sep).join('/'))
+    hash.update('\0')
+    hash.update(readFileSync(join(dir, path)))
+    hash.update('\0')
+  }
+  return { hash: hash.digest('hex').slice(0, 12), guides: files.filter((path) => !isSkillFile(path)).length }
+}
+
+export function categoriesOf(docs: Doc[]): { category: string; ids: string[] }[] {
+  const groups = new Map<string, string[]>()
+  for (const doc of docs) {
+    const ids = groups.get(doc.category) ?? []
+    ids.push(doc.id)
+    groups.set(doc.category, ids)
+  }
+  return [...groups.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([category, ids]) => ({ category, ids: ids.sort() }))
 }
 
 function termsOf(query: string): string[] {
@@ -194,8 +242,11 @@ function formatList(docs: Doc[]): string {
 const DOCS_USAGE = `Usage: hobwork docs <command>
 
   docs [list] [category]   list host guides, optionally only one category
+  docs categories          list categories with their guide ids
   docs search <query>      search the offline host guides
-  docs retrieve <id>       print one guide by its id (from list or search)`
+  docs retrieve <id[,id]>  print one or more guides by id (from list or search)
+  docs skill               print the host docs skill file
+  docs version             print the mounted guide corpus hash and count`
 
 export function runDocs(
   args: string[],
@@ -210,18 +261,51 @@ export function runDocs(
   }
   try {
     const dir = docsDir(env)
+    if (command === 'skill') {
+      out(loadSkill(dir).trimEnd())
+      return 0
+    }
+    if (command === 'version') {
+      const version = docsVersion(dir)
+      out(`host-docs ${version.hash} (${version.guides} guides)`)
+      return 0
+    }
+    if (command === 'categories') {
+      const docs = loadDocs(dir)
+      if (!docs.length) {
+        out('No host docs found')
+        return 1
+      }
+      out(
+        categoriesOf(docs)
+          .map(({ category, ids }) => `${category} (${ids.length}): ${ids.join(', ')}`)
+          .join('\n'),
+      )
+      return 0
+    }
     if (command === 'retrieve') {
-      const id = rest.join(' ').trim()
-      if (!id) {
+      const raw = rest.join(' ').trim()
+      if (!raw) {
         out(`${DOCS_USAGE}\n\nGive a guide id`)
         return 2
       }
-      const doc = retrieveDoc(loadDocs(dir), id)
-      if (!doc) {
-        out(`No guide "${id}". Run "hobwork docs list" to see the available ids`)
+      const ids = raw
+        .split(',')
+        .map((id) => id.trim())
+        .filter(Boolean)
+      const docs = loadDocs(dir)
+      const missing: string[] = []
+      const bodies: string[] = []
+      for (const id of ids) {
+        const doc = retrieveDoc(docs, id)
+        if (!doc) missing.push(id)
+        else bodies.push(doc.body.trimEnd())
+      }
+      if (missing.length) {
+        out(`No guide "${missing.join(', ')}". Run "hobwork docs list" to see the available ids`)
         return 1
       }
-      out(doc.body.trimEnd())
+      out(bodies.join('\n\n---\n\n'))
       return 0
     }
     if (command === 'search') {

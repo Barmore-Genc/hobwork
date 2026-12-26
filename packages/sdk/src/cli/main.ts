@@ -30,9 +30,10 @@ const USAGE = `Usage: hobwork <command>
                          production DB taken when the workspace VM started
   ha state <entity_id>   a Home Assistant entity's state and attributes
   ha states [<domain>]   every entity's state, or those of one domain (light, sensor, ...)
-  docs [list|search|retrieve] [arg]
+  docs [list|categories|search|retrieve|skill|version] [arg]
                          offline host guides from /opt/hobwork/docs
-                         (list guides, search "<query>", retrieve <id>; list [category])`
+                         (list [category], categories, search "<query>",
+                         retrieve <id[,id]>, skill, version)`
 
 type CliResult = { output: string; ok: boolean; cursor?: number }
 

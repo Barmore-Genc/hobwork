@@ -115,7 +115,7 @@ Backend specifics:
 
 ### Wasm (`runtime: "wasm"`)
 
-- Rust sidecar program in `wasm-runtime/` (pinned `Cargo.lock` against `wasmtime` + `wasmtime-wasi` + `wasmtime-wasi-http`; built in CI for Linux x86_64 and macOS arm64/x86_64; optional at runtime like the guest image: hosts without the binary report Wasm unavailable and the VM backend still works).
+- Rust sidecar program in `wasm-runtime/` (pinned `Cargo.lock` against `wasmtime` + `wasmtime-wasi` + `wasmtime-wasi-http`; built in CI for Linux x86_64; optional at runtime like the guest image: hosts without the binary report Wasm unavailable and the VM backend still works).
 - Host spawns a sidecar per runtime instance and talks HTTP over a per-instance Unix socket. Sidecar:
   - instantiates a component implementing `wasi:http/proxy` (or equivalent `wasi:http/incoming-handler` export with `wasi:http/outgoing-handler` import);
   - calls guest with serialized request; provides guest outgoing HTTP via host bridge over UDS so host policy/TLS/secret filling/`hobwork.internal` lives in Node;
@@ -204,7 +204,7 @@ Build backends follow runtime backends:
 
 ### Wasm runtime
 
-- Rust Wasmtime sidecar in `wasm-runtime/` (pinned `Cargo.lock`, CI builds for Linux x86_64 and macOS arm64/x86_64) and host runtime backend behind the seam: lifecycle, ready, logs, timeouts, limits, previews and auto-revert.
+- Rust Wasmtime sidecar in `wasm-runtime/` (pinned `Cargo.lock`, CI builds for Linux x86_64) and host runtime backend behind the seam: lifecycle, ready, logs, timeouts, limits, previews and auto-revert.
 - Wasm build integration on the rootless Podman builder backend: `jco`/`componentize-js` in the platform set, Rust (`wasm32-wasip2`), TinyGo and Python/`componentize-py` toolchains pinned in `images/container/builder.Containerfile`, runtime selector in `hobworkViteConfig()` / generic build config, `dist/*.wasm` component validation and artifact storage/cleanup. Wasm hobs never use the VM build path.
 - Host policy bridge for `wasi:http` including secrets/egress/interception/`hobwork.internal`; component export/import checks.
 - Host-side Wasm tests cover component invocation, DB/logs/files via the internal API, egress and secret substitution, CPU/memory/timeout limits, instance lifetime, previews and auto-revert; TS/JS Vite component builds and language build plans are unit-tested; Rust/Go/Python Wasm build plans, pinned builder toolchains, pipeline builds, sidecar deploys and handler invocations (logs, secrets, HTTPS/egress policy, errors, stdout, fresh-store reset) are covered end-to-end by the gated `HOBWORK_PODMAN_TESTS=1` integration suite (`server/src/container/wasm.integration.test.ts`).

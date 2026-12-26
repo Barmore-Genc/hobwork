@@ -16,7 +16,7 @@ The host looks for `hobwork-wasm-runtime` in this order:
 2. otherwise next to the Node binary (`dirname(process.execPath)`);
 3. otherwise `wasm-runtime/target/release/hobwork-wasm-runtime`, then `wasm-runtime/target/debug/hobwork-wasm-runtime` in a host checkout/release.
 
-A missing/unexecutable sidecar fails deploy and invocation with an actionable `RuntimeUnavailable` error while VM/container hobs keep working. Build it with `cargo build --release --locked` in `wasm-runtime`; release tarballs include the Linux x86_64 sidecar and CI builds macOS arm64/x86_64 artifacts.
+A missing/unexecutable sidecar fails deploy and invocation with an actionable `RuntimeUnavailable` error while VM/container hobs keep working. Build it with `cargo build --release --locked` in `wasm-runtime`; release tarballs include the Linux x86_64 sidecar; build it from source on other platforms.
 
 ## Component contract and validation
 

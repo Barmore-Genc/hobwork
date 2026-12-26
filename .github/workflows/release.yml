@@ -73,17 +73,7 @@ jobs:
           cache-to: type=gha,mode=max,scope=relay
 
   wasm-runtime:
-    runs-on: ${{ matrix.os }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-24.04
-            target: linux-x86_64
-          - os: macos-15
-            target: macos-arm64
-          - os: macos-15-intel
-            target: macos-x86_64
+    runs-on: ubuntu-24.04
     defaults:
       run:
         working-directory: wasm-runtime
@@ -99,7 +89,7 @@ jobs:
       - if: github.event_name != 'pull_request'
         uses: actions/upload-artifact@v7
         with:
-          name: hobwork-wasm-runtime-${{ matrix.target }}
+          name: hobwork-wasm-runtime-linux-x86_64
           path: wasm-runtime/target/release/hobwork-wasm-runtime
           compression-level: 0
           retention-days: 3

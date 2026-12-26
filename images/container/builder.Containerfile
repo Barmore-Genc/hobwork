@@ -3,6 +3,12 @@
 # in workspaces. Built with `images/container/build.sh` from the repo root.
 FROM node:24-alpine3.23
 
+# Pinned toolchain versions for reproducible Wasm builds.
+ARG RUST_VERSION=1.101.0
+ARG TINYGO_VERSION=0.45.0
+ARG COMPONENTIZE_PY_VERSION=0.26.0
+ARG UV_VERSION=0.14.0
+
 RUN apk add --no-cache \
       bash \
       ca-certificates \
@@ -11,18 +17,38 @@ RUN apk add --no-cache \
       python3 \
       py3-pip \
       go \
-      rust \
-      cargo \
+      clang \
+      lld \
+      gcompat \
+      libstdc++ \
       build-base \
       pkgconf \
       tzdata \
       font-inter \
   && npm install --global pnpm@12.5.1 \
-  && (python3 -m pip install --no-cache-dir --break-system-packages uv || python3 -m pip install --no-cache-dir uv || true) \
-  && (apk add --no-cache tinygo || true) \
-  && (npm install --global @bytecodealliance/jco || true)
+  && python3 -m pip install --no-cache-dir --break-system-packages \
+      "componentize-py==${COMPONENTIZE_PY_VERSION}" "uv==${UV_VERSION}" \
+  && arch="$(uname -m)" \
+  && case "$arch" in \
+       x86_64|amd64) tinygo_arch=amd64; rustup_host=x86_64-unknown-linux-musl ;; \
+       aarch64|arm64) tinygo_arch=arm64; rustup_host=aarch64-unknown-linux-musl ;; \
+       *) echo "unsupported build architecture: $arch" >&2; exit 1 ;; \
+     esac \
+  && curl -fsSL -o /tmp/tinygo.tar.gz \
+      "https://github.com/tinygo-org/tinygo/releases/download/v${TINYGO_VERSION}/tinygo${TINYGO_VERSION}.linux-${tinygo_arch}.tar.gz" \
+  && tar -xzf /tmp/tinygo.tar.gz -C /opt \
+  && ln -s /opt/tinygo/bin/tinygo /usr/local/bin/tinygo \
+  && rm /tmp/tinygo.tar.gz \
+  && curl -fsSL -o /tmp/rustup-init \
+      "https://static.rust-lang.org/rustup/dist/${rustup_host}/rustup-init" \
+  && chmod +x /tmp/rustup-init \
+  && RUSTUP_HOME=/opt/rustup CARGO_HOME=/opt/cargo /tmp/rustup-init -y --no-modify-path \
+      --profile minimal --default-toolchain "${RUST_VERSION}" --target wasm32-wasip2 \
+  && rm /tmp/rustup-init \
+  && chmod -R a+rX /opt/rustup /opt/cargo /opt/tinygo
 
-ENV PATH=/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+ENV PATH=/opt/cargo/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+    RUSTUP_HOME=/opt/rustup \
     CI=true \
     pnpm_config_minimum_release_age=4320 \
     NPM_CONFIG_UPDATE_NOTIFIER=false \

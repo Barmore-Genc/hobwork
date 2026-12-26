@@ -6,7 +6,7 @@ backend used for container/Wasm pipeline builds, workspace `hobwork build` /
 
 | Image | Default tag | Purpose |
 |---|---|---|
-| `hobwork-builder` | `hobwork-builder:latest` | Pipeline and workspace build container: Node 24 + pnpm 12, platform dependency set, `@hobwork/sdk`/`@hobwork/theme`, Python 3 + uv, Go (+ TinyGo when available), Rust/Cargo, git, bash, curl, jco |
+| `hobwork-builder` | `hobwork-builder:latest` | Pipeline and workspace build container: Node 24 + pnpm 12, platform dependency set (`jco`, `componentize-js`), `@hobwork/sdk`/`@hobwork/theme`, Python 3 + `uv` + `componentize-py`, Go + TinyGo, Rust with the `wasm32-wasip2` target, git, bash, curl |
 | `hobwork-runtime` | `hobwork-runtime:latest` | Stock runtime image for hobs shipping `dist/` without a `Containerfile` |
 | `hobwork-guard` | `hobwork-guard:latest` | Node network guard sidecar in runtime/build pods |
 

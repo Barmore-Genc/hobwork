@@ -53,7 +53,7 @@ With Docker access on the Linux host, `pnpm install`, `images/build.sh` and the 
 
 Rootless Podman images for `runtime: "container"` hobs, container/Wasm pipeline builds and workspace `hobwork build`/`hobwork test` live in `images/container/` (see `images/container/README.md`):
 
-- `hobwork-builder` — pinned builder container with Node/pnpm, platform dependency set, Python/uv, Go, Rust/Cargo, git and the icon renderer deps.
+- `hobwork-builder` — pinned builder container with Node/pnpm, platform dependency set (`jco`/`componentize-js`), Python/uv/`componentize-py`, Go/TinyGo, Rust with `wasm32-wasip2`, git and the icon renderer deps.
 - `hobwork-runtime` — stock runtime image for container hobs that ship `dist/` without a `Containerfile`.
 - `hobwork-guard` — network guard sidecar for runtime/build pods.
 

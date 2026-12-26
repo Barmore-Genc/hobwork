@@ -267,9 +267,9 @@ describe.runIf(enabled)('rootless Podman Wasm language builds', { timeout: 600_0
           { timeout: 10_000 },
         )
 
-        // Handler mode gives each invocation a fresh store, so module state resets.
+        // Handler mode keeps one component instance per sidecar, so module state persists.
         expect(responseBody(await invoke({ kind: 'count' }))).toEqual({ count: 1 })
-        expect(responseBody(await invoke({ kind: 'count' }))).toEqual({ count: 1 })
+        expect(responseBody(await invoke({ kind: 'count' }))).toEqual({ count: 2 })
 
         await runtime.stop()
         runtime = undefined

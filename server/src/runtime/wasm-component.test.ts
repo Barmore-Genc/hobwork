@@ -39,13 +39,16 @@ function externName(value: string): number[] {
   return [0x00, ...text(value)]
 }
 
-function component(options: { imports?: string[]; exports?: string[]; version?: number[] } = {}): Uint8Array {
+function component(options: { imports?: string[]; typeImports?: string[]; exports?: string[]; version?: number[] } = {}): Uint8Array {
   const imports = options.imports ?? []
+  const typeImports = options.typeImports ?? []
   const exports = options.exports ?? ['wasi:http/incoming-handler@0.2.12']
   const bytes = [0, 0x61, 0x73, 0x6d, ...(options.version ?? [0x0d, 0x00, 0x01, 0x00])]
-  if (imports.length) {
-    const payload = [...u32(imports.length)]
+  if (imports.length || typeImports.length) {
+    const payload = [...u32(imports.length + typeImports.length)]
     for (const name of imports) payload.push(...externName(name), 0x01, 0x00)
+    // Type import with an equality bound (e.g. componentize-py's local `symbols`).
+    for (const name of typeImports) payload.push(...externName(name), 0x03, 0x00, 0x00)
     bytes.push(...section(10, payload))
   }
   const exportPayload = [...u32(exports.length)]
@@ -105,7 +108,11 @@ test('accepts Wasm toolchain runtime imports without granting capabilities', () 
     'wasi:sockets/ip-name-lookup@0.2.12',
     'componentize-py:init/types',
   ]
-  expect(validateWasmComponent(component({ imports })).imports).toEqual([...imports].sort())
+  // Local type imports such as componentize-py's `symbols` grant no
+  // capabilities and are not host interfaces.
+  expect(validateWasmComponent(component({ imports, typeImports: ['symbols'] })).imports).toEqual([
+    ...imports,
+  ].sort())
 })
 
 test('rejects custom host and threading imports', () => {

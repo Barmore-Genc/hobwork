@@ -100,31 +100,35 @@ function readExternName(bytes: Uint8Array, offset: number): [string, number] {
   return [name + suffix, next]
 }
 
-// Skip one ComponentTypeRef. Returns the new offset.
-function skipTypeRef(bytes: Uint8Array, offset: number): number {
+// Read one ComponentTypeRef. Returns the new offset and whether it imports a
+// purely local type (which grants no host capability and is not validated as
+// an interface).
+function readTypeRef(bytes: Uint8Array, offset: number): { typeImport: boolean; next: number } {
   if (offset >= bytes.length) throw new WasmComponentError('truncated component type reference')
   const tag = bytes[offset++]!
   if (tag === 0x00) {
     if (bytes[offset++] !== 0x11) throw new WasmComponentError('invalid core module reference in component')
-    return readU32(bytes, offset)[1]
+    return { typeImport: false, next: readU32(bytes, offset)[1] }
   }
   if (tag === 0x01 || tag === 0x04 || tag === 0x05) {
-    return readU32(bytes, offset)[1]
+    return { typeImport: false, next: readU32(bytes, offset)[1] }
   }
   if (tag === 0x03) {
     if (offset >= bytes.length) throw new WasmComponentError('truncated type bound')
     const bound = bytes[offset++]!
-    if (bound === 0x00) return readU32(bytes, offset)[1]
-    if (bound === 0x01) return offset
+    if (bound === 0x00) return { typeImport: true, next: readU32(bytes, offset)[1] }
+    if (bound === 0x01) return { typeImport: true, next: offset }
     throw new WasmComponentError('invalid type bound in component')
   }
   if (tag === 0x02) {
-    // ComponentValType: primitive types are one byte; the indexed form is
-    // rejected by the component validator for imports we allow anyway.
+    // ComponentValType: primitive types are one byte; positive indices use
+    // signed LEB33, whose bytes parse the same as an unsigned index here.
     if (offset >= bytes.length) throw new WasmComponentError('truncated value type reference')
-    const valueTag = bytes[offset++]!
-    if (valueTag === 0x00) return readU32(bytes, offset)[1]
-    return offset
+    const valueTag = bytes[offset]!
+    if ((valueTag >= 0x73 && valueTag <= 0x7f) || valueTag === 0x64) {
+      return { typeImport: false, next: offset + 1 }
+    }
+    return { typeImport: false, next: readU32(bytes, offset)[1] }
   }
   throw new WasmComponentError(`unsupported component type reference 0x${tag.toString(16)}`)
 }
@@ -135,9 +139,10 @@ function parseImportSection(bytes: Uint8Array, start: number, end: number, out: 
   offset = afterCount
   for (let i = 0; i < count; i++) {
     const [name, afterName] = readExternName(bytes, offset)
-    offset = skipTypeRef(bytes, afterName)
+    const ref = readTypeRef(bytes, afterName)
+    offset = ref.next
     if (offset > end) throw new WasmComponentError('component import section overruns its section')
-    out.push(name)
+    if (!ref.typeImport) out.push(name)
   }
 }
 
@@ -159,7 +164,7 @@ function parseExportSection(bytes: Uint8Array, start: number, end: number, out: 
     offset = afterIndex
     if (offset >= end) throw new WasmComponentError('truncated component export type ascription')
     const hasType = bytes[offset++]!
-    if (hasType === 0x01) offset = skipTypeRef(bytes, offset)
+    if (hasType === 0x01) offset = readTypeRef(bytes, offset).next
     else if (hasType !== 0x00) throw new WasmComponentError('invalid component export type option')
     if (offset > end) throw new WasmComponentError('component export section overruns its section')
     out.push(name)

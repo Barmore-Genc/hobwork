@@ -293,7 +293,10 @@ impl Sidecar {
             .instantiate_async(&mut store)
             .await
             .map_err(|err| anyhow::anyhow!("instantiating the Wasm component: {err}"))?;
-        self.instance.lock().await.replace(Instance { store, proxy });
+        self.instance
+            .lock()
+            .await
+            .replace(Instance { store, proxy });
         Ok(())
     }
 

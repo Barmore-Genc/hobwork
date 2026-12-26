@@ -1,6 +1,6 @@
 # Language-agnostic hobs and runtime backends
 
-Status: in progress. This file records the decisions made while planning so the work can be split across agents without losing context. The Wasm runtime sidecar, component validation, host policy bridge, browser/web-standard TS/JS runner and rootless Podman Wasm build path are implemented; see `docs/host/runtime.md` and `docs/host/builds.md` for current behavior and limitations.
+Status: implemented (Agents 1-4). This file records the decisions made while planning so the work can be split across agents without losing context. The VM, container and Wasm runtimes, shared host policy, rootless Podman build path, workspace `hobwork build`/`hobwork test`, host docs corpus/skill and offline `hobwork docs` CLI are implemented; see the host guides `docs/host/README.md`, `docs/host/runtime.md`, `docs/host/runtime-vm.md`, `docs/host/runtime-container.md`, `docs/host/runtime-wasm.md`, `docs/host/builds.md`, `docs/host/workflow.md` and `docs/host/troubleshooting.md` for current behavior and limitations.
 
 ## Goal and principles
 
@@ -225,6 +225,14 @@ Run sequentially; each agent starts by reading this plan and relevant architectu
 - Write the host-owned guide corpus (runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, rootless Podman limits, Rust Wasmtime sidecar, secrets/network, files/data, migrations, MCP tools, UI guidance). Do not recommend or install Modern Web Guidance; use it only as the internal design reference above.
 - Update `docs/architecture.md`, `docs/` protocol/runtime docs, READMEs, migration notes, and templates for all three backends and build/dev workflows.
 - Ensure existing hobs get current docs via mount/MCP without repo rewrites; document optional template sync.
+
+Completed in Agent 4:
+
+- Host corpus under `docs/host/` with stable ids/categories and `title`/`description`/`category` frontmatter covers runtime selection/switching (`runtime`), modes, entrypoints/auto-detection, VM/container/Wasm runtimes, builds, workflow, secrets/network, data/files/migrations, handlers, tools/CLI, UI and troubleshooting, plus the host-provided `SKILL.md` (trigger/non-trigger description and search → retrieve → verify workflow). The directory is mounted directly at `/opt/hobwork/docs`.
+- `hobwork docs` is offline (`packages/sdk/src/cli/docs.ts`): `list [category]`, `categories`, `search "<query>"`, `retrieve <id[,id]>`, `skill`, and `version` (12-char SHA-256 corpus hash over guides+SKILL and guide count). Tests in `packages/sdk/test/docs.test.ts` cover the CLI plus corpus schema (unique ids/categories, frontmatter, valid internal links and commands, skill/catalog consistency, no design-reference mention).
+- MCP initialize instructions and `bash`/`read_file`/`create_hob`/`merge` tool descriptions point at `/opt/hobwork/docs/SKILL.md` and `hobwork docs`, note that current mounted docs supersede stale repo notes, and mention `hobwork build`/`hobwork test`.
+- `templates/project/AGENTS.md` is short/stable and points to the mounted docs/CLI while keeping repo-specific layout/workflow notes; `templates/project/hobwork.json` documents the `runtime`/`mode` selector. Existing hobs get current docs immediately through the mount and MCP/CLI pointers without repo rewrites; template doc sync stays optional/manual.
+- `docs/architecture.md`, the plan, README files and architecture host-docs/Python/build/runtime descriptions were aligned with the implemented behavior.
 
 ## Testing and acceptance criteria
 

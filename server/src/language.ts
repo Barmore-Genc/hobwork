@@ -228,9 +228,12 @@ export function planProject(input: LanguageInput): BuildPlan {
     const cargo = input.files['Cargo.toml'] ?? ''
     const { packageName, bins } = cargoTargets(cargo)
     const mainTarget = bins.length === 1 ? bins[0] : bins.length === 0 && packageName && input.paths.includes('src/main.rs') ? packageName : undefined
+    const libTarget = bins.length === 0 && packageName && !mainTarget && input.paths.includes('src/lib.rs') ? packageName.replace(/-/g, '_') : undefined
     const copyTargets = bins.length > 0 ? bins : mainTarget ? [mainTarget] : []
     if (runtime === 'wasm') {
-      const wasmName = mainTarget ?? (bins.length === 1 ? bins[0] : undefined)
+      // cdylib Wasm components (the usual wit-bindgen proxy shape) land in
+      // target/wasm32-wasip2/release under the crate lib name.
+      const wasmName = mainTarget ?? libTarget
       if (wasmName) entrypoint = `${wasmName}.wasm`
       plans.install = input.paths.includes('Cargo.lock')
         ? run('cargo fetch --locked')
@@ -271,16 +274,16 @@ export function planProject(input: LanguageInput): BuildPlan {
             ? fail('go.sum is missing. Run go mod tidy in the workspace, then commit go.sum')
             : skip('No Go dependencies to install')
       plans.typecheck = cmdDirs.length === 1
-        ? run(`tinygo build -target=wasip2 -o /tmp/hobwork-check.wasm ./cmd/${cmdDirs[0]}`)
+        ? run(`tinygo build -target=wasip2 -wit-world wasip2 -o /tmp/hobwork-check.wasm ./cmd/${cmdDirs[0]}`)
         : cmdDirs.length === 0 && rootMain && moduleName
-          ? run('tinygo build -target=wasip2 -o /tmp/hobwork-check.wasm .')
+          ? run('tinygo build -target=wasip2 -wit-world wasip2 -o /tmp/hobwork-check.wasm .')
           : fail('A Wasm Go hob needs one main package in cmd/<name> or main.go, or set "scripts.typecheck" and "scripts.build" in hobwork.json')
       plans.lint = skip('TinyGo has no separate lint step; set "scripts.lint" in hobwork.json to run one')
       plans.test = run('go test -mod=readonly ./...')
       plans.build = cmdDirs.length === 1
-        ? run(`mkdir -p dist && tinygo build -target=wasip2 -o dist/${cmdDirs[0]}.wasm ./cmd/${cmdDirs[0]}`)
+        ? run(`mkdir -p dist && tinygo build -target=wasip2 -wit-world wasip2 -o dist/${cmdDirs[0]}.wasm ./cmd/${cmdDirs[0]}`)
         : cmdDirs.length === 0 && rootMain && moduleName
-          ? run(`mkdir -p dist && tinygo build -target=wasip2 -o dist/${moduleName}.wasm .`)
+          ? run(`mkdir -p dist && tinygo build -target=wasip2 -wit-world wasip2 -o dist/${moduleName}.wasm .`)
           : fail('A Wasm Go hob needs one main package in cmd/<name> or main.go, or set "scripts.build" in hobwork.json')
     } else {
       if (target) entrypoint = target

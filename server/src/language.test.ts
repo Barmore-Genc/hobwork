@@ -166,6 +166,16 @@ test('Wasm plans use component artifacts and language-specific Wasm toolchains',
     kind: 'run',
     command: 'mkdir -p dist && cargo build --release --locked --target wasm32-wasip2 && cp target/wasm32-wasip2/release/spool-wasm.wasm dist/spool-wasm.wasm',
   })
+  const rustLib = planProject({
+    paths: ['Cargo.toml', 'Cargo.lock', 'src/lib.rs'],
+    files: { 'Cargo.toml': '[package]\nname = "spool-wasm"\nversion = "0.1.0"\n' },
+    runtime: 'wasm',
+  })
+  expect(rustLib.entrypoint).toBe('spool_wasm.wasm')
+  expect(rustLib.steps.build).toEqual({
+    kind: 'run',
+    command: 'mkdir -p dist && cargo build --release --locked --target wasm32-wasip2 && cp target/wasm32-wasip2/release/spool_wasm.wasm dist/spool_wasm.wasm',
+  })
   expect(
     planProject({ paths: ['Cargo.toml'], files: { 'Cargo.toml': '[package]\nname = "x"\n' }, runtime: 'wasm' }).steps.install.kind,
   ).toBe('fail')
@@ -177,8 +187,8 @@ test('Wasm plans use component artifacts and language-specific Wasm toolchains',
   })
   expect(go.entrypoint).toBe('tool.wasm')
   expect(go.steps.test).toEqual({ kind: 'run', command: 'go test -mod=readonly ./...' })
-  expect(go.steps.typecheck).toEqual({ kind: 'run', command: 'tinygo build -target=wasip2 -o /tmp/hobwork-check.wasm ./cmd/tool' })
-  expect(go.steps.build).toEqual({ kind: 'run', command: 'mkdir -p dist && tinygo build -target=wasip2 -o dist/tool.wasm ./cmd/tool' })
+  expect(go.steps.typecheck).toEqual({ kind: 'run', command: 'tinygo build -target=wasip2 -wit-world wasip2 -o /tmp/hobwork-check.wasm ./cmd/tool' })
+  expect(go.steps.build).toEqual({ kind: 'run', command: 'mkdir -p dist && tinygo build -target=wasip2 -wit-world wasip2 -o dist/tool.wasm ./cmd/tool' })
   expect(go.steps.lint.kind).toBe('skip')
   expect(
     planProject({

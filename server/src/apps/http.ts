@@ -237,10 +237,11 @@ export function createAppHttp(options: {
   }
 
   // `listed`: the request comes from an app that hobwork.json lets in, so a
-  // different origin is expected.
-  function csrfError(req: IncomingMessage, app: Resolved, listed = false): string | undefined {
+  // different origin is expected. App-mode requests do not need Hobwork's CSRF
+  // header (off-the-shelf apps do not send it); same-origin checks still apply.
+  function csrfError(req: IncomingMessage, app: Resolved, listed = false, requireHeader = true): string | undefined {
     if (SAFE_METHODS.has(req.method ?? 'GET')) return undefined
-    if (req.headers[CSRF_HEADER] !== '1') return `Send the header "${CSRF_HEADER}: 1" with this request`
+    if (requireHeader && req.headers[CSRF_HEADER] !== '1') return `Send the header "${CSRF_HEADER}: 1" with this request`
     if (listed) return undefined
     const origin = req.headers.origin
     if (origin !== undefined && origin !== app.origin) return 'The request comes from another site'
@@ -490,6 +491,7 @@ export function createAppHttp(options: {
     }
     const url = new URL(req.url ?? '/', app.origin)
     const { pathname, search } = url
+    const mode = (await runtime?.mode(app.target.project, app.target.branch).catch(() => undefined)) ?? 'handler'
     if (pathname === AASA_PATH && SAFE_METHODS.has(req.method ?? 'GET')) return appLinks(res, app)
     if (pathname === CALLBACK_PATH) return callback(req, res, app, url.searchParams)
     if (pathname === SHARE_PATH) return share(req, res, app, url.searchParams)
@@ -527,9 +529,15 @@ export function createAppHttp(options: {
         return sendJson(res, 403, { error: 'This link can only read from the app' }, headers)
       }
       // A bearer token is never sent by the browser on its own, so it needs no CSRF check.
-      const error = viewer.shared && viewer.bearer ? undefined : csrfError(req, app, cross.listed)
+      const error = viewer.shared && viewer.bearer ? undefined : csrfError(req, app, cross.listed, mode !== 'app')
       if (error) return sendJson(res, 403, { error }, headers)
       if (!runtime) return sendJson(res, 503, { error: 'This Hobwork host does not run handlers' }, headers)
+      if (mode === 'app') {
+        return runtime.proxyApp(app.target.project, app.target.branch, req, res, {
+          path: `${pathname}${search}`,
+          responseHeaders: uiHeaders(frameAncestors, await cspOf(app)),
+        })
+      }
       return serveRoute(req, res, runtime, {
         project: app.target.project,
         branch: app.target.branch,
@@ -543,6 +551,18 @@ export function createAppHttp(options: {
     if (icon && !viewer.shared && pathname.startsWith(ALERT_PREFIX)) return iconAlert(req, res, app, viewer.session, pathname.slice(ALERT_PREFIX.length))
     if (pathname.startsWith(RESERVED_PREFIX)) return sendText(res, 404, 'Not found', headers)
     if (mount) return serveStatic(req, res, app, mount, pathname)
+    if (mode === 'app') {
+      if (!runtime) return sendJson(res, 503, { error: 'This Hobwork host does not run hob apps' }, headers)
+      if (viewer.shared && viewer.readOnly && !READ_METHODS.has(req.method ?? 'GET')) {
+        return sendJson(res, 403, { error: 'This link can only read from the app' }, headers)
+      }
+      const error = viewer.shared && viewer.bearer ? undefined : csrfError(req, app, cross.listed, false)
+      if (error) return sendJson(res, 403, { error }, headers)
+      return runtime.proxyApp(app.target.project, app.target.branch, req, res, {
+        path: `${pathname}${search}`,
+        responseHeaders: uiHeaders(frameAncestors, await cspOf(app)),
+      })
+    }
     await serveUi(req, res, app, pathname, frameAncestors)
   }
 

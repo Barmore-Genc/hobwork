@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { createServer, type Server } from 'node:http'
-import type { AddressInfo } from 'node:net'
+import { createServer as createNetServer, type AddressInfo } from 'node:net'
 import { dirname, join } from 'node:path'
 import type { ExecResult, Sandbox, SandboxFactory, SandboxOptions } from '../sandbox/sandbox.ts'
 
-// TEST ONLY. Stands in for a runtime VM: runs the real runner as a host
-// process against the mounted build, and serves the internal endpoint on a
-// local port. No sandboxing at all.
+// TEST ONLY. Stands in for a runtime VM: runs the real runner or a configured
+// app/handler entrypoint as a host process against the mounted build, and
+// serves the internal endpoint on a local port. No sandboxing at all.
 export type FakeRuntimeSandboxes = {
   factory: SandboxFactory
   created: SandboxOptions[]
@@ -28,6 +28,14 @@ async function listen(server: Server): Promise<number> {
   return (server.address() as AddressInfo).port
 }
 
+async function freePort(): Promise<number> {
+  const server = createNetServer()
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const port = (server.address() as AddressInfo).port
+  await new Promise<void>((resolve) => server.close(() => resolve()))
+  return port
+}
+
 // The runner prints this once it listens. It binds port 0 and reports the
 // port the system gave it: a port found free here and bound later by the
 // runner could be taken by another test in between.
@@ -35,6 +43,13 @@ const READY_LINE = /^Runner ready on port (\d+)$/m
 
 // Where nothing listens, so the runtime sees the runner exit instead.
 const NOTHING_LISTENS = 'http://127.0.0.1:1'
+
+const AGENT_WRAPPER = /^exec \/usr\/local\/bin\/hobwork-run \/bin\/sh -lc '(.*)'$/s
+
+function unwrap(command: string): string | undefined {
+  const match = AGENT_WRAPPER.exec(command)
+  return match?.[1]?.replaceAll("'\\''", "'")
+}
 
 function mountPath(options: SandboxOptions, guestPath: string): string {
   const mount = options.mounts?.[guestPath]
@@ -68,7 +83,7 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
       })
     })
     const internalUrl = `http://127.0.0.1:${await listen(internal)}`
-    // Guest port to the URL the runner answers on, once it says where.
+    // Guest port to the URL the entrypoint answers on.
     const ports = new Map<number, Promise<string>>()
     // Stands in for the guest's file system, for the files the host writes.
     const guestFs = mkdtempSync(join(tmpdir(), 'hobwork-fake-guest-'))
@@ -82,30 +97,66 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
         throw new Error('fake sandbox does not run interactive processes')
       },
       exec(command, execOptions = {}) {
-        const match = /\bnode (\/\S+)\/main\.ts\b/.exec(command)
+        const userCommand = unwrap(command)
         // Anything else is the guest setup (users, /proc), which has no host equivalent.
-        if (!match) {
+        if (userCommand === undefined) {
           const done: ExecResult = { exitCode: 0, timedOut: false, killed: false, stdout: '', stderr: '' }
           return { result: Promise.resolve(done), async kill() {} }
         }
-        const guestPort = Number(execOptions.env?.HOBWORK_RUNNER_PORT)
-        let reportUrl!: (url: string) => void
-        ports.set(guestPort, new Promise((resolve) => (reportUrl = resolve)))
+        const runner = /\bnode (\/\S+)\/main\.ts\b/.exec(userCommand)
+        const appDir = mountPath(options, execOptions.env?.HOBWORK_APP_DIR ?? '/app')
+        const secretsEnv = Object.fromEntries(
+          Object.keys(options.secrets ?? {}).map((name) => [name, `${FAKE_PLACEHOLDER_PREFIX}${name}`]),
+        )
+        const tokenEnv = execOptions.env?.HOBWORK_RUNNER_TOKEN_FILE
+          ? { HOBWORK_RUNNER_TOKEN_FILE: join(guestFs, execOptions.env.HOBWORK_RUNNER_TOKEN_FILE) }
+          : {}
+        const baseEnv = { ...options.env, ...secretsEnv, ...execOptions.env }
+        let guestPort: number
+        let portAllocation: Promise<number> | undefined
+        let reportRunnerUrl: ((url: string) => void) | undefined
+        if (runner) {
+          guestPort = Number(execOptions.env?.HOBWORK_RUNNER_PORT)
+          ports.set(guestPort, new Promise<string>((resolve) => (reportRunnerUrl = resolve)))
+        } else {
+          guestPort = Number(execOptions.env?.HOBWORK_PORT ?? 8080)
+          portAllocation = freePort()
+          ports.set(
+            guestPort,
+            portAllocation.then((port) => `http://127.0.0.1:${port}`),
+          )
+        }
+
         const result = (async (): Promise<ExecResult> => {
-          const child = spawn(process.execPath, [join(mountPath(options, match[1]!), 'main.ts')], {
-            env: {
-              ...process.env,
-              ...options.env,
-              ...Object.fromEntries(Object.keys(options.secrets ?? {}).map((name) => [name, `${FAKE_PLACEHOLDER_PREFIX}${name}`])),
-              ...execOptions.env,
-              HOBWORK_APP_DIR: mountPath(options, execOptions.env?.HOBWORK_APP_DIR ?? '/app'),
-              HOBWORK_INTERNAL_URL: internalUrl,
-              HOBWORK_RUNNER_PORT: '0',
-              ...(execOptions.env?.HOBWORK_RUNNER_TOKEN_FILE
-                ? { HOBWORK_RUNNER_TOKEN_FILE: join(guestFs, execOptions.env.HOBWORK_RUNNER_TOKEN_FILE) }
-                : {}),
-            },
-          })
+          let child: ChildProcess
+          if (runner) {
+            child = spawn(process.execPath, [join(mountPath(options, runner[1]!), 'main.ts')], {
+              cwd: appDir,
+              env: {
+                ...process.env,
+                ...baseEnv,
+                HOBWORK_APP_DIR: appDir,
+                HOBWORK_INTERNAL_URL: internalUrl,
+                HOBWORK_RUNNER_PORT: '0',
+                ...tokenEnv,
+              },
+            })
+          } else {
+            const port = await portAllocation!
+            child = spawn('/bin/sh', ['-lc', userCommand], {
+              cwd: appDir,
+              env: {
+                ...process.env,
+                ...baseEnv,
+                HOBWORK_APP_DIR: appDir,
+                HOBWORK_INTERNAL_URL: internalUrl,
+                HOBWORK_PORT: String(port),
+                PORT: String(port),
+                ...(execOptions.env?.HOBWORK_RUNNER_PORT !== undefined ? { HOBWORK_RUNNER_PORT: String(port) } : {}),
+                ...tokenEnv,
+              },
+            })
+          }
           children.add(child)
           // Kept only until the ready line shows up, which may span chunks.
           let stdout: string | undefined = ''
@@ -115,7 +166,7 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
               stdout += text
               const ready = READY_LINE.exec(stdout)
               if (ready) {
-                reportUrl(`http://127.0.0.1:${ready[1]}`)
+                reportRunnerUrl?.(`http://127.0.0.1:${ready[1]}`)
                 stdout = undefined
               }
             }
@@ -125,7 +176,7 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
           return new Promise((resolve) =>
             child.on('close', (code, signal) => {
               children.delete(child)
-              reportUrl(NOTHING_LISTENS)
+              reportRunnerUrl?.(NOTHING_LISTENS)
               resolve({
                 exitCode: code ?? 128,
                 signal: signal ? 9 : undefined,
@@ -146,7 +197,7 @@ export function fakeRuntimeSandboxes(): FakeRuntimeSandboxes {
       },
       async ingress(port) {
         const url = ports.get(port)
-        if (!url) throw new Error(`fake sandbox: no runner started on guest port ${port}`)
+        if (!url) throw new Error(`fake sandbox: no entrypoint started on guest port ${port}`)
         return url
       },
       async readFile() {

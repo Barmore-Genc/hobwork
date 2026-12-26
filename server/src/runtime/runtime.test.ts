@@ -480,6 +480,242 @@ test('invocations fail with an explanation when no runtime backend is configured
   expect(!outcome.ok && outcome.error.message).toContain('no runtime VM backend')
 })
 
+const APP_PY = `import base64, json, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+PORT = int(os.environ.get('HOBWORK_PORT', os.environ.get('PORT', '8080')))
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def answer(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header('content-type', 'application/json')
+        self.send_header('content-length', str(len(body)))
+        if self.path == '/set-cookie':
+            self.send_header('set-cookie', 'app=yes')
+        self.end_headers()
+        self.wfile.write(body)
+    def do_GET(self):
+        if self.path == '/healthz':
+            return self.answer(200, {'ok': True})
+        self.answer(200, {
+            'method': 'GET', 'path': self.path,
+            'cookie': self.headers.get('cookie'), 'authorization': self.headers.get('authorization'),
+        })
+    def do_POST(self):
+        length = int(self.headers.get('content-length', '0'))
+        body = self.rfile.read(length).decode()
+        self.answer(200, {
+            'method': 'POST', 'path': self.path, 'body': body,
+            'cookie': self.headers.get('cookie'), 'authorization': self.headers.get('authorization'),
+        })
+
+HTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
+`
+
+function pythonApp(overrides: Partial<{ hobwork: object; extra: Files }> = {}): Files {
+  return {
+    'pyproject.toml': '[project]\nname = "pyapp"\nversion = "0.1.0"\n',
+    '__main__.py': APP_PY,
+    'hobwork.json': JSON.stringify({
+      mode: 'app',
+      health: '/healthz',
+      scripts: { build: 'mkdir -p dist && cp __main__.py dist/__main__.py' },
+      ...overrides.hobwork,
+    }),
+    ...overrides.extra,
+  }
+}
+
+const HANDLER_PY = `#!/usr/bin/env python3
+import base64, json, os
+from http.server import BaseHTTPRequestHandler, HTTPServer
+
+token_file = os.environ['HOBWORK_RUNNER_TOKEN_FILE']
+with open(token_file) as f:
+    token = f.read().strip()
+os.unlink(token_file)
+port = int(os.environ.get('HOBWORK_RUNNER_PORT', os.environ.get('HOBWORK_PORT', '8080')))
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+    def send_json(self, status, payload):
+        body = json.dumps(payload).encode()
+        self.send_response(status)
+        self.send_header('content-type', 'application/json')
+        self.send_header('content-length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def authorized(self):
+        if self.headers.get('authorization') != 'Bearer ' + token:
+            self.send_json(401, {'error': 'unauthorized'})
+            return False
+        return True
+    def do_GET(self):
+        if not self.authorized():
+            return
+        if self.path == '/ready':
+            return self.send_json(200, {'ok': True, 'protocolVersion': 1})
+        self.send_json(404, {'error': 'not found'})
+    def do_POST(self):
+        if not self.authorized():
+            return
+        if self.path != '/invoke':
+            return self.send_json(404, {'error': 'not found'})
+        length = int(self.headers.get('content-length', '0'))
+        message = json.loads(self.rfile.read(length))
+        body = {
+            'handler': message['handler'],
+            'name': message['invocation']['name'],
+            'manual': message['invocation']['manual'],
+            'protocolVersion': message.get('protocolVersion'),
+            'handlers': json.loads(os.environ.get('HOBWORK_HANDLERS', '[]')),
+        }
+        encoded = base64.b64encode(json.dumps(body).encode()).decode()
+        self.send_json(200, {'ok': True, 'response': {'status': 201, 'headers': [['content-type', 'application/json']], 'body': encoded}})
+
+HTTPServer(('127.0.0.1', port), Handler).serve_forever()
+`
+
+test('runs a Python app-mode entrypoint, proxies the app origin and enforces Hobwork session rules', async () => {
+  start()
+  await deploy(pythonApp())
+  server = createApp(host, {
+    runtime,
+    web: { publicUrl: TEST_PUBLIC_URL, allowlist: { emails: ['kaan@example.com'], subjects: [] }, anyHost: true },
+  })
+  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const { cookie } = signedIn(host)
+  const appCookie = appSessionCookie(host, cookie, 'filament')
+  const origin = `http://filament.${TEST_APPS_DOMAIN}`
+  const send = (path: string, init: Parameters<typeof sendTo>[2] = {}) => sendTo(base, `${origin}${path}`, init)
+
+  // The app needs a Hobwork app session like any other hob origin.
+  expect((await send('/api/echo')).status).toBe(401)
+  // Writes need no Hobwork CSRF header in app mode, just a same-origin browser origin.
+  const proxied = await send('/api/echo?x=1', {
+    method: 'POST',
+    headers: { cookie: `app_cookie=1; ${appCookie}`, origin, 'x-app': 'yes' },
+    body: 'hello',
+  })
+  expect(proxied.status).toBe(200)
+  expect(proxied.headers['content-security-policy']).toContain("default-src 'self'")
+  expect(proxied.headers['x-content-type-options']).toBe('nosniff')
+  expect(JSON.parse(proxied.body)).toEqual({
+    method: 'POST',
+    path: '/api/echo?x=1',
+    body: 'hello',
+    cookie: 'app_cookie=1',
+    authorization: null,
+  })
+  // Non-/api page paths also go to the app, and its own cookies survive while Hobwork's do not.
+  const page = await send('/set-cookie', { headers: { cookie: appCookie } })
+  expect(page.status).toBe(200)
+  expect(page.headers['set-cookie']).toEqual(['app=yes'])
+  expect(JSON.parse(page.body)).toMatchObject({ path: '/set-cookie', cookie: null })
+
+  // Agents call the same app through /p/<hob>/api, sandboxed and without Hobwork credentials.
+  const { token } = createAgentToken(host.db, 'claude')
+  const agent = await fetch(`${base}/p/filament/api/echo?x=2`, {
+    method: 'POST',
+    headers: { authorization: `Bearer ${token}` },
+    body: 'agent',
+  })
+  expect(agent.status).toBe(200)
+  expect(JSON.parse(await agent.text())).toEqual({
+    method: 'POST',
+    path: '/api/echo?x=2',
+    body: 'agent',
+    cookie: null,
+    authorization: null,
+  })
+  expect(agent.headers.get('content-security-policy')).toBe("sandbox; default-src 'none'")
+
+  // Handler invocation is a handler-mode feature; app mode refuses it clearly.
+  await expect(runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })).rejects.toThrow('runs in app mode')
+  expect(sandboxes.created[0]?.mounts?.['/app']?.readonly).toBe(true)
+  expect(sandboxes.created[0]?.mounts?.['/opt/hobwork/runner']).toBeUndefined()
+})
+
+test('app mode branch previews run the branch build with their own session', async () => {
+  start()
+  await deploy(pythonApp())
+  const branchFiles = pythonApp()
+  branchFiles['__main__.py'] = branchFiles['__main__.py']!.replace("'path': self.path,", "'path': self.path, 'where': 'branch',")
+  await seedBranch(host, 'filament', 'app-preview', branchFiles)
+  server = createApp(host, {
+    runtime,
+    web: { publicUrl: TEST_PUBLIC_URL, allowlist: { emails: ['kaan@example.com'], subjects: [] }, anyHost: true },
+  })
+  await new Promise<void>((resolve) => server!.listen(0, '127.0.0.1', resolve))
+  const base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+  const { cookie } = signedIn(host)
+  const previewCookie = appSessionCookie(host, cookie, 'filament', 'app-preview')
+  const mainCookie = appSessionCookie(host, cookie, 'filament')
+  const preview = `http://app-preview--filament.${TEST_APPS_DOMAIN}`
+  const main = `http://filament.${TEST_APPS_DOMAIN}`
+
+  const branch = await sendTo(base, `${preview}/api/echo`, { headers: { cookie: previewCookie } })
+  expect(branch.status).toBe(200)
+  expect(JSON.parse(branch.body)).toMatchObject({ where: 'branch', path: '/api/echo' })
+  const deployed = await sendTo(base, `${main}/api/echo`, { headers: { cookie: mainCookie } })
+  expect(JSON.parse(deployed.body)).not.toHaveProperty('where')
+  expect((await sendTo(base, `${preview}/api/echo`, { headers: { cookie: mainCookie } })).status).toBe(401)
+  expect(runtime.previewStatus('filament', 'app-preview').running).toBe(true)
+})
+
+test('runs a non-Node handler entrypoint with an explicit executable path and token file', async () => {
+  start()
+  const files: Files = {
+    'handler.py': HANDLER_PY,
+    'hobwork.json': JSON.stringify({
+      entrypoint: 'dist/handler.py',
+      routes: { 'GET /py': { handler: 'handlers/py.py' } },
+      scripts: { build: 'mkdir -p dist && cp handler.py dist/handler.py && chmod +x dist/handler.py' },
+    }),
+  }
+  await deploy(files)
+  const base = await listenApp()
+  const { token } = createAgentToken(host.db, 'claude')
+  const res = await fetch(`${base}/p/filament/api/py`, { headers: { authorization: `Bearer ${token}` } })
+  expect(res.status).toBe(201)
+  expect(await res.json()).toEqual({
+    handler: 'handlers/py.py',
+    name: 'GET /py',
+    manual: false,
+    protocolVersion: 1,
+    handlers: ['handlers/py.py'],
+  })
+})
+
+test('app mode with a missing or non-executable entrypoint fails clearly without booting', async () => {
+  start()
+  const missing: Files = {
+    'hobwork.json': JSON.stringify({
+      mode: 'app',
+      entrypoint: 'dist/server.js',
+      scripts: { build: 'mkdir -p dist' },
+    }),
+  }
+  await expect(deploy(missing)).rejects.toThrow('entrypoint "dist/server.js" was not found in the build')
+  expect(sandboxes.created).toHaveLength(0)
+
+  const notExec: Files = {
+    'server.sh': '#!/bin/sh\n',
+    'hobwork.json': JSON.stringify({
+      mode: 'app',
+      entrypoint: 'dist/server.sh',
+      scripts: { build: 'mkdir -p dist && cp server.sh dist/server.sh' },
+    }),
+  }
+  await expect(deploy(notExec)).rejects.toThrow('is not executable')
+  expect(sandboxes.created).toHaveLength(0)
+})
+
 async function withDelivery(options: Partial<RuntimeOptions> = {}) {
   const workspaces = createWorkspaceManager<ExecWorkspaceVm>(host)
   let delivery: ReturnType<typeof createDelivery> | undefined

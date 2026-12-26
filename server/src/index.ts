@@ -22,6 +22,7 @@ import { loadPushKeys } from './devices/push/keys.ts'
 import { createRelayPush } from './devices/push/relay.ts'
 import { listPeople } from './people.ts'
 import { pipelineVmBackend, workspaceVmBackend, type GuestVmOptions } from './guest-vm.ts'
+import { vmPipelineBackend } from './pipeline/vm-backend.ts'
 import { createHomeAssistant } from './homeassistant/client.ts'
 import { backfillHaEvents, backfillHaServices } from './homeassistant/services.ts'
 import { createHomeAssistantSettings } from './homeassistant/settings.ts'
@@ -160,6 +161,7 @@ if (vmOptions) {
   console.warn(`No guest image at ${image}, so bash, merge and handlers are unavailable. Build it with images/build.sh or set HOBWORK_IMAGE_DIR.`)
 }
 const pipelineVms = vmOptions && pipelineVmBackend(vmOptions)
+const pipelineBackend = pipelineVms && vmPipelineBackend(pipelineVms.start)
 data.useMigrationVm(vmOptions && migrationVmBackend(vmOptions))
 
 const workspaces: WorkspaceManager<InteractiveWorkspaceVm> = createWorkspaceManager<InteractiveWorkspaceVm>(host, {
@@ -186,7 +188,7 @@ const triggers = createTriggerRegistry({
 const runtime = createRuntime(host, {
   createSandbox: vmOptions?.createSandbox,
   image: vmOptions?.image,
-  startBuildVm: pipelineVms?.start,
+  buildBackend: pipelineBackend,
   revert: (request) => delivery.restore(request),
   triggers,
   homeAssistant,
@@ -199,7 +201,7 @@ const runtime = createRuntime(host, {
 })
 const delivery = createDelivery(host, {
   workspaces,
-  pipeline: pipelineVms && { startVm: pipelineVms.start, migrationDryRun: data.migrationDryRun },
+  pipeline: pipelineBackend && { backend: pipelineBackend, migrationDryRun: data.migrationDryRun },
   deploy: runtime.deploy,
 })
 const workspaceApi = createWorkspaceApi({ host, workspaces, delivery, runtime, appOrigin: appOrigins.origin })

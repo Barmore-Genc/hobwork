@@ -224,6 +224,13 @@ export function createRuntimeHttp(
         'www-authenticate': 'Bearer realm="Hobwork"',
       })
     }
+    if ((await runtime.mode(project)) === 'app') {
+      await runtime.proxyApp(project, undefined, req, res, {
+        path: `/api/${rest.join('/')}${search}`,
+        sandboxed: true,
+      })
+      return
+    }
     const url = `http://${req.headers.host ?? 'localhost'}${pathname}${search}`
     await serveRoute(req, res, runtime, { project, path: `/${rest.join('/')}`, url, sandboxed: true })
   }

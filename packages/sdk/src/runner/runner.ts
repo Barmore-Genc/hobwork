@@ -15,6 +15,7 @@ import { createHostClient, type HostClient } from './host-client.ts'
 import {
   handlerModulePath,
   MAX_RESPONSE_BODY_BYTES,
+  RUNNER_PROTOCOL_VERSION,
   type InvokeRequest,
   type InvokeResult,
   type SerializedError,
@@ -162,6 +163,18 @@ export async function startRunner(options: RunnerOptions, port: number): Promise
   }
 
   async function invoke(message: InvokeRequest): Promise<InvokeResult> {
+    if (
+      message.protocolVersion !== undefined &&
+      (!Number.isInteger(message.protocolVersion) || message.protocolVersion > RUNNER_PROTOCOL_VERSION)
+    ) {
+      return {
+        ok: false,
+        error: {
+          name: 'ProtocolError',
+          message: `Unsupported invoke protocol version ${String(message.protocolVersion)}; this runner supports up to ${RUNNER_PROTOCOL_VERSION}`,
+        },
+      }
+    }
     const { invocation } = message
     const log = Object.fromEntries(
       (['debug', 'info', 'warn', 'error'] as const).map((level) => [
@@ -205,7 +218,9 @@ export async function startRunner(options: RunnerOptions, port: number): Promise
 
   const server = createServer((req, res) => {
     if (!tokenMatches(req.headers.authorization, options.token)) return send(res, 401, { error: 'unauthorized' })
-    if (req.method === 'GET' && req.url === '/ready') return send(res, 200, { ok: true })
+    if (req.method === 'GET' && req.url === '/ready') {
+      return send(res, 200, { ok: true, protocolVersion: RUNNER_PROTOCOL_VERSION })
+    }
     if (req.method !== 'POST' || req.url !== '/invoke') return send(res, 404, { error: 'not found' })
     readBody(req)
       .then((body) => invoke(JSON.parse(body) as InvokeRequest))

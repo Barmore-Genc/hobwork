@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
-import { resolve } from 'node:path'
+import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Caller, Person, PersonCronPayload } from '../../../packages/sdk/src/people.ts'
 import type {
   InvokeRequest,
@@ -10,11 +10,12 @@ import type {
   SerializedResponse,
 } from '../../../packages/sdk/src/runner/protocol.ts'
 import {
+  DEFAULT_APP_PORT,
   FILES_PATH,
   MAX_INVOKE_RESULT_BYTES,
   MAX_RESPONSE_BODY_BYTES,
   RUNNER_PORT,
-  RUNNER_TOKEN_FILE,
+  RUNNER_PROTOCOL_VERSION,
 } from '../../../packages/sdk/src/runner/protocol.ts'
 import type { Migration } from '../../../packages/sdk/src/db/migrations.ts'
 import { onChange, publishChange } from '../changes.ts'
@@ -35,12 +36,13 @@ import { mailResponse } from '../mail/internal.ts'
 import { getHaServices } from '../homeassistant/services.ts'
 import type { TriggerRegistry } from '../homeassistant/triggers.ts'
 import { repoPath, type Host } from '../host.ts'
-import { asAgent, prepareGuest } from '../guest-vm.ts'
+import { planProjectAtCommit } from '../language.ts'
 import type { StartPipelineVm } from '../pipeline/runner.ts'
+import type { PipelineBackend } from '../pipeline/backend.ts'
 import { DEFAULT_BRANCH, getProject, listProjects, ProjectError } from '../projects.ts'
 import { branchHead } from '../repo.ts'
 import { blockedEgressMessage } from '../sandbox/egress.ts'
-import { GUEST_GID, GUEST_UID, type Sandbox, type SandboxFactory } from '../sandbox/sandbox.ts'
+import type { SandboxFactory } from '../sandbox/sandbox.ts'
 import type { SecretStore } from '../secrets.ts'
 import type { AiGateway } from '../ai/gateway.ts'
 import { listVersions } from '../versions.ts'
@@ -48,7 +50,7 @@ import { createDeployHealth, DEFAULT_AUTO_REVERT_POLICY, type AutoRevertPolicy, 
 import { cleanupBuilds, type BuildCleanupOptions } from './build-cleanup.ts'
 import { buildDir, createBuilder, treeOf } from './builds.ts'
 import type { CspSources } from './csp.ts'
-import { allHandlers, entriesOf, readProjectConfig, type ProjectConfig } from './config.ts'
+import { entriesOf, readProjectConfig, type AppMode, type Entrypoint, type ProjectConfig, type RuntimeName } from './config.ts'
 import { filesResponse, projectFilesDir, streamsFileBody, type StaticMount } from './files.ts'
 import {
   appendLog,
@@ -62,19 +64,15 @@ import {
   type LogLevel,
   type NewLogEntry,
 } from './logs.ts'
-import { defaultResources, memorySize, memoryMbOf, resolveResources } from '../sandbox/budget.ts'
+import { defaultResources, memoryMbOf, resolveResources } from '../sandbox/budget.ts'
 import { HostBusyError } from '../sandbox/scheduler.ts'
 import { createLineSplitter } from './line-splitter.ts'
 import { createLogLimiter, type LogLimiter } from './log-limiter.ts'
 import { parseRoutes, type Route } from './routes.ts'
 import { createScheduler, type ScheduledCron } from './scheduler.ts'
-
-// Guest paths. The build and the runner are mounted read-only. The runner
-// comes from the host rather than the image because it speaks the host's
-// protocol, and outside node_modules Node runs its TypeScript directly.
-const APP_DIR = '/app'
-const RUNNER_DIR = '/opt/hobwork/runner'
-const HOST_RUNNER_DIR = resolve(import.meta.dirname, '../../../packages/sdk/src/runner')
+import { RuntimeUnavailable, type RuntimeBackend, type RuntimeHandle } from './backend.ts'
+import { incomingHeaders, requestTransport, transportFetch, type RuntimeTransport } from './transport.ts'
+import { createVmRuntimeBackend } from './vm-backend.ts'
 
 const DEFAULT_INVOCATION_TIMEOUT_MS = 5 * 60 * 1000
 const DEFAULT_READY_TIMEOUT_MS = 60 * 1000
@@ -100,6 +98,9 @@ export type RuntimeOptions = {
   image?: string
   // Builds versions that have no stored build.
   startBuildVm?: StartPipelineVm
+  buildBackend?: PipelineBackend
+  // Runtime backend per runtime name. The VM backend is built from createSandbox/image.
+  runtimeBackends?: Partial<Record<RuntimeName, RuntimeBackend>>
   // Restores a version (delivery.restore), used by auto-revert.
   revert?: (request: { project: string; version: number; summary: string }) => Promise<unknown>
   triggers?: TriggerRegistry
@@ -165,10 +166,13 @@ type Instance = {
   deployed: Deployed
   // Secrets are fixed when a VM starts, so a change starts a new one.
   secretsFingerprint: string
-  sandbox: Sandbox
-  url: string
-  token: string
+  transport: RuntimeTransport
+  // Handler-mode bearer token; absent in app mode.
+  token?: string
+  handle: RuntimeHandle
   inflight: Set<number>
+  // App-mode HTTP requests being reverse-proxied.
+  appInflight: Set<number>
   // Invocations the VM took. A VM that served only the cron that started it has
   // nothing to stay up for.
   served: number
@@ -188,8 +192,6 @@ type ProjectState = {
   instance?: Instance
   starting?: { deployed: Deployed; secretsFingerprint: string; promise: Promise<Instance> }
 }
-
-class RuntimeUnavailable extends Error {}
 
 function errorMessage(err: unknown): string {
   return err instanceof Error ? err.message : String(err)
@@ -212,8 +214,22 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   const pendingTriggerTimers = new Set<NodeJS.Timeout>()
   const maxLifetimeMs = options.maxLifetimeMs ?? DEFAULT_MAX_LIFETIME_MS
   const policy = options.autoRevert ?? DEFAULT_AUTO_REVERT_POLICY
-  const builder = createBuilder(host, options.startBuildVm)
+  const builder = createBuilder(host, options.buildBackend ?? options.startBuildVm)
+  const vmBackend = createVmRuntimeBackend({ ...(options.createSandbox ? { createSandbox: options.createSandbox } : {}), ...(options.image ? { image: options.image } : {}) })
+  function runtimeBackend(runtimeName: RuntimeName): RuntimeBackend | undefined {
+    return options.runtimeBackends?.[runtimeName] ?? (runtimeName === 'vm' ? vmBackend : undefined)
+  }
+  // The VM backend is always built, but it can only boot when the host has a
+  // sandbox factory and an image. Without one, deploys keep the old bookkeeping
+  // behavior (invocations fail with an explanation).
+  function backendConfigured(runtimeName: RuntimeName): boolean {
+    const backend = runtimeBackend(runtimeName)
+    if (!backend) return false
+    if (backend === vmBackend) return Boolean(options.createSandbox && options.image)
+    return true
+  }
   const projects = new Map<string, ProjectState>()
+  let proxySeq = 0
   // Projects being deleted. Nothing may start for them.
   const removing = new Set<string>()
   const people = options.people ?? (() => [])
@@ -523,23 +539,73 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     return new Response(null, { status: 204 })
   }
 
-  async function waitReady(url: string, token: string, exited: Promise<unknown>, tail: string[]): Promise<void> {
+  async function waitReady(
+    transport: RuntimeTransport,
+    token: string | undefined,
+    exited: Promise<unknown>,
+    tail: string[],
+    mode: AppMode,
+    health: string | undefined,
+  ): Promise<void> {
     let done = false
     const exit = exited.then(() => {
       done = true
     })
+    const what = mode === 'handler' ? 'Runner' : 'App'
     const deadline = Date.now() + readyTimeoutMs
-    while (!done) {
-      if (Date.now() > deadline) throw new Error(`Runner was not ready after ${readyTimeoutMs / 1000}s`)
+    while (true) {
+      if (done) break
+      if (Date.now() > deadline) {
+        const hint = health ? ` (health check ${health})` : ''
+        throw new Error(`${what} was not ready after ${readyTimeoutMs / 1000}s${hint}`)
+      }
+      let res: Response | undefined
       try {
-        const res = await Promise.race([fetch(`${url}/ready`, { headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(2000) }), exit])
-        if (res instanceof Response && res.ok) return
+        const raced = await Promise.race([
+          transportFetch(transport, mode === 'handler' ? '/ready' : (health ?? '/'), {
+            ...(mode === 'handler' && token ? { headers: { authorization: `Bearer ${token}` } } : {}),
+            signal: AbortSignal.timeout(2000),
+          }),
+          exit,
+        ])
+        if (raced instanceof Response) res = raced
       } catch {
         // Not listening yet.
       }
+      if (res) {
+        if (mode === 'handler') {
+          if (res.ok) {
+            const version = await protocolVersionOf(res)
+            if (version !== undefined && version > RUNNER_PROTOCOL_VERSION) {
+              throw new Error(`Runner speaks protocol version ${version}; this host supports up to ${RUNNER_PROTOCOL_VERSION}`)
+            }
+            return
+          }
+          await res.body?.cancel().catch(() => {})
+        } else if (health === undefined) {
+          // Any HTTP answer means the server is listening.
+          await res.body?.cancel().catch(() => {})
+          return
+        } else if (res.ok) {
+          await res.body?.cancel().catch(() => {})
+          return
+        } else {
+          await res.body?.cancel().catch(() => {})
+        }
+      }
+      if (done) break
       await new Promise((r) => setTimeout(r, 100))
     }
-    throw new Error(`Runner exited during start${tail.length ? `:\n${tail.join('\n')}` : ''}`)
+    throw new Error(`${what} exited during start${tail.length ? `:\n${tail.join('\n')}` : ''}`)
+  }
+
+  async function protocolVersionOf(res: Response): Promise<number | undefined> {
+    try {
+      const body = (await res.json()) as { protocolVersion?: unknown }
+      return typeof body.protocolVersion === 'number' ? body.protocolVersion : undefined
+    } catch {
+      return undefined
+    }
   }
 
   function secretsFingerprint(project: string): string {
@@ -547,9 +613,12 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   }
 
   async function startInstance(project: string, deployed: Deployed, fingerprint: string): Promise<Instance> {
-    const createSandbox = options.createSandbox
-    if (!createSandbox || !options.image) {
-      throw new RuntimeUnavailable('This Hobwork host cannot run handlers: no runtime VM backend is configured')
+    const runtimeName = deployed.config.runtime
+    const backend = runtimeBackend(runtimeName)
+    if (!backend) {
+      throw new RuntimeUnavailable(
+        `This Hobwork host cannot run runtime "${runtimeName}": no "${runtimeName}" runtime backend is configured`,
+      )
     }
     const build = await builder.ensure(project, deployed.commit)
     const secrets = options.secrets?.forSandbox(project) ?? {}
@@ -561,56 +630,59 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       memoryMb: options.memory ? memoryMbOf(options.memory) : defaults.memoryMb,
     })
     const label = deployed.branch === undefined ? `runtime ${project} v${deployed.version}` : `preview ${project}/${deployed.branch}`
-    const sandbox = await createSandbox({
-      image: options.image,
-      budget: { kind: deployed.branch === undefined ? 'runtime' : 'preview', project },
-      memory: memorySize(resources.memoryMb),
-      cpus: resources.cpus,
-      mounts: {
-        [APP_DIR]: { hostPath: build, readonly: true },
-        [RUNNER_DIR]: { hostPath: HOST_RUNNER_DIR, readonly: true },
-      },
-      env: { NODE_ENV: 'production' },
-      egress,
-      secrets,
-      internal: (request) => handleInternal(project, deployed, () => inst, request),
-      streamInternal: streamsFileBody,
-      intercept: options.ai?.interceptor(
-        project,
-        deployed.branch === undefined ? { source: 'runtime' } : { source: 'preview', branch: deployed.branch },
-      ),
-      onEgressBlocked: (blocked) => event(project, 'warn', 'egress-blocked', blockedEgressMessage(blocked), deployed.branch),
-      onSecretRefused: ({ hostname, message }) =>
-        event(project, 'warn', 'secret', `Refused an outgoing request to ${hostname}: ${message}`, deployed.branch),
-      label,
-    })
+    let entrypoint: Entrypoint | undefined = deployed.config.entrypoint
+    if (entrypoint === undefined && deployed.config.mode === 'app') {
+      const plan = await planProjectAtCommit(repoPath(host, project), deployed.commit, deployed.config.scripts, deployed.config.mode)
+      entrypoint = plan.entrypoint
+    }
+    if (deployed.config.mode === 'app' && entrypoint === undefined) {
+      throw new Error(
+        'app mode needs an entrypoint: set "entrypoint" in hobwork.json or add a manifest (package.json main/bin/start, Cargo.toml, go.mod or pyproject.toml) the host can detect',
+      )
+    }
     const tail: string[] = []
-    const token = randomBytes(32).toString('hex')
+    const token = deployed.config.mode === 'handler' ? randomBytes(32).toString('hex') : undefined
+    let handle: RuntimeHandle | undefined
     try {
-      await sandbox.writeFile(RUNNER_TOKEN_FILE, token)
-      // The runner runs as the agent user and has to delete the file before it loads handlers.
-      await prepareGuest(sandbox, label, {}, `chown ${GUEST_UID}:${GUEST_GID} ${RUNNER_TOKEN_FILE}\nchmod 600 ${RUNNER_TOKEN_FILE}\n`)
-      const proc = sandbox.exec(asAgent(`node ${RUNNER_DIR}/main.ts`), {
-        env: {
-          HOBWORK_APP_DIR: APP_DIR,
-          HOBWORK_RUNNER_PORT: String(RUNNER_PORT),
-          HOBWORK_RUNNER_TOKEN_FILE: RUNNER_TOKEN_FILE,
-          HOBWORK_HANDLERS: JSON.stringify(allHandlers(deployed.config)),
-          HOBWORK_SECRETS: JSON.stringify(Object.keys(secrets)),
-        },
+      handle = await backend.start({
+        project,
+        ...(deployed.branch === undefined ? {} : { branch: deployed.branch }),
+        version: deployed.version,
+        config: deployed.config,
+        commit: deployed.commit,
+        buildDir: build,
+        ...(entrypoint !== undefined ? { entrypoint } : {}),
+        port: deployed.config.port ?? (deployed.config.mode === 'handler' ? RUNNER_PORT : DEFAULT_APP_PORT),
+        ...(token === undefined ? {} : { token }),
+        label,
+        egress,
+        secrets,
+        resources,
+        env: {},
+        internal: (request) => handleInternal(project, deployed, () => inst, request),
+        streamInternal: streamsFileBody,
+        ...(options.ai
+          ? {
+              intercept: options.ai.interceptor(
+                project,
+                deployed.branch === undefined ? { source: 'runtime' } : { source: 'preview', branch: deployed.branch },
+              ),
+            }
+          : {}),
         onOutput: outputLogger(project, deployed.branch, tail),
+        onEgressBlocked: (blocked) => event(project, 'warn', 'egress-blocked', blockedEgressMessage(blocked), deployed.branch),
+        onSecretRefused: ({ hostname, message }) =>
+          event(project, 'warn', 'secret', `Refused an outgoing request to ${hostname}: ${message}`, deployed.branch),
       })
-      // Nothing awaits this until waitReady, and the VM can be lost before then.
-      proc.result.catch(() => {})
-      const url = await sandbox.ingress(RUNNER_PORT)
-      await waitReady(url, token, proc.result, tail)
+      await waitReady(handle.transport, handle.token, handle.exited, tail, deployed.config.mode, deployed.config.health)
       inst = {
         deployed,
         secretsFingerprint: fingerprint,
-        sandbox,
-        url,
-        token,
+        transport: handle.transport,
+        ...(handle.token === undefined ? {} : { token: handle.token }),
+        handle,
         inflight: new Set(),
+        appInflight: new Set(),
         served: 0,
         lines: new Map(),
         idleLog: createLogLimiter(),
@@ -622,18 +694,20 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         void retire(project, started, `reached its maximum lifetime of ${Math.round(maxLifetimeMs / 1000)}s`)
       }, maxLifetimeMs)
       started.lifetimeTimer.unref()
-      void proc.result.then(
-        (result) => {
+      void handle.exited.then(
+        (value) => {
           if (started.stopping) return
-          const reason = result.signal ? `signal ${result.signal}` : `exit code ${result.exitCode}`
-          event(project, 'error', 'crash', `Runtime of ${describe(deployed)} crashed: runner ended with ${reason}`, deployed.branch)
+          const result = (value ?? {}) as { exitCode?: number; signal?: number }
+          const reason = result.signal ? `signal ${result.signal}` : `exit code ${result.exitCode ?? 'unknown'}`
+          const process = deployed.config.mode === 'handler' ? 'runner' : 'app'
+          event(project, 'error', 'crash', `Runtime of ${describe(deployed)} crashed: ${process} ended with ${reason}`, deployed.branch)
           void retire(project, started, 'crashed')
         },
         () => {},
       )
       return inst
     } catch (err) {
-      await sandbox.stop().catch(() => {})
+      await handle?.stop().catch(() => {})
       throw err
     }
   }
@@ -690,7 +764,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       s.instance = undefined
       changed(project, inst.deployed.branch)
     }
-    if (inst.inflight.size) {
+    if (inst.inflight.size || inst.appInflight.size) {
       await new Promise<void>((resolve) => {
         const timer = setTimeout(resolve, invocationTimeoutMs)
         inst.onIdle.push(() => {
@@ -699,7 +773,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         })
       })
     }
-    await inst.sandbox.stop().catch((err: unknown) => console.error(`Stopping the runtime VM of ${project} failed`, err))
+    await inst.handle.stop().catch((err: unknown) => console.error(`Stopping the runtime VM of ${project} failed`, err))
     event(project, 'info', 'stop', `Runtime of ${describe(inst.deployed)} stopped: ${reason}`, inst.deployed.branch)
     // Preview builds are never among the kept versions, so they go once no VM uses them.
     if (inst.deployed.branch !== undefined && !removing.has(project)) await removeOldBuilds(project)
@@ -711,18 +785,18 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   async function retireIfIdle(project: string): Promise<boolean> {
     const idle = statesOf(project)
       .map(([, s]) => s.instance)
-      .filter((inst): inst is Instance => inst !== undefined && !inst.stopping && !inst.inflight.size)
+      .filter((inst): inst is Instance => inst !== undefined && !inst.stopping && !inst.inflight.size && !inst.appInflight.size)
     await Promise.all(idle.map((inst) => retire(project, inst, 'the VM budget needed the room')))
     return idle.length > 0
   }
 
   function armIdle(project: string, inst: Instance) {
     clearTimeout(inst.idleTimer)
-    if (inst.stopping || inst.inflight.size) return
+    if (inst.stopping || inst.inflight.size || inst.appInflight.size) return
     const { config, branch } = inst.deployed
     const timeout = branch === undefined ? config.idleTimeoutMs : Math.min(config.idleTimeoutMs, PREVIEW_IDLE_TIMEOUT_MS)
     inst.idleTimer = setTimeout(() => {
-      if (!inst.inflight.size) void retire(project, inst, `idle for ${Math.round(timeout / 1000)}s`)
+      if (!inst.inflight.size && !inst.appInflight.size) void retire(project, inst, `idle for ${Math.round(timeout / 1000)}s`)
     }, timeout)
     inst.idleTimer.unref()
   }
@@ -753,10 +827,10 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   async function callRunner(inst: Instance, message: InvokeRequest): Promise<InvokeResult> {
     let res: Response
     try {
-      res = await fetch(`${inst.url}/invoke`, {
+      res = await transportFetch(inst.transport, '/invoke', {
         method: 'POST',
-        headers: { 'content-type': 'application/json', authorization: `Bearer ${inst.token}` },
-        body: JSON.stringify(message),
+        headers: { 'content-type': 'application/json', ...(inst.token ? { authorization: `Bearer ${inst.token}` } : {}) },
+        body: JSON.stringify({ protocolVersion: RUNNER_PROTOCOL_VERSION, ...message }),
         signal: AbortSignal.timeout(invocationTimeoutMs),
       })
     } catch (err) {
@@ -770,6 +844,135 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     }
     if (!res.ok) throw new Error(`the runner answered HTTP ${res.status}: ${(await res.text()).trim()}`)
     return JSON.parse(await readLimited(res)) as InvokeResult
+  }
+
+  // Reverse-proxies an app-mode request to the app server inside the runtime.
+  // `path` is the path+query the app sees. The app origin's session/cross-app
+  // rules are enforced by the caller before this runs.
+  async function proxyApp(
+    project: string,
+    branch: string | undefined,
+    req: IncomingMessage,
+    res: ServerResponse,
+    options: { path: string; sandboxed?: boolean; responseHeaders?: Record<string, string> },
+  ): Promise<void> {
+    const deployed = await deployedFor(project, branch)
+    let inst: Instance
+    try {
+      inst = await ensureInstance(project, deployed)
+    } catch (err) {
+      if (res.headersSent) return void res.destroy()
+      const unavailable = err instanceof RuntimeUnavailable || err instanceof HostBusyError
+      res.writeHead(unavailable ? 503 : 500, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(
+        JSON.stringify({
+          error: unavailable ? errorMessage(err) : `The app failed to start: ${errorMessage(err)}`,
+        }),
+      )
+      return
+    }
+    const requestId = ++proxySeq
+    inst.appInflight.add(requestId)
+    clearTimeout(inst.idleTimer)
+    let cleaned = false
+    const cleanup = () => {
+      if (cleaned) return
+      cleaned = true
+      inst.appInflight.delete(requestId)
+      if (!inst.inflight.size && !inst.appInflight.size) inst.onIdle.splice(0).forEach((resolve) => resolve())
+      armIdle(project, inst)
+    }
+
+    const privateHeaders = new Set(['authorization', 'proxy-authorization', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade'])
+    const headers: Record<string, string> = {}
+    for (const [name, value] of Object.entries(incomingHeaders(req.headers))) {
+      const lower = name.toLowerCase()
+      if (privateHeaders.has(lower)) continue
+      if (lower === 'cookie') {
+        const kept = value
+          .split(';')
+          .map((part) => part.trim())
+          .filter((part) => {
+            const cookieName = part.split('=')[0]?.trim() ?? ''
+            return ![
+              'hobwork_session',
+              '__host-hobwork_session',
+              'hobwork_app',
+              '__host-hobwork_app',
+              'hobwork_share',
+              '__host-hobwork_share',
+            ].includes(cookieName.toLowerCase())
+          })
+        if (kept.length) headers.cookie = kept.join('; ')
+        continue
+      }
+      headers[lower] = value
+    }
+    if (req.headers.host) headers.host = req.headers.host
+    const proto = (req.socket as { encrypted?: boolean }).encrypted ? 'https' : 'http'
+    if (req.headers.host && headers['x-forwarded-host'] === undefined) headers['x-forwarded-host'] = req.headers.host
+    if (headers['x-forwarded-proto'] === undefined) headers['x-forwarded-proto'] = proto
+
+    const signal = AbortSignal.timeout(invocationTimeoutMs)
+    const upstream = requestTransport(inst.transport, {
+      path: options.path,
+      method: req.method ?? 'GET',
+      headers,
+      signal,
+    })
+    let timedOut = false
+    upstream.on('error', (err: NodeJS.ErrnoException) => {
+      const wasTimeout = (err as Error).name === 'TimeoutError' || signal.aborted
+      if (wasTimeout) timedOut = true
+      cleanup()
+      if (res.headersSent) return void res.destroy(err)
+      res.writeHead(wasTimeout ? 504 : 502, { 'content-type': 'application/json', 'cache-control': 'no-store' })
+      res.end(
+        JSON.stringify({
+          error: wasTimeout
+            ? `The app did not answer within ${invocationTimeoutMs / 1000}s`
+            : `The app could not be reached: ${err.message}`,
+        }),
+      )
+      if (wasTimeout) void retire(project, inst, 'an app request timed out')
+    })
+    upstream.on('response', (upRes) => {
+      const outHeaders: Record<string, string | string[]> = {}
+      for (let i = 0; i < upRes.rawHeaders.length; i += 2) {
+        const name = upRes.rawHeaders[i]!.toLowerCase()
+        const value = upRes.rawHeaders[i + 1]!
+        if (privateHeaders.has(name) || name === 'content-length') continue
+        if (options.sandboxed && (name === 'set-cookie' || name === 'content-security-policy' || name === 'x-content-type-options')) continue
+        const existing = outHeaders[name]
+        outHeaders[name] = existing === undefined ? value : [...(Array.isArray(existing) ? existing : [existing]), value]
+      }
+      if (options.sandboxed) {
+        outHeaders['content-security-policy'] = "sandbox; default-src 'none'"
+        outHeaders['x-content-type-options'] = 'nosniff'
+      }
+      for (const [name, value] of Object.entries(options.responseHeaders ?? {})) {
+        const existing = outHeaders[name]
+        if (name === 'content-security-policy' && existing !== undefined) {
+          outHeaders[name] = [...(Array.isArray(existing) ? existing : [existing]), value]
+        } else {
+          outHeaders[name] = value
+        }
+      }
+      if (!res.headersSent) res.writeHead(upRes.statusCode ?? 502, outHeaders)
+      upRes.pipe(res)
+      upRes.on('error', (err: unknown) => {
+        cleanup()
+        res.destroy(err instanceof Error ? err : undefined)
+      })
+    })
+    res.on('finish', cleanup)
+    res.on('close', () => {
+      if (!res.writableEnded) upstream.destroy()
+      cleanup()
+    })
+    req.on('aborted', () => upstream.destroy())
+    req.pipe(upstream)
+    void timedOut
   }
 
   async function readLimited(res: Response): Promise<string> {
@@ -876,6 +1079,9 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
 
   async function invoke(project: string, input: InvokeInput): Promise<InvokeOutcome> {
     const deployed = await deployedFor(project, input.branch)
+    if (deployed.config.mode === 'app') {
+      throw new ProjectError(`${project} runs in app mode: its HTTP routes are served by its app, not handler entries`)
+    }
     const entry = entriesOf(deployed.config, input.kind)[input.name]
     if (!entry) {
       const names = Object.keys(entriesOf(deployed.config, input.kind))
@@ -922,7 +1128,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     s.deployed = deployed
     changed(project, undefined)
     await applyEntryPoints(project, deployed)
-    if (!options.createSandbox) return
+    if (!backendConfigured(deployed.config.runtime)) return
     try {
       await ensureInstance(project, deployed)
     } catch (err) {
@@ -975,7 +1181,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     inst.stopping = true
     clearTimeout(inst.idleTimer)
     clearTimeout(inst.lifetimeTimer)
-    await inst.sandbox.stop().catch((err: unknown) => console.error(`Stopping the runtime VM of ${project} failed`, err))
+    await inst.handle.stop().catch((err: unknown) => console.error(`Stopping the runtime VM of ${project} failed`, err))
   }
 
   // Stops a branch's preview right away, without waiting for running invocations.
@@ -998,6 +1204,11 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   return {
     deploy,
     invoke,
+    proxyApp,
+    // "app" proxies the app origin to the entrypoint; "handler" invokes handler entries.
+    async mode(project: string, branch?: string): Promise<AppMode> {
+      return (await deployedFor(project, branch)).config.mode
+    },
     load,
     remove,
     removePreview,
@@ -1066,7 +1277,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       return { commit: s?.deployed?.commit ?? null, running: Boolean(s?.instance && !s.instance.stopping) }
     },
     get canRun(): boolean {
-      return Boolean(options.createSandbox && options.image)
+      return Object.keys(options.runtimeBackends ?? {}).length > 0 || Boolean(options.createSandbox && options.image)
     },
     async start(): Promise<void> {
       failInterruptedInvocations(host)

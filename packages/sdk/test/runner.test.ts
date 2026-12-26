@@ -152,7 +152,18 @@ afterEach(async () => {
 
 test('answers readiness checks', async () => {
   await start(['src/json.ts'])
-  expect((await fetch(`${url}/ready`, { headers: { authorization: `Bearer ${TOKEN}` } })).status).toBe(200)
+  const res = await fetch(`${url}/ready`, { headers: { authorization: `Bearer ${TOKEN}` } })
+  expect(res.status).toBe(200)
+  expect(await res.json()).toEqual({ ok: true, protocolVersion: 1 })
+})
+
+test('accepts version 1 and rejects a future invoke protocol version', async () => {
+  await start()
+  const accepted = await invoke('src/json.ts', { protocolVersion: 1 })
+  expect(accepted.ok).toBe(true)
+  const rejected = await invoke('src/json.ts', { protocolVersion: 999 })
+  expect(rejected.ok).toBe(false)
+  if (!rejected.ok) expect(rejected.error.name).toBe('ProtocolError')
 })
 
 test('sends a returned value as JSON', async () => {

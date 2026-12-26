@@ -1,10 +1,22 @@
-// Messages between the host and the runner in a project runtime VM. The host
-// reaches the runner over the VM's ingress, and the runner reaches the host at
-// http://hobwork.internal. Both sides ship together with the host, so there is
-// no versioning.
+// Messages between the host and the runner (or any handler-mode entrypoint) in
+// a runtime. The host reaches it over the runtime transport, and the runner
+// reaches the host at http://hobwork.internal. Built entrypoints can outlive a
+// host upgrade, so the protocol is versioned and changes stay additive:
+// unknown fields are ignored and new fields are optional.
 import type { HaServiceTarget, HaStatesFilter } from '../homeassistant.ts'
 import type { Invocation, LogLevel } from '../index.ts'
 import type { Caller } from '../people.ts'
+
+export const RUNNER_PROTOCOL_VERSION = 1
+
+// Environment contract for arbitrary entrypoints in a runtime.
+// App mode: bind HOBWORK_PORT (or the configured port) on 127.0.0.1, or
+// HOBWORK_SOCKET when a backend provides a Unix socket.
+// Handler mode: the same listener speaks GET /ready and POST /invoke with
+// Authorization: Bearer <token>, reading the token from HOBWORK_RUNNER_TOKEN_FILE.
+export const HOBWORK_PORT_ENV = 'HOBWORK_PORT'
+export const HOBWORK_SOCKET_ENV = 'HOBWORK_SOCKET'
+export const HOBWORK_RUNNER_PORT_ENV = 'HOBWORK_RUNNER_PORT'
 
 // Here rather than in homeassistant.ts or webbrowser.ts, since runtime VMs get
 // the runner directory without the rest of the SDK and only type imports may
@@ -18,6 +30,7 @@ export const BROWSER_MAX_TEXT_CHARS = 100_000
 
 // Inside the guest. Nothing else listens there.
 export const RUNNER_PORT = 8080
+export const DEFAULT_APP_PORT = 8080
 
 // The guest file the host writes the runner's token to before starting it. The
 // runner reads and deletes it, so it is gone before any handler code runs.
@@ -43,8 +56,13 @@ export type SerializedResponse = {
   body: string
 }
 
+// GET /ready
+export type ReadyResponse = { ok: true; protocolVersion?: number }
+
 // POST /invoke
 export type InvokeRequest = {
+  // Version of this message the host speaks. Absent means version 1.
+  protocolVersion?: number
   invocation: Invocation
   // Handler path from hobwork.json, e.g. "src/spools.ts".
   handler: string

@@ -1,6 +1,46 @@
 import { expect, test } from 'vitest'
 import { MAX_IDLE_TIMEOUT_MS, parseProjectConfig } from './config.ts'
 
+test('reads runtime, mode, entrypoint and build settings with backward compatible defaults', () => {
+  const old = parseProjectConfig('{ "routes": { "GET /a": { "handler": "src/a.ts" } }, "crons": { "x": { "schedule": "0 8 * * *", "handler": "src/x.ts" } } }')
+  expect(old.runtime).toBe('vm')
+  expect(old.mode).toBe('handler')
+  expect(old.entrypoint).toBeUndefined()
+  expect(old.scripts).toEqual({})
+
+  const app = parseProjectConfig(
+    JSON.stringify({
+      runtime: 'container',
+      mode: 'app',
+      entrypoint: 'dist/server.js',
+      port: 3000,
+      health: '/healthz',
+      scripts: { build: 'npm run build', test: 'npm test', bogus: 'x' },
+    }),
+  )
+  expect(app).toMatchObject({
+    runtime: 'container',
+    mode: 'app',
+    entrypoint: 'dist/server.js',
+    port: 3000,
+    health: '/healthz',
+    scripts: { build: 'npm run build', test: 'npm test' },
+  })
+
+  // No handler entries and an entrypoint implies app mode; an argv entrypoint works too.
+  expect(parseProjectConfig('{ "entrypoint": ["python3", "server.py"] }')).toMatchObject({
+    mode: 'app',
+    entrypoint: ['python3', 'server.py'],
+  })
+  // Handler entries keep handler mode even without an explicit mode.
+  expect(parseProjectConfig('{ "entrypoint": ["python3", "server.py"], "webhooks": { "a": { "handler": "src/a.ts" } } }').mode).toBe('handler')
+  expect(parseProjectConfig('{ "mode": "handler" }').mode).toBe('handler')
+  const invalid = parseProjectConfig('{ "port": 0, "health": "no-slash", "entrypoint": "/abs" }')
+  expect(invalid.port).toBeUndefined()
+  expect(invalid.health).toBeUndefined()
+  expect(invalid.entrypoint).toBeUndefined()
+})
+
 test('reads a hobwork.json with comments and trailing commas', () => {
   const config = parseProjectConfig('{\n  // Every hour.\n  "crons": { "a": { "schedule": "0 * * * *", "handler": "src/a.ts" } },\n  "idleTimeout": "5m",\n}')
   expect(config.crons).toEqual({ a: { schedule: '0 * * * *', handler: 'src/a.ts' } })

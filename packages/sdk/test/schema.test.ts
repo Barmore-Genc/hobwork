@@ -60,6 +60,25 @@ test('accepts an empty config', () => {
   expect(validate({})).toBe(true)
 })
 
+test('accepts runtime, mode, entrypoint, health and script fields', () => {
+  for (const runtime of ['vm', 'wasm', 'container']) {
+    expect(validate({ runtime }), JSON.stringify(validate.errors)).toBe(true)
+  }
+  expect(
+    validate({
+      runtime: 'vm',
+      mode: 'app',
+      entrypoint: 'dist/server.js',
+      port: 3000,
+      health: '/healthz',
+      scripts: { install: 'npm ci', typecheck: 'tsc --noEmit', lint: 'oxlint', test: 'npm test', build: 'npm run build' },
+    }),
+    JSON.stringify(validate.errors),
+  ).toBe(true)
+  expect(validate({ entrypoint: ['node', 'dist/server.js'] }), JSON.stringify(validate.errors)).toBe(true)
+  expect(validate({ mode: 'handler' }), JSON.stringify(validate.errors)).toBe(true)
+})
+
 test.each([
   ['unknown top-level key', { ...example, cron: {} }],
   ['cron without schedule', { crons: { a: { handler: 'src/a.ts' } } }],
@@ -116,6 +135,17 @@ test.each([
   ['appLinks path without a slash', { appLinks: { include: ['spool/*'] } }],
   ['appLinks with a fragment', { appLinks: { exclude: ['/a#b'] } }],
   ['appLinks with another key', { appLinks: { paths: ['/a'] } }],
+  ['unknown runtime', { runtime: 'docker' }],
+  ['unknown mode', { mode: 'server' }],
+  ['absolute entrypoint path', { entrypoint: '/usr/bin/node' }],
+  ['entrypoint path going up', { entrypoint: 'dist/../../etc/passwd' }],
+  ['empty entrypoint argv', { entrypoint: [] }],
+  ['empty entrypoint argument', { entrypoint: ['node', ''] }],
+  ['port zero', { port: 0 }],
+  ['port out of range', { port: 70000 }],
+  ['health without leading slash', { health: 'healthz' }],
+  ['unknown script name', { scripts: { start: 'node server.js' } }],
+  ['empty script', { scripts: { build: '' } }],
 ])('rejects %s', (_, config) => {
   expect(validate(config)).toBe(false)
 })

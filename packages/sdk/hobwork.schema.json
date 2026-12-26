@@ -28,9 +28,60 @@
       "type": "array",
       "uniqueItems": true,
       "items": { "anyOf": [{ "$ref": "#/definitions/cspHost" }, { "enum": ["data:", "blob:"] }] }
-    }
+    },
+    "entrypointPath": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 1024,
+      "pattern": "^(?!/)(?!(.*/)?\\.\\.(/|$))[^\\\\\\u0000]+$"
+    },
+    "scriptCommand": { "type": "string", "minLength": 1, "maxLength": 4096 }
   },
   "properties": {
+    "runtime": {
+      "description": "Where the hob runs and builds: \"vm\" (default, a Gondolin QEMU VM), \"wasm\" (a WASI Preview 2 component) or \"container\" (rootless Podman). Switchable per version.",
+      "enum": ["vm", "wasm", "container"],
+      "default": "vm"
+    },
+    "mode": {
+      "description": "How the hob speaks to Hobwork: \"handler\" (default for hobs with route/cron/webhook/trigger handlers: the host sends InvokeRequest JSON to /invoke and checks /ready) or \"app\" (a standard HTTP server listening on $HOBWORK_PORT or the configured port, reverse-proxied by the host). Defaults to \"handler\" when handler entries are present, otherwise to \"app\" when an entrypoint is set.",
+      "enum": ["handler", "app"]
+    },
+    "entrypoint": {
+      "description": "Program started in the runtime: a path relative to the build/checkout, which must be an executable file, or an argv array such as [\"node\", \"dist/server.js\"]. Optional when the language manifest or mode supplies a default (handler mode defaults to the built-in runner).",
+      "oneOf": [
+        { "$ref": "#/definitions/entrypointPath" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 64,
+          "items": { "type": "string", "minLength": 1, "maxLength": 4096 }
+        }
+      ]
+    },
+    "port": {
+      "description": "Port the entrypoint listens on inside the runtime. The host also exports HOBWORK_PORT. Default: 8080.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535
+    },
+    "health": {
+      "description": "HTTP path the host polls to decide the app is ready, e.g. \"/healthz\". A 2xx answer counts as ready. Without it, any HTTP answer from / counts as ready.",
+      "type": "string",
+      "pattern": "^/[^\\s#]{0,511}$"
+    },
+    "scripts": {
+      "description": "Build pipeline commands that override language-manifest auto-detection. Each runs in a shell in the build sandbox.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "install": { "$ref": "#/definitions/scriptCommand" },
+        "typecheck": { "$ref": "#/definitions/scriptCommand" },
+        "lint": { "$ref": "#/definitions/scriptCommand" },
+        "test": { "$ref": "#/definitions/scriptCommand" },
+        "build": { "$ref": "#/definitions/scriptCommand" }
+      }
+    },
     "crons": {
       "type": "object",
       "propertyNames": { "$ref": "#/definitions/name" },

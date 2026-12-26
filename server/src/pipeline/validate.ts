@@ -5,6 +5,7 @@ import { parseHobworkJson } from '../../../packages/sdk/src/hobwork-json.js'
 import { isTimeZone } from '../../../packages/sdk/src/time.ts'
 import { cpuShareProblem } from '../sandbox/cpu-quota.ts'
 import { matchRoute, parseRoutes } from '../runtime/routes.ts'
+import { entrypointProblem } from '../runtime/config.ts'
 
 const schemaPath = resolve(import.meta.dirname, '../../../packages/sdk/hobwork.schema.json')
 
@@ -36,9 +37,39 @@ export function validateHobworkJson(raw: string | undefined): string[] {
     return [`hobwork.json cannot be parsed: ${(err as Error).message}`]
   }
   const validate = validator()
-  if (validate(config)) return [...resourceProblems(config), ...timeZoneProblems(config), ...surfaceProblems(config)]
+  if (validate(config)) {
+    return [...resourceProblems(config), ...timeZoneProblems(config), ...surfaceProblems(config), ...configProblems(config)]
+  }
   // An "if" error only repeats the error inside its "then".
   return (validate.errors ?? []).filter((e) => e.keyword !== 'if').map(describe)
+}
+
+type RuntimeConfig = {
+  runtime?: string
+  mode?: string
+  entrypoint?: unknown
+  routes?: Record<string, unknown>
+  crons?: Record<string, unknown>
+  webhooks?: Record<string, unknown>
+  triggers?: Record<string, unknown>
+}
+
+// Host-dependent and cross-field checks the JSON schema cannot express.
+function configProblems(config: unknown): string[] {
+  const { runtime, mode, entrypoint, routes, crons, webhooks, triggers } = config as RuntimeConfig
+  const problems: string[] = []
+  // Container and Wasm runtimes are in the schema and config, but their backends
+  // are not implemented yet. Reject them clearly instead of starting a VM.
+  if (runtime !== undefined && runtime !== 'vm') {
+    problems.push(`/runtime: runtime "${runtime}" is not available yet on this host; only "vm" is supported`)
+  }
+  const pathProblem = entrypointProblem(entrypoint)
+  if (pathProblem) problems.push(`/entrypoint: ${pathProblem}`)
+  if (mode === 'app') {
+    const entries = [routes, crons, webhooks, triggers].some((entries) => Object.keys(entries ?? {}).length > 0)
+    if (entries) problems.push('/mode: app mode cannot declare handler entries in routes, crons, webhooks or triggers')
+  }
+  return problems
 }
 
 // A share of a core is only real where the host can cap the VM's CPU time.

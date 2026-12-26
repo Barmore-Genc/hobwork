@@ -12,6 +12,15 @@ import type { StaticMount } from './files.ts'
 import type { InvocationKind } from './logs.ts'
 import { listVersions } from '../versions.ts'
 
+export type RuntimeName = 'vm' | 'wasm' | 'container'
+export type AppMode = 'app' | 'handler'
+export type ScriptName = 'install' | 'typecheck' | 'lint' | 'test' | 'build'
+export type ProjectScripts = Partial<Record<ScriptName, string>>
+export type Entrypoint = string | string[]
+
+export const SCRIPT_NAMES: readonly ScriptName[] = ['install', 'typecheck', 'lint', 'test', 'build']
+export const RUNTIME_NAMES: readonly RuntimeName[] = ['vm', 'wasm', 'container']
+
 export type Entry = { handler: string }
 
 // An `uploads` entry: files go under `prefix` (ending in "/").
@@ -48,6 +57,14 @@ export type AppLinks = { include?: string[]; exclude: string[] }
 export type BrowserConfig = { sites: string[] }
 
 export type ProjectConfig = {
+  // Where the hob runs and builds. Only "vm" is wired up so far.
+  runtime: RuntimeName
+  // How the host talks to the entrypoint. Defaults from handler entries/entrypoint.
+  mode: AppMode
+  entrypoint?: Entrypoint
+  port?: number
+  health?: string
+  scripts: ProjectScripts
   routes: Record<string, Entry>
   crons: Record<string, Entry & CronEntry>
   webhooks: Record<string, Entry>
@@ -161,6 +178,55 @@ function appLinks(value: unknown): AppLinks {
   return { ...(include ? { include } : {}), exclude: paths(raw.exclude) ?? [] }
 }
 
+export function entrypointArgv(entrypoint: Entrypoint): string[] {
+  return typeof entrypoint === 'string' ? [entrypoint] : entrypoint
+}
+
+// Relative path inside the build/repo, with no ".." segments or absolute root.
+export function entrypointPathProblem(path: unknown): string | undefined {
+  if (typeof path !== 'string' || path === '') return 'An entrypoint path must be a non-empty string'
+  if (path.length > 1024) return 'An entrypoint path is at most 1024 characters'
+  if (path.includes('\0') || path.includes('\\')) return `"${path}" is not a valid entrypoint path`
+  if (path.startsWith('/')) return `"${path}" must be relative to the hob root`
+  if (path.split('/').some((part) => part === '..')) return `"${path}" must not go up out of the hob root`
+  return undefined
+}
+
+export function entrypointProblem(entrypoint: unknown): string | undefined {
+  if (entrypoint === undefined) return undefined
+  if (typeof entrypoint === 'string') return entrypointPathProblem(entrypoint)
+  if (!Array.isArray(entrypoint) || entrypoint.length === 0) return 'An entrypoint must be a path or a non-empty argv array'
+  if (entrypoint.length > 64) return 'An entrypoint argv has at most 64 arguments'
+  for (const arg of entrypoint) {
+    if (typeof arg !== 'string' || arg.length === 0 || arg.length > 4096) return 'Each entrypoint argument must be a non-empty string of at most 4096 characters'
+  }
+  return undefined
+}
+
+function parseEntrypoint(value: unknown): Entrypoint | undefined {
+  if (value === undefined || entrypointProblem(value) !== undefined) return undefined
+  return typeof value === 'string' ? value : [...(value as string[])]
+}
+
+function parseScripts(value: unknown): ProjectScripts {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) return {}
+  const out: ProjectScripts = {}
+  for (const name of SCRIPT_NAMES) {
+    const command = (value as Record<string, unknown>)[name]
+    if (typeof command === 'string' && command.trim() !== '') out[name] = command
+  }
+  return out
+}
+
+function hasHandlerEntries(json: {
+  routes?: Record<string, Entry>
+  crons?: Record<string, Entry>
+  webhooks?: Record<string, Entry>
+  triggers?: Record<string, Entry>
+}): boolean {
+  return [json.routes, json.crons, json.webhooks, json.triggers].some((entries) => Object.keys(entries ?? {}).length > 0)
+}
+
 // The pipeline validated hobwork.json against the schema before it reached main.
 export function parseProjectConfig(raw: string): ProjectConfig {
   const json = parseHobworkJson(raw) as Partial<Omit<ProjectConfig, 'idleTimeoutMs' | 'static' | 'uploads' | 'widget' | 'intents' | 'share' | 'appLinks'>> & {
@@ -172,7 +238,23 @@ export function parseProjectConfig(raw: string): ProjectConfig {
     static?: Record<string, { dir?: unknown; public?: unknown }>
     uploads?: Record<string, { prefix?: unknown; maxBytes?: unknown; types?: unknown }>
   }
+  const runtime: RuntimeName = json.runtime !== undefined && RUNTIME_NAMES.includes(json.runtime) ? json.runtime : 'vm'
+  const entrypoint = parseEntrypoint(json.entrypoint)
+  const mode: AppMode =
+    json.mode === 'app' || json.mode === 'handler'
+      ? json.mode
+      : hasHandlerEntries(json)
+        ? 'handler'
+        : entrypoint !== undefined
+          ? 'app'
+          : 'handler'
   return {
+    runtime,
+    mode,
+    ...(entrypoint !== undefined ? { entrypoint } : {}),
+    ...(typeof json.port === 'number' && Number.isInteger(json.port) && json.port >= 1 && json.port <= 65535 ? { port: json.port } : {}),
+    ...(typeof json.health === 'string' && /^\/[^\s#]*$/.test(json.health) ? { health: json.health } : {}),
+    scripts: parseScripts(json.scripts),
     routes: json.routes ?? {},
     crons: json.crons ?? {},
     webhooks: json.webhooks ?? {},

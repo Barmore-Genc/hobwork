@@ -128,6 +128,26 @@ async function readBody(req: IncomingMessage): Promise<Buffer | undefined> {
   return Buffer.concat(chunks)
 }
 
+function firstChunk(socket: Socket): Promise<Buffer | undefined> {
+  return new Promise((resolve) => {
+    const done = (chunk: Buffer | undefined): void => {
+      socket.off('data', onData)
+      socket.off('end', onEnd)
+      socket.off('close', onEnd)
+      socket.off('error', onEnd)
+      socket.pause()
+      resolve(chunk)
+    }
+    const onData = (chunk: Buffer): void => done(chunk)
+    const onEnd = (): void => done(undefined)
+    socket.on('data', onData)
+    socket.on('end', onEnd)
+    socket.on('close', onEnd)
+    socket.on('error', onEnd)
+    socket.resume()
+  })
+}
+
 function socketDuplex(socket: Socket, head: Buffer): Duplex {
   let paused = false
   const duplex = new Duplex({
@@ -347,7 +367,10 @@ export async function startContainerProxy(
     let requestUrl: string
     if (override) {
       target = override
-      requestUrl = `${target.protocol}//${target.hostname}${target.port === (target.protocol === 'https:' ? 443 : 80) ? '' : `:${target.port}`}${req.url ?? '/'}`
+      const path = req.url ?? '/'
+      requestUrl = /^https?:\/\//i.test(path)
+        ? path
+        : `${target.protocol}//${target.hostname}${target.port === (target.protocol === 'https:' ? 443 : 80) ? '' : `:${target.port}`}${path}`
     } else if (/^https?:\/\//i.test(req.url ?? '')) {
       const parsed = new URL(req.url!)
       target = {
@@ -460,8 +483,25 @@ export async function startContainerProxy(
         return
       }
       clientSocket.write('HTTP/1.1 200 Connection Established\r\n\r\n')
+      const initial = head.length > 0 ? head : await firstChunk(clientSocket)
+      if (!initial) return
+      // Node's fetch tunnels plain HTTP through CONNECT as well, so the tunnel
+      // carries either TLS or a plain HTTP request. The first byte tells them
+      // apart: 0x16 is a TLS handshake record.
+      if (initial[0] !== 0x16) {
+        clientSocket.pause()
+        clientSocket.unshift(initial)
+        target.protocol = 'http:'
+        ;(clientSocket as Socket & { hobworkTarget?: Target }).hobworkTarget = target
+        clientSocket.on('error', () => clientSocket.destroy())
+        clientSocket.on('close', () => clientSocket.destroy())
+        mitmServer.emit('connection', clientSocket)
+        clientSocket.resume()
+        return
+      }
       const context = await contextFor(target.hostname)
-      const duplex = socketDuplex(clientSocket, head)
+      const duplex = socketDuplex(clientSocket, initial)
+      clientSocket.resume()
       const tlsSocket = new TLSSocket(duplex, {
         isServer: true,
         secureContext: context,

@@ -78,6 +78,31 @@ function connectTunnel(socketPath: string, host: string, port: number): Promise<
   })
 }
 
+function tunnelRequest(socketPath: string, host: string, port: number, request: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = connect(socketPath)
+    let buffer = ''
+    let connected = false
+    socket.on('data', (chunk: Buffer) => {
+      buffer += chunk.toString('latin1')
+      if (connected) return
+      const end = buffer.indexOf('\r\n\r\n')
+      if (end === -1) return
+      if (!buffer.startsWith('HTTP/1.1 200')) {
+        socket.destroy()
+        reject(new Error(`CONNECT refused: ${buffer.slice(0, end)}`))
+        return
+      }
+      buffer = buffer.slice(end + 4)
+      connected = true
+      socket.write(request)
+    })
+    socket.on('error', reject)
+    socket.on('close', () => resolve(buffer))
+    socket.once('connect', () => socket.write(`CONNECT ${host}:${port} HTTP/1.1\r\nHost: ${host}:${port}\r\n\r\n`))
+  })
+}
+
 function tlsRequest(
   socketPath: string,
   host: string,
@@ -288,4 +313,41 @@ test('proxy blocks allowed names resolved to private addresses and reports the t
   expect(res.status).toBe(403)
   expect(res.body).toContain('resolves to a private address')
   expect(blocked).toEqual([{ hostname: 'private.test', ip: '127.0.0.1', port: 81, private: true }])
+})
+
+test('proxy MITM handles plain HTTP sent inside a CONNECT tunnel', async () => {
+  const origin = createHttpServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'text/plain' })
+    res.end(`origin ${req.method} ${req.url} ${req.headers['x-test'] ?? ''}`)
+  })
+  const port = await listen(origin)
+  const dir = tempDir()
+  const policy = createSandboxPolicy({
+    egress: [`origin.test:${port}`],
+    internal: async (request) => Response.json({ from: 'host', path: new URL(request.url).pathname }),
+  })
+  const proxy = await startContainerProxy(dir, policy, {
+    resolve: async () => ['127.0.0.1'],
+    checkAddress: () => true,
+  })
+  closers.push(() => proxy.close())
+
+  const plain = await tunnelRequest(
+    proxy.proxySocketPath,
+    'origin.test',
+    port,
+    `GET /inside?x=1 HTTP/1.1\r\nHost: origin.test:${port}\r\nX-Test: yes\r\nConnection: close\r\n\r\n`,
+  )
+  expect(plain).toContain('200 OK')
+  expect(plain).toContain('origin GET /inside?x=1 yes')
+
+  const body = '{"lines":[]}'
+  const internal = await tunnelRequest(
+    proxy.proxySocketPath,
+    'hobwork.internal',
+    80,
+    `POST /v1/logs HTTP/1.1\r\nHost: hobwork.internal\r\nContent-Type: application/json\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`,
+  )
+  expect(internal).toContain('200 OK')
+  expect(internal).toContain('{"from":"host","path":"/v1/logs"}')
 })

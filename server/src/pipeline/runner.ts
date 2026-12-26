@@ -1,33 +1,31 @@
-import { mkdirSync, mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { publishChange } from '../changes.ts'
-import { git, GitError } from '../git.ts'
 import type { Host } from '../host.ts'
 import { HeadTailOutput, truncateMiddle } from '../mcp/output.ts'
 import { createPipelineLog } from './output-log.ts'
 import { requireProject } from '../projects.ts'
-import { saveBuild } from '../runtime/builds.ts'
 import { appendLog } from '../runtime/logs.ts'
 import { HostBusyError } from '../sandbox/scheduler.ts'
-import type { ExecWorkspaceVm } from '../workspaces.ts'
-import { extraDependencies } from '../platform.ts'
-import { checkInstallConfig, type InstallConfig, describeAllowedBuildsChange, explainFrozenInstallFailure } from './pnpm-settings.ts'
+import {
+  artifactKindForRuntime,
+  FROZEN_INSTALL,
+  MISSING_LOCKFILE,
+  planProject,
+  readLanguageInput,
+  type BuildPlan,
+} from '../language.ts'
+import { parseProjectConfig, type ProjectConfig, type ScriptName } from '../runtime/config.ts'
+import { checkInstallConfig, describeAllowedBuildsChange, explainFrozenInstallFailure } from './pnpm-settings.ts'
 import { checkViteConfig, validateHobworkJson } from './validate.ts'
+import { checkout, readBlob, readInstallConfig } from './files.ts'
+import type { PipelineBackend, PipelineVm, StartPipelineVm } from './backend.ts'
+import { vmPipelineBackend } from './vm-backend.ts'
 
-// `iconsCommand` renders the project icon into dist/ after the build, given
-// the project name as its last argument. VMs without it leave icons out.
-export type PipelineVm = ExecWorkspaceVm & { iconsCommand?: string }
-
-// Seam for the sandbox layer: start a fresh VM with `dir` (a clean checkout of
-// the candidate) mounted read-write. Exec `cwd` is relative to `dir`. The VM is
-// stopped when the run ends and never reused.
-export type StartPipelineVm = (options: {
-  dir: string
-  // For the host's VM budget. Builds outside a pipeline run say so.
-  project?: string
-  kind?: 'pipeline' | 'build'
-}) => Promise<PipelineVm>
+export { FROZEN_INSTALL, MISSING_LOCKFILE }
+export { checkout, readBlob, readInstallConfig }
+export type { PipelineVm, StartPipelineVm }
 
 export type StepOutcome = { status: 'passed' | 'failed' | 'skipped'; output: string }
 
@@ -36,7 +34,9 @@ export type StepOutcome = { status: 'passed' | 'failed' | 'skipped'; output: str
 export type MigrationDryRun = (candidate: { project: string; gitDir: string; commit: string }) => Promise<StepOutcome>
 
 export type PipelineOptions = {
-  startVm: StartPipelineVm
+  // Command execution and artifact backend. startVm is the legacy VM shortcut.
+  backend?: PipelineBackend
+  startVm?: StartPipelineVm
   stepTimeoutMs?: number
   migrationDryRun?: MigrationDryRun
 }
@@ -75,13 +75,9 @@ export type Candidate = {
   commit: string
   branch?: string
   agentId?: number
+  // Defaults to the runtime declared in hobwork.json.
+  runtime?: import('../runtime/config.ts').RuntimeName
 }
-
-// The install of a hob's extras is the one that was tested, so a lockfile is required.
-// --ignore-pnpmfile is a second line behind the validate step: a pnpmfile is code that runs during install and gets around allowBuilds.
-export const FROZEN_INSTALL = 'pnpm install --frozen-lockfile --ignore-pnpmfile'
-export const MISSING_LOCKFILE =
-  'pnpm-lock.yaml is missing. Run pnpm install in the workspace, then commit pnpm-lock.yaml'
 
 const DEFAULT_STEP_TIMEOUT_MS = 10 * 60 * 1000
 
@@ -91,36 +87,6 @@ const skipMigrations: MigrationDryRun = async () => ({
   status: 'skipped',
   output: 'This host has no migration dry run',
 })
-
-// Read from git rather than the checkout so a symlinked file cannot make the
-// host read something outside the candidate.
-export async function readBlob(gitDir: string, commit: string, path: string): Promise<string | undefined> {
-  try {
-    return await git(['--git-dir', gitDir, 'show', `${commit}:${path}`])
-  } catch (err) {
-    if (err instanceof GitError) return undefined
-    throw err
-  }
-}
-
-export async function readInstallConfig(gitDir: string, commit: string): Promise<InstallConfig> {
-  const [workspace, npmrc, cjs, mjs] = await Promise.all([
-    readBlob(gitDir, commit, 'pnpm-workspace.yaml'),
-    readBlob(gitDir, commit, '.npmrc'),
-    readBlob(gitDir, commit, '.pnpmfile.cjs'),
-    readBlob(gitDir, commit, '.pnpmfile.mjs'),
-  ])
-  return { workspace, npmrc, hasPnpmfile: cjs !== undefined || mjs !== undefined }
-}
-
-export async function checkout(gitDir: string, commit: string, tmp: string): Promise<string> {
-  const dir = join(tmp, 'files')
-  mkdirSync(dir)
-  const env = { GIT_INDEX_FILE: join(tmp, 'index') }
-  await git(['--git-dir', gitDir, '--work-tree', dir, 'read-tree', commit], { env })
-  await git(['--git-dir', gitDir, '--work-tree', dir, 'checkout-index', '--all', '--force'], { env })
-  return dir
-}
 
 async function exec(
   vm: PipelineVm,
@@ -162,6 +128,26 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
   const timeoutMs = options.stepTimeoutMs ?? DEFAULT_STEP_TIMEOUT_MS
   const migrationDryRun = options.migrationDryRun ?? skipMigrations
   const { gitDir, commit } = candidate
+  const backend = options.backend ?? (options.startVm ? vmPipelineBackend(options.startVm) : undefined)
+  let planPromise: Promise<{ plan: BuildPlan; config?: ProjectConfig }> | undefined
+  // Reads hobwork.json and the language manifests from git, never the checkout.
+  async function buildPlan(): Promise<{ plan: BuildPlan; config?: ProjectConfig }> {
+    planPromise ??= (async () => {
+      const raw = await readBlob(gitDir, commit, 'hobwork.json')
+      let config: ProjectConfig | undefined
+      if (raw !== undefined) {
+        try {
+          config = parseProjectConfig(raw)
+        } catch {
+          // The validate step reports a bad hobwork.json before any step uses this.
+        }
+      }
+      const plan = planProject(await readLanguageInput(gitDir, commit, config?.scripts, config?.mode))
+      return { plan, ...(config ? { config } : {}) }
+    })()
+    return planPromise
+  }
+  const runtime = candidate.runtime ?? (await buildPlan()).config?.runtime ?? 'vm'
 
   const run = host.db
     .prepare('INSERT INTO pipeline_runs (project_id, branch, commit_sha, agent_id) VALUES (?, ?, ?, ?) RETURNING id')
@@ -196,10 +182,24 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
   let checkedOut: Promise<string> | undefined
   const dir = () => (checkedOut ??= checkout(gitDir, commit, tmp))
   async function inVm(command: string): Promise<StepOutcome> {
-    vm ??= await options.startVm({ dir: await dir(), project: candidate.project, kind: 'pipeline' })
+    if (!backend) throw new Error('This Hobwork host cannot run the pipeline: no pipeline build backend is configured')
+    const { plan } = await buildPlan()
+    vm ??= await backend.start({
+      dir: await dir(),
+      project: candidate.project,
+      kind: 'pipeline',
+      runtime,
+      ...(plan.language ? { language: plan.language } : {}),
+    })
     stepLog.text(`$ ${command}`)
     streamedOutput = true
     return exec(vm, command, timeoutMs, stepLog.output)
+  }
+  async function scriptStep(name: Exclude<ScriptName, 'install'>): Promise<StepOutcome> {
+    const step = (await buildPlan()).plan.steps[name]
+    if (step.kind === 'fail') return { status: 'failed', output: step.output }
+    if (step.kind === 'skip') return { status: 'skipped', output: step.output }
+    return inVm(step.command)
   }
   async function stopVm() {
     const running = vm
@@ -222,39 +222,47 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
       // A candidate is a squashed commit on top of main, so its parent is the deployed version.
       const previous = await readBlob(gitDir, `${commit}^`, 'pnpm-workspace.yaml')
       const notice = describeAllowedBuildsChange(previous, workspaceFile)
+      const { plan, config } = await buildPlan()
+      if (config?.mode === 'app' && config.entrypoint === undefined && plan.entrypoint === undefined) {
+        return {
+          status: 'failed',
+          output:
+            'hobwork.json is invalid:\n/entrypoint: app mode needs an entrypoint. Set "entrypoint" in hobwork.json or add a package.json main/bin/start, Cargo.toml, go.mod or pyproject.toml the host can detect',
+        }
+      }
       return { status: 'passed', output: ['hobwork.json is valid', notice].filter(Boolean).join('\n\n') }
     },
     async install() {
-      const raw = await readBlob(gitDir, commit, 'package.json')
-      if (raw === undefined) return { status: 'failed', output: 'package.json is missing' }
-      let extras: string[]
-      try {
-        extras = extraDependencies(JSON.parse(raw))
-      } catch (err) {
-        return { status: 'failed', output: `package.json is not valid JSON: ${(err as Error).message}` }
-      }
-      if (!extras.length) return { status: 'skipped', output: 'No extra dependencies. Platform packages come with the VM.' }
-      if ((await readBlob(gitDir, commit, 'pnpm-lock.yaml')) === undefined) {
-        return { status: 'failed', output: `${MISSING_LOCKFILE}\n` }
-      }
-      const outcome = await inVm(FROZEN_INSTALL)
-      const hint = outcome.status === 'failed' ? explainFrozenInstallFailure(outcome.output) : undefined
+      const step = (await buildPlan()).plan.steps.install
+      if (step.kind === 'fail') return { status: 'failed', output: step.output }
+      if (step.kind === 'skip') return { status: 'skipped', output: step.output }
+      const outcome = await inVm(step.command)
+      const hint = outcome.status === 'failed' && step.pnpmHint ? explainFrozenInstallFailure(outcome.output) : undefined
       return hint ? { ...outcome, output: `${outcome.output}\n${hint}` } : outcome
     },
-    typecheck: () => inVm('pnpm run typecheck'),
-    lint: () => inVm('pnpm run lint'),
-    test: () => inVm('pnpm run test'),
+    typecheck: () => scriptStep('typecheck'),
+    lint: () => scriptStep('lint'),
+    test: () => scriptStep('test'),
     async build() {
-      let outcome = await inVm('pnpm run build')
+      let outcome = await scriptStep('build')
       if (outcome.status === 'passed' && vm?.iconsCommand) {
         const icons = await inVm(`${vm.iconsCommand} ${candidate.project}`)
         outcome = { status: icons.status, output: `${outcome.output}\n${icons.output}` }
       }
       // The checkout is deleted after the run, so the build is kept for deploy.
-      // The VM is stopped first: while it runs, build code can still change dist/ as the copy reads it.
-      if (outcome.status === 'passed') {
+      // The sandbox is stopped first: while it runs, build code can still change dist/ as the copy reads it.
+      if (outcome.status !== 'failed') {
+        if (!backend) throw new Error('This Hobwork host cannot run the pipeline: no pipeline build backend is configured')
         await stopVm()
-        await saveBuild(host, { project: candidate.project, gitDir, commit, dir: await dir() })
+        await backend.saveArtifact({
+          host,
+          project: candidate.project,
+          gitDir,
+          commit,
+          dir: await dir(),
+          kind: artifactKindForRuntime(runtime),
+          runtime,
+        })
       }
       return outcome
     },

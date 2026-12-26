@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { startHostPipelineVm } from '../pipeline/host-backend.ts'
@@ -67,4 +67,14 @@ test('refuses extras without a lockfile', async () => {
   await expect(createBuilder(host, startHostPipelineVm).ensure('filament', commit)).rejects.toThrow(
     'commit pnpm-lock.yaml',
   )
+})
+
+
+test('keeps execute bits on built entrypoints', async () => {
+  const commit = await seedMain(host, 'filament', {
+    'package.json': fakePackageJson({ build: 'mkdir -p dist && printf "#!/bin/sh\\n" > dist/server && chmod 755 dist/server' }),
+    'hobwork.json': '{}',
+  })
+  const dir = await createBuilder(host, startHostPipelineVm).ensure('filament', commit)
+  expect(statSync(join(dir, 'server')).mode & 0o111).not.toBe(0)
 })

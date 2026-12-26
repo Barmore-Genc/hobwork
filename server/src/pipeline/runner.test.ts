@@ -11,6 +11,7 @@ import { FAKE_PROJECT, fakePackageJson, seedMain } from '../test-project.ts'
 import type { ExecResult } from '../workspaces.ts'
 import { extraDependencies, platformPackages } from '../platform.ts'
 import { failInterruptedRuns, getRun, latestRun, runPipeline, type PipelineOptions, type PipelineVm } from './runner.ts'
+import type { PipelineBackend } from './backend.ts'
 
 let host: ReturnType<typeof createTestHost>
 let commands: string[]
@@ -19,7 +20,7 @@ let stops: number
 function recordingVm(
   respond: (command: string) => Promise<ExecResult> | ExecResult,
   iconsCommand?: string,
-): PipelineOptions['startVm'] {
+): NonNullable<PipelineOptions['startVm']> {
   return async () => {
     const vm: PipelineVm = {
       iconsCommand,
@@ -253,4 +254,62 @@ test('streams step output to the log store line by line', async () => {
   expect(lines).toContain('run 1 lint: first pnpm run lint')
   expect(lines).toContain('run 1 lint: second')
   expect(lines.some((line) => line.startsWith('Pipeline run 1: lint passed in'))).toBe(true)
+})
+
+
+test('runs a Python project without Node steps and skips missing defaults', async () => {
+  const files = {
+    'pyproject.toml': '[project]\nname = "pyapp"\nversion = "0.1.0"\n',
+    'tests/test_app.py': 'import unittest\nclass T(unittest.TestCase):\n    def test_ok(self):\n        self.assertTrue(True)\n',
+    'hobwork.json': '{}',
+  }
+  const run = await runPipeline(host, { startVm: passing }, { project: 'filament', ...(await seed(files)) })
+  expect(run.status).toBe('passed')
+  expect(run.steps.find((s) => s.name === 'install')?.status).toBe('skipped')
+  expect(run.steps.find((s) => s.name === 'typecheck')?.status).toBe('skipped')
+  expect(run.steps.find((s) => s.name === 'lint')?.status).toBe('skipped')
+  expect(run.steps.find((s) => s.name === 'build')?.status).toBe('skipped')
+  expect(commands).toEqual(['python3 -m unittest discover -s tests'])
+  expect(run.steps.find((s) => s.name === 'test')?.output).toContain('$ python3 -m unittest discover -s tests')
+
+  commands = []
+  const overridden = await runPipeline(
+    host,
+    { startVm: passing },
+    {
+      project: 'filament',
+      ...(await seed({ ...files, 'hobwork.json': JSON.stringify({ scripts: { install: 'echo deps', build: 'echo bundle' } }) })),
+    },
+  )
+  expect(overridden.status).toBe('passed')
+  expect(commands).toEqual(['echo deps', 'python3 -m unittest discover -s tests', 'echo bundle'])
+})
+
+test('a custom pipeline backend receives the runtime and stores the detected artifact kind', async () => {
+  const started: { runtime?: string; kind?: string; project?: string }[] = []
+  const saved: { kind?: string; runtime?: string }[] = []
+  const backend: PipelineBackend = {
+    runtime: 'vm',
+    async start(options) {
+      started.push({ runtime: options.runtime, kind: options.kind, project: options.project })
+      return {
+        async stop() {},
+        async exec() {
+          return { exitCode: 0, stdout: 'done\n', stderr: '' }
+        },
+      }
+    },
+    async saveArtifact(input) {
+      saved.push({ kind: input.kind, runtime: input.runtime })
+      return '/stored'
+    },
+  }
+  const run = await runPipeline(
+    host,
+    { backend },
+    { project: 'filament', ...(await seed({ 'hobwork.json': JSON.stringify({ scripts: { typecheck: 'true', lint: 'true', test: 'true', build: 'true' } }), 'README.md': 'x' })) },
+  )
+  expect(run.status).toBe('passed')
+  expect(started).toEqual([{ runtime: 'vm', kind: 'pipeline', project: 'filament' }])
+  expect(saved).toEqual([{ kind: 'dist', runtime: 'vm' }])
 })

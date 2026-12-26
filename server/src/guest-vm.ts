@@ -3,6 +3,7 @@ import { readRegularFile } from './files.ts'
 import { parseHobworkJson } from '../../packages/sdk/src/hobwork-json.js'
 import { HeadTailOutput } from './mcp/output.ts'
 import { MIN_RELEASE_AGE_MINUTES } from './pipeline/pnpm-settings.ts'
+import type { LanguageName } from './language.ts'
 import type { StartPipelineVm } from './pipeline/runner.ts'
 import { defaultResources, memorySize, resolveResources, type ResourceKind, type ResourceRequest } from './sandbox/budget.ts'
 import { extraDependencies } from './platform.ts'
@@ -42,6 +43,10 @@ const HOST_CLI_DIR = resolve(import.meta.dirname, '../../packages/sdk/src/cli')
 // writes the files the host serves. sharp, Twemoji and the font come with the image.
 const ICONS_DIR = '/opt/hobwork/icons'
 const HOST_ICONS_DIR = resolve(import.meta.dirname, '../../packages/sdk/src/icons')
+// Host-owned docs are mounted read-only so agents can read the current guides
+// offline from the workspace and through `hobwork docs`.
+const DOCS_DIR = '/opt/hobwork/docs'
+const HOST_DOCS_DIR = resolve(import.meta.dirname, '../../docs/host')
 
 // The file and git tools the host runs in the VM (see workspace-tools.ts). The
 // checkout's git directory is mounted next to it, since the host never runs git
@@ -318,6 +323,7 @@ export function workspaceVmBackend(
           ...base.mounts,
           [CLI_DIR]: { hostPath: HOST_CLI_DIR, readonly: true },
           [TOOLS_DIR]: { hostPath: HOST_TOOLS_DIR, readonly: true },
+          [DOCS_DIR]: { hostPath: HOST_DOCS_DIR, readonly: true },
           [GUEST_GIT_DIR]: { hostPath: workspace.gitDir },
         },
         internal: (request) => {
@@ -376,16 +382,25 @@ export function workspaceVmBackend(
   }
 }
 
-// Only the registry: the pipeline installs extras but never runs project code
-// that needs the network.
+// Package registries needed by build toolchains. Only these: pipeline installs
+// dependencies but never runs project code that needs arbitrary network.
+const REGISTRY_EGRESS: Record<LanguageName, string[]> = {
+  node: [NPM_REGISTRY],
+  rust: ['crates.io', 'index.crates.io', 'static.crates.io'],
+  go: ['proxy.golang.org', 'sum.golang.org'],
+  python: ['pypi.org', 'files.pythonhosted.org'],
+}
+
 export function pipelineVmBackend(options: GuestVmOptions): { start: StartPipelineVm; stopAll(): Promise<void> } {
   const running = new Set<Sandbox>()
   return {
-    async start({ dir, project = '(host)', kind = 'pipeline' }) {
+    async start({ dir, project = '(host)', kind = 'pipeline', runtime = 'vm', language }) {
+      if (runtime !== 'vm') throw new Error(`The VM pipeline backend cannot build runtime "${runtime}" hobs`)
       // The checkout is fresh, so no VM has written to it yet.
       const hobworkJson = await readRegularFile(join(dir, 'hobwork.json'), 'hobwork.json').catch(() => undefined)
       const resources = await hobworkResources(hobworkJson, 'pipeline')
-      const base = sandboxOptions(options, dir, [NPM_REGISTRY], kind, { kind, project, resources })
+      const egress = language ? REGISTRY_EGRESS[language] : [NPM_REGISTRY]
+      const base = sandboxOptions(options, dir, egress, kind, { kind, project, resources })
       const sandbox = await options.createSandbox({
         ...base,
         mounts: { ...base.mounts, [ICONS_DIR]: { hostPath: HOST_ICONS_DIR, readonly: true } },

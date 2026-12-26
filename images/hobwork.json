@@ -23,7 +23,11 @@
       "nodejs",
       "npm",
       "python3",
+      "py3-pip",
       "su-exec",
+      "go",
+      "rust",
+      "cargo",
       "tzdata"
     ],
     "initramfsPackages": [],

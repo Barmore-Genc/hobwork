@@ -37,7 +37,7 @@ test('detects Rust manifests and entrypoint', () => {
     mode: 'app',
   })
   expect(plan.language).toBe('rust')
-  expect(plan.entrypoint).toBe('dist/spool-sync')
+  expect(plan.entrypoint).toBe('spool-sync')
   expect(plan.steps.install).toEqual({ kind: 'run', command: 'cargo fetch --locked' })
   expect(plan.steps.typecheck).toEqual({ kind: 'run', command: 'cargo check --locked' })
   expect(plan.steps.build).toEqual({
@@ -56,7 +56,7 @@ test('detects Go manifests, command layout and entrypoint', () => {
     mode: 'app',
   })
   expect(plan.language).toBe('go')
-  expect(plan.entrypoint).toBe('dist/tool')
+  expect(plan.entrypoint).toBe('tool')
   expect(plan.steps.install).toEqual({ kind: 'run', command: 'go mod download' })
   expect(plan.steps.test).toEqual({ kind: 'run', command: 'go test -mod=readonly ./...' })
   expect(plan.steps.build).toEqual({ kind: 'run', command: 'mkdir -p dist && go build -mod=readonly -o dist/tool ./cmd/tool' })
@@ -66,7 +66,7 @@ test('detects Go manifests, command layout and entrypoint', () => {
     files: { 'go.mod': 'module example.com/house/server\n\ngo 1.24\n' },
     mode: 'app',
   })
-  expect(root.entrypoint).toBe('dist/server')
+  expect(root.entrypoint).toBe('server')
   expect(root.steps.install.kind).toBe('skip')
   expect(root.steps.build).toEqual({ kind: 'run', command: 'mkdir -p dist && go build -mod=readonly -o dist/server .' })
 
@@ -89,6 +89,16 @@ test('detects Python manifests, scripts and entrypoint', () => {
   expect(plan.steps.test).toEqual({ kind: 'run', command: 'python3 -m unittest discover -s tests' })
   expect(plan.steps.typecheck.kind).toBe('skip')
   expect(plan.steps.build.kind).toBe('skip')
+  expect(plan.steps.install.kind).toBe('skip')
+  expect(
+    planProject({
+      paths: ['pyproject.toml', 'requirements.txt'],
+      files: { 'pyproject.toml': '[project]\nname = "tool"\n' },
+    }).steps.install,
+  ).toEqual({ kind: 'run', command: 'python3 -m pip install -r requirements.txt' })
+  expect(
+    planProject({ paths: ['pyproject.toml', 'uv.lock'], files: { 'pyproject.toml': '[project]\nname = "tool"\n' } }).steps.install,
+  ).toMatchObject({ kind: 'fail', output: expect.stringContaining('scripts.install') })
 })
 
 test('detects app entrypoints from package.json', () => {
@@ -97,7 +107,7 @@ test('detects app entrypoints from package.json', () => {
     files: { 'package.json': JSON.stringify({ main: 'dist/server.js' }) },
     mode: 'app',
   })
-  expect(withMain.entrypoint).toEqual(['node', 'dist/server.js'])
+  expect(withMain.entrypoint).toEqual(['node', 'server.js'])
   const withStart = planProject({
     paths: ['package.json'],
     files: { 'package.json': JSON.stringify({ scripts: { start: 'node server.js' } }) },

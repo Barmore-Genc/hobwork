@@ -1,4 +1,4 @@
-import { git, GitError } from './git.ts'
+import { git } from './git.ts'
 import { extraDependencies } from './platform.ts'
 import type { AppMode, Entrypoint, ProjectScripts, ScriptName } from './runtime/config.ts'
 
@@ -112,14 +112,20 @@ function pythonTargets(pyproject: string, paths: string[]): Entrypoint | undefin
   return undefined
 }
 
+// The runtime mounts the stored dist/ contents at /app, so a repo path under
+// dist/ is relative to the build root once it is deployed.
+function buildPath(path: string): string {
+  return path.replace(/^\.?\/?dist\//, '')
+}
+
 function nodeEntrypoint(pkg: Record<string, unknown>): Entrypoint | undefined {
   const bin = pkg.bin
-  if (typeof bin === 'string' && bin) return ['node', bin]
+  if (typeof bin === 'string' && bin) return ['node', buildPath(bin)]
   if (typeof bin === 'object' && bin !== null && !Array.isArray(bin)) {
     const values = Object.values(bin).filter((value): value is string => typeof value === 'string' && value.length > 0)
-    if (values.length === 1) return ['node', values[0]!]
+    if (values.length === 1) return ['node', buildPath(values[0]!)]
   }
-  if (typeof pkg.main === 'string' && pkg.main) return ['node', pkg.main]
+  if (typeof pkg.main === 'string' && pkg.main) return ['node', buildPath(pkg.main)]
   const start = (pkg.scripts as Record<string, unknown> | undefined)?.start
   if (typeof start === 'string' && start.trim()) return ['sh', '-c', start]
   return undefined
@@ -185,7 +191,7 @@ export function planProject(input: LanguageInput): BuildPlan {
     const { packageName, bins } = cargoTargets(cargo)
     const mainTarget = bins.length === 1 ? bins[0] : bins.length === 0 && packageName && input.paths.includes('src/main.rs') ? packageName : undefined
     const copyTargets = bins.length > 0 ? bins : mainTarget ? [mainTarget] : []
-    if (mainTarget) entrypoint = `dist/${mainTarget}`
+    if (mainTarget) entrypoint = mainTarget
     plans.install = input.paths.includes('Cargo.lock')
       ? run('cargo fetch --locked')
       : fail('Cargo.lock is missing. Run cargo fetch in the workspace, then commit Cargo.lock')
@@ -202,7 +208,7 @@ export function planProject(input: LanguageInput): BuildPlan {
     const { moduleName, cmdDirs, rootMain } = goTargets(goMod, input.paths)
     const requires = /^\s*require\b/m.test(goMod)
     const target = cmdDirs.length === 1 ? cmdDirs[0] : cmdDirs.length === 0 && rootMain ? moduleName : undefined
-    if (target) entrypoint = `dist/${target}`
+    if (target) entrypoint = target
     plans.install =
       input.paths.includes('go.sum')
         ? run('go mod download')
@@ -222,10 +228,10 @@ export function planProject(input: LanguageInput): BuildPlan {
   } else if (language === 'python') {
     const pyproject = input.files['pyproject.toml'] ?? ''
     entrypoint = pythonTargets(pyproject, input.paths)
-    plans.install = input.paths.includes('uv.lock')
-      ? run('uv sync --frozen')
-      : input.paths.includes('requirements.txt')
-        ? run('python3 -m pip install -r requirements.txt')
+    plans.install = input.paths.includes('requirements.txt')
+      ? run('python3 -m pip install -r requirements.txt')
+      : input.paths.includes('uv.lock')
+        ? fail('uv is not installed in the VM image. Set "scripts.install" in hobwork.json to install Python dependencies')
         : skip('No Python dependencies to install')
     plans.typecheck = skip('No Python typecheck command; set "scripts.typecheck" in hobwork.json to run one')
     plans.lint = skip('No Python lint command; set "scripts.lint" in hobwork.json to run one')
@@ -259,13 +265,7 @@ export async function readLanguageInput(
   scripts: ProjectScripts | undefined,
   mode: AppMode | undefined,
 ): Promise<LanguageInput> {
-  const [tree, raw] = await Promise.all([
-    git(['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', commit]),
-    git(['--git-dir', gitDir, 'show', `${commit}:hobwork.json`]).catch((err: unknown) => {
-      if (err instanceof GitError) return ''
-      throw err
-    }),
-  ])
+  const tree = await git(['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', commit])
   const paths = tree.split('\n').filter(Boolean)
   const present = new Set(paths)
   const wanted = ['package.json', 'Cargo.toml', 'go.mod', 'pyproject.toml', 'pnpm-lock.yaml'] as const

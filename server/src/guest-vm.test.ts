@@ -138,6 +138,8 @@ test('workspace VMs mount the checkout with node_modules on the VM disk', async 
   expect(vm.egress).toEqual(['registry.npmjs.org', 'api.example.com'])
   expect(sandbox?.options.env).toEqual({ CI: 'true', pnpm_config_minimum_release_age: '4320' })
   expect(sandbox?.options.mounts?.['/opt/hobwork/cli']).toMatchObject({ readonly: true })
+  expect(sandbox?.options.mounts?.['/opt/hobwork/docs']).toMatchObject({ readonly: true })
+  expect(sandbox?.options.mounts?.['/opt/hobwork/docs']?.hostPath).toMatch(/docs\/host$/)
   // Only the guest setup and the CLI are installed: there are no extras.
   expect(sandbox?.commands).toEqual([])
   expect(sandbox?.rootCommands).toEqual([expect.stringContaining('hidepid=2'), expect.stringContaining('/usr/local/bin/hobwork ')])
@@ -404,7 +406,9 @@ test('pipeline VMs only reach the registry and are stopped on shutdown', async (
   const backend = pipelineVmBackend(vmOptions())
   const first = await backend.start({ dir })
   await backend.start({ dir })
+  await backend.start({ dir, language: 'go' })
   expect(sandboxes[0]?.options.egress).toEqual(['registry.npmjs.org'])
+  expect(sandboxes[2]?.options.egress).toEqual(['proxy.golang.org', 'sum.golang.org'])
   expect(sandboxes[0]?.options.cpus).toBe(2)
   expect(sandboxes[0]?.options.env).toMatchObject({ pnpm_config_minimum_release_age: '4320' })
   const icons = sandboxes[0]?.options.mounts?.['/opt/hobwork/icons']
@@ -415,5 +419,5 @@ test('pipeline VMs only reach the registry and are stopped on shutdown', async (
   expect(await first.exec('false', { cwd: '.', timeoutMs: 1000 })).toMatchObject({ exitCode: 1 })
   await first.stop()
   await backend.stopAll()
-  expect(sandboxes.map((s) => s.stopped)).toEqual([true, true])
+  expect(sandboxes.map((s) => s.stopped)).toEqual([true, true, true])
 })

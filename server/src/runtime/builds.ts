@@ -2,6 +2,7 @@ import {
   closeSync,
   constants,
   existsSync,
+  fchmodSync,
   fstatSync,
   lstatSync,
   mkdirSync,
@@ -19,9 +20,11 @@ import { join, relative } from 'node:path'
 import { git } from '../git.ts'
 import { repoPath, type Host } from '../host.ts'
 import { truncateMiddle } from '../mcp/output.ts'
-import { extraDependencies } from '../platform.ts'
+import { artifactKindForRuntime, planProject, readLanguageInput, type StepResolution } from '../language.ts'
+import { parseProjectConfig, type ProjectConfig } from './config.ts'
 import { checkInstallConfig, explainFrozenInstallFailure } from '../pipeline/pnpm-settings.ts'
-import { checkout, FROZEN_INSTALL, MISSING_LOCKFILE, readBlob, readInstallConfig, type StartPipelineVm } from '../pipeline/runner.ts'
+import { checkout, readBlob, readInstallConfig } from '../pipeline/files.ts'
+import type { PipelineBackend, StartPipelineVm } from '../pipeline/backend.ts'
 
 // A build is the project's dist/ after `pnpm run build`. Builds are keyed by
 // git tree rather than commit: a restore commits an old tree as a new commit,
@@ -53,7 +56,7 @@ function copyTree(from: string, to: string, budget: { bytes: number; root: strin
     const source = join(from, entry)
     const stat = lstatSync(source)
     if (stat.isDirectory()) copyTree(source, join(to, entry), budget)
-    else if (stat.isFile()) copyFile(source, join(to, entry), budget)
+    else if (stat.isFile()) copyFile(source, join(to, entry), budget, stat.mode & 0o111 ? 0o755 : 0o644)
     else throw new BuildError(`The build output contains ${describeEntry(stat)} at ${relative(budget.root, source)}`)
   }
 }
@@ -62,7 +65,7 @@ function describeEntry(stat: Stats): string {
   return stat.isSymbolicLink() ? 'a symbolic link' : 'a file that is not a regular file'
 }
 
-function copyFile(source: string, target: string, budget: { bytes: number; root: string }) {
+function copyFile(source: string, target: string, budget: { bytes: number; root: string }, mode: number) {
   let input: number
   try {
     input = openSync(source, constants.O_RDONLY | constants.O_NOFOLLOW)
@@ -73,8 +76,10 @@ function copyFile(source: string, target: string, budget: { bytes: number; root:
     if (!fstatSync(input).isFile()) {
       throw new BuildError(`The build output contains a file that is not a regular file at ${relative(budget.root, source)}`)
     }
-    const output = openSync(target, 'wx', 0o644)
+    const output = openSync(target, 'wx', mode)
     try {
+      // openSync honours umask; keep the execute bits a built entrypoint needs.
+      fchmodSync(output, mode)
       const chunk = Buffer.allocUnsafe(64 * 1024)
       for (let n = readSync(input, chunk, 0, chunk.length, null); n > 0; n = readSync(input, chunk, 0, chunk.length, null)) {
         budget.bytes += n
@@ -116,33 +121,66 @@ export async function saveBuild(
 }
 
 // Builds a commit that has no stored build (a restore of a version from before
-// builds were kept, or the template commit) in a fresh VM: install extras, then
-// `pnpm run build`. Tests are not run; the pipeline ran them when the version
-// was merged.
-export function createBuilder(host: Host, startVm: StartPipelineVm | undefined) {
+// builds were kept, or the template commit) in a fresh sandbox: install, then
+// build. Tests are not run; the pipeline ran them when the version was merged.
+export function createBuilder(host: Host, backendOrStartVm: PipelineBackend | StartPipelineVm | undefined) {
   const running = new Map<string, Promise<string>>()
+  const backend: PipelineBackend | undefined =
+    typeof backendOrStartVm === 'function'
+      ? {
+          runtime: 'vm',
+          start: (options) => backendOrStartVm(options),
+          async saveArtifact(input) {
+            if (input.kind !== 'dist') throw new BuildError(`The VM build backend produces dist artifacts, not ${input.kind}`)
+            return saveBuild(host, input)
+          },
+        }
+      : backendOrStartVm
 
-  async function build(project: string, commit: string, tree: string): Promise<string> {
-    if (!startVm) throw new BuildError('This Hobwork host cannot build: no pipeline VM backend is configured')
+  async function build(project: string, commit: string): Promise<string> {
+    if (!backend) throw new BuildError('This Hobwork host cannot build: no pipeline backend is configured')
     const gitDir = repoPath(host, project)
     const tmp = mkdtempSync(join(tmpdir(), 'hobwork-build-'))
-    let vm: Awaited<ReturnType<StartPipelineVm>> | undefined
+    let vm: Awaited<ReturnType<PipelineBackend['start']>> | undefined
     try {
       const problems = checkInstallConfig(await readInstallConfig(gitDir, commit))
       if (problems.length) throw new BuildError(problems.join('\n'))
-      const pkg = JSON.parse((await readBlob(gitDir, commit, 'package.json')) ?? '{}')
-      const hasExtras = extraDependencies(pkg).length > 0
-      if (hasExtras && (await readBlob(gitDir, commit, 'pnpm-lock.yaml')) === undefined) throw new BuildError(MISSING_LOCKFILE)
+      const rawConfig = await readBlob(gitDir, commit, 'hobwork.json')
+      let config: ProjectConfig | undefined
+      if (rawConfig !== undefined) {
+        try {
+          config = parseProjectConfig(rawConfig)
+        } catch {
+          // The pipeline validated hobwork.json before a build is stored for a version.
+        }
+      }
+      const runtime = config?.runtime ?? 'vm'
+      const plan = planProject(await readLanguageInput(gitDir, commit, config?.scripts, config?.mode))
+      const install = plan.steps.install
+      const buildStep = plan.steps.build
+      const failStep = (step: StepResolution) => {
+        if (step.kind === 'fail') throw new BuildError(step.output)
+      }
+      failStep(install)
+      failStep(buildStep)
+      const commands: Exclude<StepResolution, { kind: 'fail' } | { kind: 'skip' }>[] = []
+      if (install.kind === 'run') commands.push(install)
+      if (buildStep.kind === 'run') commands.push(buildStep)
       const dir = await checkout(gitDir, commit, tmp)
-      vm = await startVm({ dir, project, kind: 'build' })
-      const commands = [...(hasExtras ? [FROZEN_INSTALL] : []), 'pnpm run build']
-      for (const command of commands) {
-        const result = await vm.exec(command, { cwd: '.', timeoutMs: BUILD_TIMEOUT_MS })
+      vm = await backend.start({
+        dir,
+        project,
+        kind: 'build',
+        runtime,
+        ...(plan.language ? { language: plan.language } : {}),
+      })
+      for (const step of commands) {
+        const result = await vm.exec(step.command, { cwd: '.', timeoutMs: BUILD_TIMEOUT_MS })
         if (result.exitCode !== 0) {
           const output = result.stdout + result.stderr
-          const hint = explainFrozenInstallFailure(output)
+          const hint = step.kind === 'run' && step.pnpmHint ? explainFrozenInstallFailure(output) : undefined
           throw new BuildError(
-            `${command} failed with exit code ${result.exitCode}:\n${truncateMiddle(output, 4000)}${hint ? `\n${hint}` : ''}`,
+            `${step.command} failed with exit code ${result.exitCode}:\n${truncateMiddle(output, 4000)}${hint ? `\n${hint}` : ''}`,
           )
         }
       }
@@ -156,8 +194,15 @@ export function createBuilder(host: Host, startVm: StartPipelineVm | undefined) 
       const running = vm
       await running.stop()
       vm = undefined
-      await saveBuild(host, { project, gitDir, commit, dir })
-      return buildDir(host, project, tree)
+      return await backend.saveArtifact({
+        host,
+        project,
+        gitDir,
+        commit,
+        dir,
+        kind: artifactKindForRuntime(runtime),
+        runtime,
+      })
     } finally {
       await vm?.stop().catch((err: unknown) => console.error('Stopping build VM failed', err))
       rmSync(tmp, { recursive: true, force: true })
@@ -172,7 +217,7 @@ export function createBuilder(host: Host, startVm: StartPipelineVm | undefined) 
       const key = `${project}\0${tree}`
       let pending = running.get(key)
       if (!pending) {
-        pending = build(project, commit, tree).finally(() => running.delete(key))
+        pending = build(project, commit).finally(() => running.delete(key))
         running.set(key, pending)
       }
       return pending

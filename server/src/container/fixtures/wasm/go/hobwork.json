@@ -1,0 +1,8 @@
+{
+  "runtime": "wasm",
+  "routes": {
+    "GET /test": { "handler": "main.go" },
+    "POST /echo": { "handler": "main.go" }
+  },
+  "egress": ["secret.test"]
+}

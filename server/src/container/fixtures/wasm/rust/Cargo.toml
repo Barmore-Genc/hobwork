@@ -1,0 +1,12 @@
+[package]
+name = "rust-hob"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+base64 = "0.22"
+serde_json = "1"
+wit-bindgen = "0.64.1"

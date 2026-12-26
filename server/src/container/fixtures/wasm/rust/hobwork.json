@@ -1,0 +1,8 @@
+{
+  "runtime": "wasm",
+  "routes": {
+    "GET /test": { "handler": "src/lib.rs" },
+    "POST /echo": { "handler": "src/lib.rs" }
+  },
+  "egress": ["secret.test"]
+}

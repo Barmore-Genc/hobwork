@@ -1,0 +1,11 @@
+{
+  "runtime": "wasm",
+  "routes": {
+    "GET /test": { "handler": "app.py" },
+    "POST /echo": { "handler": "app.py" }
+  },
+  "egress": ["secret.test"],
+  "scripts": {
+    "build": "mkdir -p dist && componentize-py -d wit -w proxy componentize app -o dist/app.wasm"
+  }
+}

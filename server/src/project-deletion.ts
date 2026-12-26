@@ -83,7 +83,7 @@ export type ProjectDeletionDeps = {
   host: Host
   workspaces: Pick<WorkspaceManager<ExecWorkspaceVm>, 'list' | 'remove'>
   delivery?: Pick<Delivery, 'exclusive'>
-  runtime?: Pick<Runtime, 'remove' | 'forget' | 'load'>
+  runtime?: Pick<Runtime, 'remove' | 'forget' | 'load'> & Partial<Pick<Runtime, 'removeImage'>>
   data?: Pick<ProjectData, 'closeProject' | 'closeBranch'>
   storage?: Pick<StorageUsage, 'forget'>
   now?: () => number
@@ -95,6 +95,25 @@ export function trashDir(host: Host): string {
 
 function projectDataDir(host: Host, project: string): string {
   return join(host.dataDir, 'projects', project)
+}
+
+async function removeBuildImages(
+  host: Host,
+  project: string,
+  runtime?: { removeImage?(ref: string): Promise<void> },
+): Promise<void> {
+  if (!runtime?.removeImage) return
+  const dir = projectBuildsDir(host, project)
+  if (!existsSync(dir)) return
+  for (const entry of readdirSync(dir)) {
+    if (entry.startsWith('.')) continue
+    try {
+      const ref = readFileSync(join(dir, entry, 'image-ref'), 'utf8').trim()
+      if (ref) await runtime.removeImage(ref).catch(() => undefined)
+    } catch {
+      // Not a container image build.
+    }
+  }
 }
 
 function compactTime(ms: number): string {
@@ -147,6 +166,7 @@ async function deleteNow(
     renameSync(repoPath(host, name), join(trash, 'repo.git'))
     moved = true
     if (existsSync(projectDataDir(host, name))) renameSync(projectDataDir(host, name), join(trash, 'data'))
+    await removeBuildImages(host, name, runtime)
     rmSync(projectBuildsDir(host, name), { recursive: true, force: true })
     rmSync(join(host.dataDir, 'workspaces', name), { recursive: true, force: true })
     host.db.prepare('DELETE FROM projects WHERE id = ?').run(project.id)

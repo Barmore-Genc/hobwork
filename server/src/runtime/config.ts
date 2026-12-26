@@ -57,7 +57,7 @@ export type AppLinks = { include?: string[]; exclude: string[] }
 export type BrowserConfig = { sites: string[] }
 
 export type ProjectConfig = {
-  // Where the hob runs and builds. Only "vm" is wired up so far.
+  // Where the hob runs and builds: vm (Gondolin VM), container (rootless Podman) or wasm.
   runtime: RuntimeName
   // How the host talks to the entrypoint. Defaults from handler entries/entrypoint.
   mode: AppMode

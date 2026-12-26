@@ -1,4 +1,4 @@
-import { lstatSync } from 'node:fs'
+import { lstatSync, mkdirSync } from 'node:fs'
 import { resolve, sep } from 'node:path'
 import { allHandlers, entrypointArgv } from './config.ts'
 import {
@@ -17,6 +17,7 @@ import { RuntimeUnavailable, type RuntimeBackend, type RuntimeHandle, type Runti
 // read-only. The runner comes from the host rather than the image because it
 // speaks the host's protocol.
 const APP_DIR = '/app'
+const DATA_DIR = '/data'
 const RUNNER_DIR_GUEST = '/opt/hobwork/runner'
 const HOST_RUNNER_DIR = resolve(import.meta.dirname, '../../../packages/sdk/src/runner')
 
@@ -24,7 +25,7 @@ function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
-function resolveInside(buildDir: string, path: string): string | undefined {
+export function resolveInside(buildDir: string, path: string): string | undefined {
   const root = resolve(buildDir)
   const full = resolve(buildDir, path)
   return full === root || full.startsWith(`${root}${sep}`) ? full : undefined
@@ -32,14 +33,14 @@ function resolveInside(buildDir: string, path: string): string | undefined {
 
 // Candidate paths inside the build. Repo-relative paths under dist/ map to the
 // build root because the stored build is the contents of dist/.
-function buildCandidates(buildDir: string, path: string): string[] {
+export function buildCandidates(buildDir: string, path: string): string[] {
   const clean = path.replace(/^\.\//, '')
   const candidates = clean.startsWith('dist/') ? [clean, clean.slice('dist/'.length)] : [clean]
   return candidates.filter((candidate) => resolveInside(buildDir, candidate) !== undefined)
 }
 
 // Path relative to the build that must exist and be executable in the guest.
-function requireExecutable(buildDir: string, path: string, original: string): string {
+export function requireExecutable(buildDir: string, path: string, original: string): string {
   if (resolveInside(buildDir, path.replace(/^\.\//, '')) === undefined) {
     throw new Error(`entrypoint "${original}" is outside the build`)
   }
@@ -61,13 +62,13 @@ function requireExecutable(buildDir: string, path: string, original: string): st
   if (!stat.isFile()) throw new Error(`entrypoint "${original}" is not a regular file in the build`)
   if ((stat.mode & 0o111) === 0) {
     throw new Error(
-      `entrypoint "${original}" is not executable. Mark it executable in the build (committed execute bits, or create it with an execute mode; VM builds do not keep a later chmod) or use an argv entrypoint such as ["node", "${found}"]`,
+      `entrypoint "${original}" is not executable. Mark it executable in the build (committed execute bits, or create it with an execute mode; builds do not keep a later chmod) or use an argv entrypoint such as ["node", "${found}"]`,
     )
   }
   return `./${found}`
 }
 
-function rewriteBuildArg(buildDir: string, arg: string): string {
+export function rewriteBuildArg(buildDir: string, arg: string): string {
   if (!arg.startsWith('dist/')) return arg
   const stripped = arg.slice('dist/'.length)
   if (resolveInside(buildDir, stripped) === undefined) return arg
@@ -95,7 +96,7 @@ function startCommand(spec: RuntimeStartSpec): string {
   throw new Error('app mode needs an entrypoint: set "entrypoint" in hobwork.json or add a detectable language manifest')
 }
 
-function lstatExists(buildDir: string, path: string): boolean {
+export function lstatExists(buildDir: string, path: string): boolean {
   const full = resolveInside(buildDir, path)
   if (full === undefined) return false
   try {
@@ -126,6 +127,10 @@ export function createVmRuntimeBackend(options: VmRuntimeBackendOptions): Runtim
         [APP_DIR]: { hostPath: spec.buildDir, readonly: true },
       }
       if (handler) mounts[RUNNER_DIR_GUEST] = { hostPath: HOST_RUNNER_DIR, readonly: true }
+      if (spec.dataDir) {
+        mkdirSync(spec.dataDir, { recursive: true, mode: 0o700 })
+        mounts[DATA_DIR] = { hostPath: spec.dataDir, readonly: false }
+      }
       const sandbox = await createSandbox({
         image,
         budget: { kind: spec.branch === undefined ? 'runtime' : 'preview', project: spec.project },
@@ -154,6 +159,7 @@ export function createVmRuntimeBackend(options: VmRuntimeBackendOptions): Runtim
         )
         const env: Record<string, string> = {
           HOBWORK_APP_DIR: APP_DIR,
+          ...(spec.dataDir ? { HOBWORK_DATA_DIR: DATA_DIR } : {}),
           [HOBWORK_PORT_ENV]: String(port),
           HOBWORK_SECRETS: JSON.stringify(Object.keys(spec.secrets)),
           ...(handler

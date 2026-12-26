@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, utimesSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createDelivery } from '../delivery.ts'
@@ -110,9 +110,12 @@ test('a deploy removes old builds, and a restore of a version without its build 
   expect(await answer()).toBe(1)
 })
 
-test('builds of projects that no longer exist are removed', async () => {
+test('builds of projects that no longer exist are removed along with their images', async () => {
   mkdirSync(join(host.dataDir, 'builds', 'gone', 'abc'), { recursive: true })
+  writeFileSync(join(host.dataDir, 'builds', 'gone', 'abc', 'image-ref'), 'localhost/hobwork-gone-abc:latest\n')
   mkdirSync(join(host.dataDir, 'builds', 'filament', 'abc'), { recursive: true })
-  expect(removeOrphanBuilds(host)).toEqual(['gone'])
+  const removedImages: string[] = []
+  expect(await removeOrphanBuilds(host, { removeImage: (ref) => { removedImages.push(ref) } })).toEqual(['gone'])
+  expect(removedImages).toEqual(['localhost/hobwork-gone-abc:latest'])
   expect(existsSync(join(host.dataDir, 'builds', 'filament', 'abc'))).toBe(true)
 })

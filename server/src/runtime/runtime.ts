@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Caller, Person, PersonCronPayload } from '../../../packages/sdk/src/people.ts'
 import type {
@@ -123,6 +124,8 @@ export type RuntimeOptions = {
   autoRevert?: AutoRevertPolicy
   // Which builds to keep when old ones are removed after a deploy.
   buildRetention?: Pick<BuildCleanupOptions, 'keepVersions' | 'minAgeMs'>
+  // Removes a container image artifact when its stored build is cleaned up.
+  removeImage?: (ref: string) => Promise<void>
   invocationTimeoutMs?: number
   readyTimeoutMs?: number
   pendingTriggerGraceMs?: number
@@ -651,6 +654,21 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         config: deployed.config,
         commit: deployed.commit,
         buildDir: build,
+        ...(deployed.config.mode === 'app'
+          ? {
+              dataDir:
+                deployed.branch === undefined
+                  ? join(host.dataDir, 'projects', project, 'app-data')
+                  : join(
+                      host.dataDir,
+                      'projects',
+                      project,
+                      'app-data',
+                      'previews',
+                      encodeURIComponent(deployed.branch),
+                    ),
+            }
+          : {}),
         ...(entrypoint !== undefined ? { entrypoint } : {}),
         port: deployed.config.port ?? (deployed.config.mode === 'handler' ? RUNNER_PORT : DEFAULT_APP_PORT),
         ...(token === undefined ? {} : { token }),
@@ -1153,7 +1171,11 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
 
   async function removeOldBuilds(project: string): Promise<void> {
     try {
-      await cleanupBuilds(host, project, { ...options.buildRetention, inUse: inUseCommits(project) })
+      await cleanupBuilds(host, project, {
+        ...options.buildRetention,
+        inUse: inUseCommits(project),
+        ...(options.removeImage ? { removeImage: options.removeImage } : {}),
+      })
     } catch (err) {
       console.error(`Removing old builds of ${project} failed`, err)
     }
@@ -1278,6 +1300,9 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     },
     get canRun(): boolean {
       return Object.keys(options.runtimeBackends ?? {}).length > 0 || Boolean(options.createSandbox && options.image)
+    },
+    async removeImage(ref: string): Promise<void> {
+      await options.removeImage?.(ref)
     },
     async start(): Promise<void> {
       failInterruptedInvocations(host)

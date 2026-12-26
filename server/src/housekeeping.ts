@@ -12,7 +12,7 @@ import { expireUploads } from './runtime/uploads.ts'
 const DAY_MS = 24 * 60 * 60 * 1000
 
 type HousekeepingDeps = {
-  runtime?: Pick<Runtime, 'removeOldBuilds'>
+  runtime?: Pick<Runtime, 'removeOldBuilds' | 'removeImage'>
   branches?: Omit<BranchDeletionDeps, 'host'>
 }
 
@@ -26,7 +26,11 @@ export async function runHousekeeping(host: Host, deps: HousekeepingDeps = {}, n
   if (branches) {
     for (const branch of await removeMergedBranches({ host, ...branches }, now)) console.log(`Removed the merged branch ${branch}`)
   }
-  for (const project of removeOrphanBuilds(host)) console.log(`Removed the builds of ${project}, which no longer exists`)
+  const orphans = await removeOrphanBuilds(
+    host,
+    runtime ? { removeImage: (ref) => runtime.removeImage(ref) } : {},
+  )
+  for (const project of orphans) console.log(`Removed the builds of ${project}, which no longer exists`)
   for (const { name } of listProjects(host)) await runtime?.removeOldBuilds(name)
   pruneAiRequests(host.db, now)
   pruneShareLinks(host.db, now)

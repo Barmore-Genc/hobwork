@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readFileSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { git } from '../git.ts'
 import { repoPath, type Host } from '../host.ts'
@@ -19,6 +19,8 @@ export type BuildCleanupOptions = {
   keepVersions?: number
   minAgeMs?: number
   now?: number
+  // Removes the Podman image a container-image build stored, if any.
+  removeImage?: (ref: string) => Promise<void> | void
 }
 
 // One git call for all commits, since this runs after every deploy.
@@ -56,6 +58,12 @@ export async function cleanupBuilds(host: Host, project: string, options: BuildC
       continue
     }
     if (now - modified < minAgeMs) continue
+    try {
+      const ref = readFileSync(join(path, 'image-ref'), 'utf8').trim()
+      if (ref) await options.removeImage?.(ref)
+    } catch {
+      // Not a container image build, or already cleaned up.
+    }
     rmSync(path, { recursive: true, force: true })
     removed.push(entry)
   }
@@ -64,13 +72,30 @@ export async function cleanupBuilds(host: Host, project: string, options: BuildC
 
 // Builds of projects that no longer exist, e.g. left by a deletion that was
 // interrupted.
-export function removeOrphanBuilds(host: Host): string[] {
+export async function removeOrphanBuilds(
+  host: Host,
+  options: { removeImage?: (ref: string) => Promise<void> | void } = {},
+): Promise<string[]> {
   const dir = join(host.dataDir, 'builds')
   if (!existsSync(dir)) return []
   const removed: string[] = []
   for (const project of readdirSync(dir)) {
     if (getProject(host, project)) continue
-    rmSync(join(dir, project), { recursive: true, force: true })
+    const builds = join(dir, project)
+    try {
+      for (const entry of readdirSync(builds)) {
+        if (entry.startsWith('.')) continue
+        try {
+          const ref = readFileSync(join(builds, entry, 'image-ref'), 'utf8').trim()
+          if (ref) await options.removeImage?.(ref)
+        } catch {
+          // Not a container image build.
+        }
+      }
+    } catch {
+      // The directory vanished or is not readable; removal below still cleans it.
+    }
+    rmSync(builds, { recursive: true, force: true })
     removed.push(project)
   }
   return removed

@@ -14,6 +14,8 @@ export type RuntimeStartSpec = {
   commit: string
   // The build's dist/ directory on the host (read-only /app in the VM).
   buildDir: string
+  // Persistent per-hob app data directory, mounted writable at /data in app mode.
+  dataDir?: string
   // Resolved entrypoint. Undefined in handler mode means the built-in runner
   // adapter; app mode always resolves one before calling a backend.
   entrypoint?: Entrypoint

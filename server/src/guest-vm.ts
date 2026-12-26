@@ -191,7 +191,7 @@ export async function hobworkEgress(hobworkJson: string | undefined): Promise<st
   return Array.isArray(egress) ? egress.filter((host): host is string => typeof host === 'string') : []
 }
 
-// What the hob asks for, capped at the defaults. Invalid files ask for nothing.
+// What the hob asks for, clamped to the resource limits. Invalid files ask for nothing.
 async function hobworkResources(hobworkJson: string | undefined, kind: ResourceKind) {
   const config = await readJson(hobworkJson, parseHobworkJson)
   const requested = (config as { resources?: ResourceRequest } | undefined)?.resources

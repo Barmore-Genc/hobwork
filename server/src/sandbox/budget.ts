@@ -23,8 +23,19 @@ export function defaultResources(quota: CpuQuota = cpuQuota()): Record<ResourceK
   }
 }
 
-// A hob can ask for less than the default and never for more. A fraction is
-// only allowed where the host can hold the VM to it.
+// What hobwork.json may ask for. The defaults sit inside these limits, and the
+// host VM budget still decides whether a request fits.
+export const resourceLimits = {
+  memoryMb: { min: 64, max: 8192 },
+  cpus: { min: 0.1, max: 8 },
+} as const
+
+function clamp(value: number, limit: { min: number; max: number }): number {
+  return Math.min(limit.max, Math.max(limit.min, value))
+}
+
+// A hob can ask for less or more than the defaults, within the limits. A
+// fraction is only allowed where the host can hold the VM to it.
 export function resolveResources(
   kind: ResourceKind,
   requested: ResourceRequest | undefined,
@@ -32,8 +43,8 @@ export function resolveResources(
 ): Resources {
   const ask = requested?.[kind]
   const resources = {
-    memoryMb: Math.min(defaults.memoryMb, ask?.memoryMb ?? defaults.memoryMb),
-    cpus: Math.min(defaults.cpus, ask?.cpus ?? defaults.cpus),
+    memoryMb: clamp(ask?.memoryMb ?? defaults.memoryMb, resourceLimits.memoryMb),
+    cpus: clamp(ask?.cpus ?? defaults.cpus, resourceLimits.cpus),
   }
   const problem = cpuShareProblem(resources.cpus)
   if (problem) throw new Error(`resources.${kind}.cpus: ${problem}`)

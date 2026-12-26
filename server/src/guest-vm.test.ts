@@ -149,12 +149,12 @@ test('workspace VMs mount the checkout with node_modules on the VM disk', async 
   expect(sandbox?.stopped).toBe(true)
 })
 
-test('workspace VMs get the resources hobwork.json asks for, up to the defaults', async () => {
+test('workspace VMs get the resources hobwork.json asks for, within the resource limits', async () => {
   committed['hobwork.json'] = '{ "resources": { "workspace": { "memoryMb": 1024, "cpus": 16 } } }'
   await workspaceVmBackend(vmOptions())(workspace())
   expect(sandboxes[0]?.options).toMatchObject({
     memory: '1G',
-    cpus: 2,
+    cpus: 8,
     budget: { kind: 'workspace', project: 'filament', branch: 'spools' },
   })
 })

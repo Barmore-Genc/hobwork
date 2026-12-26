@@ -5,10 +5,12 @@ import type { OomVictim } from './oom.ts'
 import type { Sandbox } from './sandbox.ts'
 import { createVmScheduler } from './scheduler.ts'
 
-test('a hob can ask for less than the defaults, never more', () => {
+test('a hob can ask for less or more than the defaults, up to the resource limits', () => {
   expect(resolveResources('workspace', undefined)).toEqual(defaultResources().workspace)
   expect(resolveResources('workspace', { workspace: { memoryMb: 1024 } })).toEqual({ memoryMb: 1024, cpus: 2 })
-  expect(resolveResources('runtime', { runtime: { memoryMb: 8192, cpus: 16 } })).toEqual(defaultResources().runtime)
+  expect(resolveResources('runtime', { runtime: { memoryMb: 1024, cpus: 1 } })).toEqual({ memoryMb: 1024, cpus: 1 })
+  expect(resolveResources('runtime', { runtime: { memoryMb: 16384, cpus: 16 } })).toEqual({ memoryMb: 8192, cpus: 8 })
+  expect(resolveResources('runtime', { runtime: { memoryMb: 16, cpus: 16 } })).toEqual({ memoryMb: 64, cpus: 8 })
   expect(resolveResources('runtime', { workspace: { cpus: 1 } })).toEqual(defaultResources().runtime)
 })
 

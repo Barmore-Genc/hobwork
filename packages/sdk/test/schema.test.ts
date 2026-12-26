@@ -23,6 +23,14 @@ test('accepts hob names in crossAppRequests', () => {
   expect(validate({ crossAppRequests: ['filament', 'add-spools'] }), JSON.stringify(validate.errors)).toBe(true)
 })
 
+test('accepts resources within the schema limits', () => {
+  expect(validate({ resources: { runtime: { memoryMb: 64, cpus: 0.1 }, workspace: { memoryMb: 8192, cpus: 8 } } })).toBe(true)
+  expect(validate({ resources: { runtime: { memoryMb: 32 } } })).toBe(false)
+  expect(validate({ resources: { runtime: { memoryMb: 16384 } } })).toBe(false)
+  expect(validate({ resources: { runtime: { cpus: 0.05 } } })).toBe(false)
+  expect(validate({ resources: { runtime: { cpus: 16 } } })).toBe(false)
+})
+
 test('accepts static mounts', () => {
   const config = { static: { '/photos': { dir: 'photos' }, '/files/shared': { dir: 'uploads/shared', public: true } } }
   expect(validate(config), JSON.stringify(validate.errors)).toBe(true)

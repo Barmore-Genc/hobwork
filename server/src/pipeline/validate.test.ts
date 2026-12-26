@@ -3,6 +3,7 @@ import { resolve } from 'node:path'
 import { expect, test } from 'vitest'
 import { checkViteConfig, validateHobworkJson, VITE_CONFIG } from './validate.ts'
 import { cpuQuota } from '../sandbox/cpu-quota.ts'
+import { resourceLimits } from '../sandbox/budget.ts'
 
 const OLD_VITE_CONFIG = "const config = JSON.parse(readFileSync('hobwork.json', 'utf8')) as HobworkJson\n"
 const JSONC = '{\n  // Greets.\n  "routes": { "GET /greeting": { "handler": "src/greeting-route.ts" }, },\n}\n'
@@ -27,25 +28,40 @@ test('checks that cron time zones exist', () => {
 
 test('validates resources', () => {
   expect(validateHobworkJson('{ "resources": { "runtime": { "memoryMb": 256, "cpus": 1 }, "workspace": {} } }')).toEqual([])
-  expect(validateHobworkJson('{ "resources": { "runtime": { "cpus": 0.1 } } }')).toEqual([
-    '/resources/runtime/cpus: must be >= 0.25',
+  expect(validateHobworkJson('{ "resources": { "runtime": { "memoryMb": 64, "cpus": 8 } } }')).toEqual([])
+  expect(validateHobworkJson('{ "resources": { "runtime": { "cpus": 0.05 } } }')).toEqual([
+    '/resources/runtime/cpus: must be >= 0.1',
+  ])
+  expect(validateHobworkJson('{ "resources": { "runtime": { "cpus": 16 } } }')).toEqual([
+    '/resources/runtime/cpus: must be <= 8',
   ])
   expect(validateHobworkJson('{ "resources": { "runtime": { "memoryMb": 12 } } }')).toEqual([
-    '/resources/runtime/memoryMb: must be >= 128',
+    '/resources/runtime/memoryMb: must be >= 64',
+  ])
+  expect(validateHobworkJson('{ "resources": { "runtime": { "memoryMb": 16384 } } }')).toEqual([
+    '/resources/runtime/memoryMb: must be <= 8192',
   ])
   expect(validateHobworkJson('{ "resources": { "build": {} } }')).toEqual([
     '/resources: must NOT have additional properties ("build")',
   ])
 })
 
+test('the schema resource limits match the host limits', () => {
+  const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../packages/sdk/hobwork.schema.json'), 'utf8'))
+  expect(schema.definitions.vmResources.properties).toEqual({
+    memoryMb: { type: 'integer', minimum: resourceLimits.memoryMb.min, maximum: resourceLimits.memoryMb.max },
+    cpus: { type: 'number', minimum: resourceLimits.cpus.min, maximum: resourceLimits.cpus.max },
+  })
+})
+
 test('a share of a core is only valid where the host can hold a VM to one', () => {
   const quota = cpuQuota()
-  const json = '{ "resources": { "runtime": { "cpus": 0.25 } } }'
+  const json = '{ "resources": { "runtime": { "cpus": 0.1 } } }'
   if (quota.mode === 'cgroup') {
     expect(validateHobworkJson(json)).toEqual([])
   } else {
     expect(validateHobworkJson(json)).toEqual([
-      `/resources/runtime/cpus: this host cannot cap a VM at 0.25 vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`,
+      `/resources/runtime/cpus: this host cannot cap a VM at 0.1 vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`,
     ])
   }
 })

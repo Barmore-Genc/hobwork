@@ -64,13 +64,13 @@ export type McpContext = {
 
 export const INSTRUCTIONS = `Hobwork runs a household's automations: scripts, scheduled jobs, HTTP routes, webhooks and small dashboards. A hob is a project: a git repository with handlers, a DB and an optional UI. The main branch is the deployed version and changes only by merging another branch.
 
-Before changing a hob, read its AGENTS.md (read_file on main or on your branch, or cat AGENTS.md in the workspace). It explains the layout, the SDK and the workflow.
+Before changing a hob, read its AGENTS.md (read_file on main or on your branch, or cat AGENTS.md in the workspace). It explains the repo layout and workflow and points to the current host docs. Older hobs may still have stale platform notes copied into their AGENTS.md; the mounted host docs win.
 
-Every branch has a workspace VM with its checkout at /workspace, Node, pnpm, python3, the platform packages and the hobwork CLI. Do the work there:
-- bash runs a shell command in the workspace VM. It is the same checkout as SSH and the file tools, so use it to create and edit files, search, run scripts, install packages and run the checks (pnpm typecheck, pnpm lint, pnpm test). Each call is a fresh shell, cwd picks the working directory and timeout_seconds defaults to 120.
+Every branch has a workspace VM with its checkout at /workspace, Node, pnpm, python3 (with pip), git, Go, Rust, the platform packages and the hobwork CLI. Do the work there:
+- bash runs a shell command in the workspace VM. It is the same checkout as SSH and the file tools, so use it to create and edit files, search, run scripts, install packages and run the checks (pnpm typecheck, pnpm lint, pnpm test). For container/Wasm hobs, use hobwork build and hobwork test for the canonical builder (see the docs). Each call is a fresh shell, cwd picks the working directory and timeout_seconds defaults to 120.
 - If you can run commands on your own machine, add an SSH public key with add_ssh_key and connect with the command it returns (ssh -p <port> <hob>/<branch>@<host>) for a persistent shell in the same VM.
-- Inside the workspace, hobwork status, diff, commit "<message>", merge "<summary>", logs [-f], invocations, sql "<statement>", ha state|states and docs work over both bash and SSH. The workspace has no .git directory, so commit with hobwork commit or the commit tool.
-- Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, and offline through the hobwork CLI: hobwork docs list, hobwork docs search "<query>" and hobwork docs retrieve <id>. Check them before choosing a runtime, app/handler mode, entrypoint or build scripts, or when Hobwork's rules seem unclear; do not rely on docs copied into an old repo.
+- Inside the workspace, hobwork status, diff, commit "<message>", merge "<summary>", build, test, logs [-f], invocations, sql "<statement>", ha state|states and docs work over both bash and SSH. The workspace has no .git directory, so commit with hobwork commit or the commit tool.
+- Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, with the agent skill at /opt/hobwork/docs/SKILL.md and offline through the hobwork CLI: hobwork docs list [category], categories, search "<query>", retrieve <id[,id]>, skill and version. Search then retrieve the relevant guide before choosing or switching runtime (vm, container, wasm), app/handler mode, entrypoint/port/health/scripts, language manifests, builds, rootless Podman/Containerfile, Wasm components, secrets/egress, DB/files/migrations/app data, UI/CSP/native features, or when Hobwork's rules or errors seem unclear. They supersede stale platform docs copied into an old repo.
 - read_file, write_file, edit_file, delete_file, list_files and search act on the same workspace files, including uncommitted changes, and are there for clients without a shell or for a quick small edit. Prefer the workspace shell for multi-file work and for iterating with the checks.
 
 Workflow: create a branch, make the change in its workspace, run the checks there, then commit. File changes stay in the branch workspace until you commit. When the change is done, merge the branch with a summary: this runs the pipeline and deploys the change as a new version, or returns the failing step's output.
@@ -245,7 +245,7 @@ export function createMcpServer({
     'create_hob',
     {
       description:
-        'Create a hob from the Hobwork template (AGENTS.md, hobwork.json, an example route, cron and test). Then create a branch and read AGENTS.md before changing anything.',
+        'Create a hob from the Hobwork template (AGENTS.md, hobwork.json with the runtime/mode selector, an example route, cron and test). Then create a branch and read AGENTS.md; current host docs are at /opt/hobwork/docs (hobwork docs).',
       inputSchema: {
         name: z.string().describe('Hob name in kebab-case, e.g. "sleep-alarms"'),
       },
@@ -363,7 +363,7 @@ export function createMcpServer({
     'read_file',
     {
       description:
-        'Read a text file on a branch, including uncommitted changes in its workspace (read-only credentials see committed files only). Returns the exact file content, suitable for edit_file. Current host guides are in /opt/hobwork/docs in the workspace (or hobwork docs), not in the hob repository.',
+        'Read a text file on a branch, including uncommitted changes in its workspace (read-only credentials see committed files only). Returns the exact file content, suitable for edit_file. Current host guides are in /opt/hobwork/docs in the workspace (skill: /opt/hobwork/docs/SKILL.md; CLI: hobwork docs list|categories|search|retrieve|skill|version), not in the hob repository; old repo notes may be stale.',
       inputSchema: {
         hob,
         branch,
@@ -486,7 +486,7 @@ export function createMcpServer({
     'bash',
     {
       description:
-        'Run a shell command in the branch workspace VM, with the branch checkout at /workspace as the working tree. This is the same VM and checkout as SSH and the file tools. Use it for shell work of any kind: creating and editing files, searching, running scripts, pnpm install, pnpm typecheck, pnpm lint, pnpm test, and the hobwork CLI (hobwork status, diff, commit, merge, logs, invocations, sql, ha, docs). Current host guides are at /opt/hobwork/docs in the VM; hobwork docs list|search|retrieve reads them offline. Each call is a fresh shell: cwd picks the working directory, timeout_seconds defaults to 120 and maxes at 600, and steps in a sequence go in one command with &&. The VM starts on first use. Returns the exit code, stdout and stderr (long output is cut in the middle). For a persistent shell, add an SSH key with add_ssh_key.',
+        'Run a shell command in the branch workspace VM, with the branch checkout at /workspace as the working tree. This is the same VM and checkout as SSH and the file tools. Use it for shell work of any kind: creating and editing files, searching, running scripts, pnpm install, pnpm typecheck, pnpm lint, pnpm test, and the hobwork CLI (hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha, docs). Current host guides are at /opt/hobwork/docs in the VM (skill: /opt/hobwork/docs/SKILL.md); hobwork docs list|categories|search|retrieve|skill|version reads them offline. Each call is a fresh shell: cwd picks the working directory, timeout_seconds defaults to 120 and maxes at 600, and steps in a sequence go in one command with &&. The VM starts on first use. Returns the exit code, stdout and stderr (long output is cut in the middle). For a persistent shell, add an SSH key with add_ssh_key.',
       inputSchema: {
         hob,
         branch: writableBranch,

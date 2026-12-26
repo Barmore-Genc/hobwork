@@ -150,7 +150,17 @@ test('lists tools and sends instructions pointing at AGENTS.md', async () => {
       'write_file',
     ].sort(),
   )
-  expect(client.getInstructions()).toContain('AGENTS.md')
+  const instructions = client.getInstructions()
+  expect(instructions).toContain('AGENTS.md')
+  expect(instructions).toContain('/opt/hobwork/docs/SKILL.md')
+  expect(instructions).toContain('hobwork docs')
+  expect(instructions).toContain('hobwork build')
+  expect(instructions).toContain('supersede stale platform docs')
+  expect(instructions).not.toMatch(/modern[- ]web[- ]guidance/i)
+  for (const tool of tools.filter((candidate) => ['bash', 'read_file', 'create_hob', 'merge'].includes(candidate.name))) {
+    expect(tool.description, tool.name).toContain('/opt/hobwork/docs')
+    expect(tool.description, tool.name).not.toMatch(/modern[- ]web[- ]guidance/i)
+  }
 })
 
 test('stars, tags and searches hobs', async () => {

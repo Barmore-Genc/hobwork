@@ -1,5 +1,7 @@
 {
   "icon": "🧩",
+  // Defaults: vm runtime, handler mode. Switch per version with "runtime": "container" | "wasm"
+  // or "mode": "app" for an ordinary HTTP server; see /opt/hobwork/docs/runtime.md and modes.md.
   "routes": {
     "GET /greeting": { "handler": "src/greeting-route.ts" }
   }

@@ -43,9 +43,10 @@ export type RuntimeHandle = {
   stop(): Promise<void>
 }
 
-// Seam for runtime backends: the VM backend starts Gondolin VMs, while container
-// and Wasm backends plug in here later. The host runtime owns readiness, logs,
-// invocations, proxying, drain/swap, previews and auto-revert on top.
+// Seam for runtime backends: the VM backend starts Gondolin VMs, container
+// uses rootless Podman pods, and Wasm runs the native sidecar. The host runtime
+// owns readiness, logs, invocations, proxying, drain/swap, previews and
+// auto-revert on top.
 export type RuntimeBackend = {
   readonly name: RuntimeName
   start(spec: RuntimeStartSpec): Promise<RuntimeHandle>

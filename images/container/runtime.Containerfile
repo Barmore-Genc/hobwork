@@ -31,6 +31,7 @@ RUN cd /opt/hobwork/platform \
   && mv /opt/hobwork/theme /opt/hobwork/platform/node_modules/@hobwork/theme \
   && ln -s /opt/hobwork/platform/node_modules /node_modules \
   && rm -rf /opt/hobwork/pnpm-store /root/.npm /root/.cache /root/.local /tmp/* \
-  && mkdir -p /app /data /run/hobwork/runner /tmp
+  && mkdir -p /app /data /run/hobwork/runner /tmp \
+  && printf '%s\n' 'export PATH=/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' > /etc/profile.d/hobwork-path.sh
 
 WORKDIR /app

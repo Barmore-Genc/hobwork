@@ -566,7 +566,7 @@ export const incomingHandler = {
   expect(readdirSync(tmpBase)).toEqual([])
 })
 
-test('holds a CPU-bound guest to its CPU share', async (context) => {
+test('lets a lone CPU-bound guest burst to a whole core until its fuel runs out', async (context) => {
   if (!sidecar) return context.skip()
   const files = projectFiles()
   files['hobwork.json'] = JSON.stringify({

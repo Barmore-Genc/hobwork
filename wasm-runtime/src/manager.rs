@@ -20,7 +20,7 @@ use tokio::task::{JoinHandle, JoinSet};
 use wasmtime::Engine;
 use wasmtime_wasi_http::io::TokioIo;
 
-use crate::limit::CpuLimiter;
+use crate::limit::{CpuPool, CpuShare};
 use crate::runtime::{
     Mode, Sidecar, SidecarConfig, constant_time_eq, new_engine, start_epoch_ticker,
 };
@@ -92,6 +92,7 @@ pub struct Manager {
     epoch_ms: u64,
     token: String,
     instances: Mutex<HashMap<String, Slot>>,
+    pool: Arc<CpuPool>,
     // Component compilation and instantiation share the engine's memory and
     // allocator scratch; serializing additions bounds that spike.
     create_lock: Mutex<()>,
@@ -112,6 +113,7 @@ impl Manager {
             epoch_ms,
             token,
             instances: Mutex::new(HashMap::new()),
+            pool: CpuPool::new(),
             create_lock: Mutex::new(()),
         })
     }
@@ -185,11 +187,11 @@ impl Manager {
             invoke_timeout_ms: req.invoke_timeout_ms,
             max_response_bytes: req.max_response_bytes,
         };
-        let limiter = CpuLimiter::new(req.cpus);
+        let share = CpuShare::register(&self.pool, req.cpus);
         let sidecar = match Sidecar::new_with_engine(
             self.engine.clone(),
             config,
-            limiter,
+            share,
             cancel.clone(),
             Some(Arc::from(req.id.as_str())),
         )

@@ -25,7 +25,7 @@ use wasmtime_wasi_http::{WasiHttpCtxView, WasiHttpView};
 
 use crate::bridge::BridgeHooks;
 use crate::capture::{CaptureStream, StreamKind};
-use crate::limit::CpuLimiter;
+use crate::limit::{CpuGuest, CpuPool, CpuShare};
 
 const CONFIG_HEADER: &str = "x-hobwork-config";
 
@@ -148,7 +148,7 @@ pub struct Sidecar {
     // handler or app mode alike, so its resource limits cover the whole hob.
     instance: Arc<tokio::sync::Mutex<Option<Instance>>>,
     config_header: Option<HeaderValue>,
-    limiter: Arc<CpuLimiter>,
+    share: CpuShare,
     cancel: Arc<AtomicBool>,
     output_id: Option<Arc<str>>,
 }
@@ -156,18 +156,19 @@ pub struct Sidecar {
 type GuestResponse = http::Response<HyperOutgoingBody>;
 type Outcome = Result<http::Response<Full<Bytes>>, (StatusCode, String)>;
 
-// Charges CPU share for the time guest execution spends in each poll. Host
-// awaits suspend the future and return Pending, so waiting on I/O is free.
+// Charges the guest's CPU share for the time guest execution spends in each
+// poll. Host awaits suspend the future and return Pending, so waiting on I/O
+// frees the guest's weight for the others.
 struct Metered<F> {
     inner: Pin<Box<F>>,
-    limiter: Arc<CpuLimiter>,
+    guest: CpuGuest,
 }
 
 impl<F> Metered<F> {
-    fn new(inner: F, limiter: Arc<CpuLimiter>) -> Self {
+    fn new(inner: F, guest: CpuGuest) -> Self {
         Self {
             inner: Box::pin(inner),
-            limiter,
+            guest,
         }
     }
 }
@@ -177,9 +178,9 @@ impl<F: Future> Future for Metered<F> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
-        this.limiter.begin_slice();
+        this.guest.begin_slice();
         let output = this.inner.as_mut().poll(cx);
-        this.limiter.end_slice();
+        this.guest.end_slice(output.is_pending());
         output
     }
 }
@@ -296,10 +297,12 @@ impl Sidecar {
         validate_config(&config)?;
         let engine = new_engine()?;
         start_epoch_ticker(&engine, config.epoch_ms)?;
+        let pool = CpuPool::new();
+        let share = CpuShare::register(&pool, 1.0);
         Self::new_with_engine(
             engine,
             config,
-            CpuLimiter::unlimited(),
+            share,
             Arc::new(AtomicBool::new(false)),
             None,
         )
@@ -309,7 +312,7 @@ impl Sidecar {
     pub async fn new_with_engine(
         engine: Engine,
         config: SidecarConfig,
-        limiter: Arc<CpuLimiter>,
+        share: CpuShare,
         cancel: Arc<AtomicBool>,
         output_id: Option<Arc<str>>,
     ) -> anyhow::Result<Self> {
@@ -339,7 +342,7 @@ impl Sidecar {
             config,
             instance: Arc::new(tokio::sync::Mutex::new(None)),
             config_header,
-            limiter,
+            share,
             cancel,
             output_id,
         };
@@ -400,7 +403,7 @@ impl Sidecar {
         let mut store = Store::new(&self.engine, state);
         store.limiter(|state| &mut state.limits);
         let _ = store.set_fuel(self.config.fuel_budget());
-        let limiter = self.limiter.clone();
+        let guest = self.share.guest();
         let cancel = self.cancel.clone();
         store.epoch_deadline_callback(move |hook| {
             if cancel.load(Ordering::Relaxed) {
@@ -410,12 +413,12 @@ impl Sidecar {
             if hook.data().deadline.is_some_and(|deadline| now >= deadline) {
                 return Ok(UpdateDeadline::Interrupt);
             }
-            if limiter.sample_over_budget() {
-                let limiter = limiter.clone();
+            if guest.sample_over_budget() {
+                let guest = guest.clone();
                 return Ok(UpdateDeadline::YieldCustom(
                     1,
                     Box::pin(async move {
-                        limiter.wait_until_available().await;
+                        guest.wait_for_tokens().await;
                     }),
                 ));
             }
@@ -493,11 +496,15 @@ impl Sidecar {
     }
 
     async fn handle_instance(&self, request: hyper::Request<Incoming>) -> Outcome {
-        self.limiter.wait_until_available().await;
         if self.cancel.load(Ordering::Relaxed) {
             return Err((StatusCode::SERVICE_UNAVAILABLE, "instance stopped".into()));
         }
         let mut guard = self.instance.lock().await;
+        let _demand = self.share.guest().guard();
+        self.share.guest().wait_for_tokens().await;
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err((StatusCode::SERVICE_UNAVAILABLE, "instance stopped".into()));
+        }
         let mut poison = false;
         let outcome: Outcome = async {
             if guard.is_none() {
@@ -536,7 +543,7 @@ impl Sidecar {
                     )
                 })?;
             let call = proxy.wasi_http_incoming_handler().call_handle(store, req, out);
-            let mut call = Metered::new(call, self.limiter.clone());
+            let mut call = Metered::new(call, self.share.guest());
 
             enum First {
                 Response(Result<GuestResponse, ErrorCode>),

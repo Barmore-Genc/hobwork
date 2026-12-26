@@ -136,6 +136,14 @@ test('holds every guest under one shared ceiling, weighted by its share', async 
   expect(io.dirs).not.toContain('/cg/guests/vm-42')
 })
 
+test('a ceiling of 0 leaves guests uncapped, still sharing by weight', async () => {
+  const io = fakeIo({ tree: [42] })
+  const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 0 }
+  await shareGuestCpu(guest, 'vm', 42, 0.5, io)
+  expect(io.read('/cg/guests/cpu.max')).toBe('max')
+  expect(io.read('/cg/guests/vm-42/cpu.weight')).toBe('50')
+})
+
 test('a guest it cannot move in full fails instead of running unweighted', async () => {
   const io = fakeIo({ tree: [42, 43], failWrite: (_path, value) => (value === '43' ? 'ESRCH: no such process' : undefined) })
   const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 4 }

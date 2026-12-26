@@ -38,7 +38,8 @@ test('guests share the host minus a core unless HOBWORK_GUEST_CPUS says otherwis
   expect(loadGuestCpus({}, 16)).toBe(15)
   expect(loadGuestCpus({}, 1)).toBe(1)
   expect(loadGuestCpus({ HOBWORK_GUEST_CPUS: '12' }, 16)).toBe(12)
-  expect(() => loadGuestCpus({ HOBWORK_GUEST_CPUS: '0' }, 16)).toThrow('HOBWORK_GUEST_CPUS')
+  expect(loadGuestCpus({ HOBWORK_GUEST_CPUS: '0' }, 16)).toBe(0)
+  expect(() => loadGuestCpus({ HOBWORK_GUEST_CPUS: '-1' }, 16)).toThrow('HOBWORK_GUEST_CPUS must be a non-negative integer, got "-1"')
   expect(() => loadGuestCpus({ HOBWORK_GUEST_CPUS: 'half' }, 16)).toThrow('HOBWORK_GUEST_CPUS')
 })
 

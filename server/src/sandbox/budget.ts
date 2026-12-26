@@ -76,11 +76,18 @@ const DEFAULT_WAIT_SECONDS = 60
 
 // The most CPU all guests together may use, as the ceiling one cgroup holds
 // them to. Inside it they share by weight, so one guest can use more than its
-// share while the others are idle.
+// share while the others are idle. 0 leaves out the ceiling, and guests still
+// share by weight.
 export function loadGuestCpus(env: NodeJS.ProcessEnv, cpuCount: number = cpus().length): number {
   return env.HOBWORK_GUEST_CPUS
-    ? positiveInteger('HOBWORK_GUEST_CPUS', env.HOBWORK_GUEST_CPUS)
+    ? nonNegativeInteger('HOBWORK_GUEST_CPUS', env.HOBWORK_GUEST_CPUS)
     : defaultGuestCpus(cpuCount)
+}
+
+function nonNegativeInteger(name: string, value: string): number {
+  const number = Number(value)
+  if (!Number.isInteger(number) || number < 0) throw new Error(`${name} must be a non-negative integer, got "${value}"`)
+  return number
 }
 
 function positiveInteger(name: string, value: string): number {

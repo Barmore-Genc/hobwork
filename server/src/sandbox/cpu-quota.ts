@@ -53,8 +53,8 @@ export function cpuQuota(): CpuQuota {
 
 let configuredMaxCpus: number | undefined
 
-// The most CPU all guests together may use. Set from HOBWORK_GUEST_CPUS before
-// any guest starts.
+// The most CPU all guests together may use, or 0 for no ceiling. Set from
+// HOBWORK_GUEST_CPUS before any guest starts.
 export function configureGuestCpu(maxCpus: number): void {
   configuredMaxCpus = maxCpus
 }
@@ -211,13 +211,14 @@ export type CpuShare = {
 }
 
 // Creates (or reopens) the cgroup all guests run under and writes the ceiling
-// they share to it. It holds no processes, so it can hand the cpu controller to
-// its children, which is where each guest's weight lives.
+// they share to it, if there is one. It holds no processes, so it can hand the
+// cpu controller to its children, which is where each guest's weight lives.
 export function openGuestSlice(quota: CpuQuota, maxCpus: number, io: CgroupIo = realIo): string {
   if (quota.mode !== 'cgroup') throw new Error(`this host cannot limit guest CPU, because ${quota.reason}`)
   const dir = join(quota.base, GUESTS)
   io.mkdir(dir)
-  io.write(join(dir, 'cpu.max'), `${Math.max(1000, Math.round(maxCpus * PERIOD_US))} ${PERIOD_US}`)
+  const max = maxCpus > 0 ? `${Math.max(1000, Math.round(maxCpus * PERIOD_US))} ${PERIOD_US}` : 'max'
+  io.write(join(dir, 'cpu.max'), max)
   io.write(join(dir, 'cgroup.subtree_control'), '+cpu')
   return dir
 }

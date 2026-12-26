@@ -46,7 +46,7 @@ describe.runIf(process.env.HOBWORK_VM_TESTS === '1' && quota.mode === 'cgroup')(
       expect(readFileSync(`/proc/${halfPid}/cgroup`, 'utf8')).toContain(`/guests/vm-${halfPid}`)
       expect(readFileSync(`${base}/vm-${halfPid}/cpu.weight`, 'utf8').trim()).toBe('50')
       expect(readFileSync(`${base}/vm-${wholePid}/cpu.weight`, 'utf8').trim()).toBe('200')
-      expect(readFileSync(`${base}/cpu.max`, 'utf8').trim()).toBe(`${guest.maxCpus * 100_000} 100000`)
+      expect(readFileSync(`${base}/cpu.max`, 'utf8').trim()).toBe(guest.maxCpus > 0 ? `${guest.maxCpus * 100_000} 100000` : 'max')
       expect(await exec(half, 'echo running')).toBe('running')
     }, 300_000)
   },

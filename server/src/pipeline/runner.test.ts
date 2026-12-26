@@ -356,7 +356,7 @@ test('fails a Wasm pipeline build with unsupported imports before saving the art
         async stop() {},
         async exec(command) {
           mkdirSync(join(options.dir, 'dist'), { recursive: true })
-          writeFileSync(join(options.dir, 'dist', 'handler.wasm'), testComponent({ imports: ['wasi:filesystem/types@0.2.12'] }))
+          writeFileSync(join(options.dir, 'dist', 'handler.wasm'), testComponent({ imports: ['local:custom/host@1.0.0'] }))
           return { exitCode: 0, stdout: `ran ${command}\n`, stderr: '' }
         },
       }
@@ -375,7 +375,7 @@ test('fails a Wasm pipeline build with unsupported imports before saving the art
   })
   expect(run.status).toBe('failed')
   expect(run.failedStep).toBe('build')
-  expect(run.steps.find((s) => s.name === 'build')?.output).toContain('unsupported interface "wasi:filesystem/types@0.2.12"')
+  expect(run.steps.find((s) => s.name === 'build')?.output).toContain('unsupported interface "local:custom/host@1.0.0"')
   expect(saved).toEqual([])
 })
 

@@ -38,6 +38,26 @@ const ALLOWED_IMPORT_PREFIXES: &[&str] = &[
     "wasi:cli/stderr@",
     "wasi:cli/environment@",
     "wasi:cli/exit@",
+    // Rust std and componentize-py runtime imports. The linker provides these
+    // WASI interfaces, but WasiCtxBuilder::new() grants no preopens,
+    // sockets/network or terminals.
+    "wasi:cli/terminal-input@",
+    "wasi:cli/terminal-output@",
+    "wasi:cli/terminal-stdin@",
+    "wasi:cli/terminal-stdout@",
+    "wasi:cli/terminal-stderr@",
+    "wasi:filesystem/types@",
+    "wasi:filesystem/preopens@",
+    "wasi:sockets/network@",
+    "wasi:sockets/instance-network@",
+    "wasi:sockets/udp@",
+    "wasi:sockets/udp-create-socket@",
+    "wasi:sockets/tcp@",
+    "wasi:sockets/tcp-create-socket@",
+    "wasi:sockets/ip-name-lookup@",
+    // Type-only interface emitted by componentize-py for its pre-initialized
+    // runtime wrapper; the sidecar never calls its init function.
+    "componentize-py:init/types",
     "wasi:http/types@",
     "wasi:http/outgoing-handler@",
 ];
@@ -154,7 +174,7 @@ fn validate_component_interfaces(imports: &[String], exports: &[String]) -> anyh
             .any(|prefix| lower.starts_with(prefix))
         {
             bail!(
-                "Wasm component imports unsupported interface \"{name}\". Allowed imports are WASI Clocks, Random, Stdio, io streams/poll, wasi:http/types and wasi:http/outgoing-handler; filesystem, sockets, terminal and custom host interfaces are rejected"
+                "Wasm component imports unsupported interface \"{name}\". Allowed imports are WASI Clocks, Random, Stdio, io streams/poll, wasi:http/types, wasi:http/outgoing-handler and the capability-less Wasm toolchain runtime interfaces; other custom host interfaces are rejected"
             );
         }
     }
@@ -761,11 +781,20 @@ mod tests {
         )
         .unwrap();
 
+        validate_component_interfaces(
+            &names(&[
+                "wasi:cli/terminal-input@0.2.12",
+                "wasi:filesystem/types@0.2.12",
+                "wasi:sockets/network@0.2.12",
+                "componentize-py:init/types",
+            ]),
+            &names(&["wasi:http/incoming-handler@0.2.12"]),
+        )
+        .unwrap();
+
         for bad in [
-            "wasi:filesystem/types@0.2.12",
-            "wasi:sockets/network@0.2.12",
-            "wasi:cli/terminal-input@0.2.12",
             "local:custom/host@1.0.0",
+            "wasi:threads/thread@0.2.12",
         ] {
             let err = validate_component_interfaces(
                 &names(&[bad]),

@@ -23,6 +23,25 @@ export const ALLOWED_WASM_IMPORT_PREFIXES = [
   'wasi:cli/stderr@',
   'wasi:cli/environment@',
   'wasi:cli/exit@',
+  // Rust std and componentize-py's runtime imports. The sidecar links these
+  // WASI interfaces but grants no preopens, sockets/network or terminals.
+  'wasi:cli/terminal-input@',
+  'wasi:cli/terminal-output@',
+  'wasi:cli/terminal-stdin@',
+  'wasi:cli/terminal-stdout@',
+  'wasi:cli/terminal-stderr@',
+  'wasi:filesystem/types@',
+  'wasi:filesystem/preopens@',
+  'wasi:sockets/network@',
+  'wasi:sockets/instance-network@',
+  'wasi:sockets/udp@',
+  'wasi:sockets/udp-create-socket@',
+  'wasi:sockets/tcp@',
+  'wasi:sockets/tcp-create-socket@',
+  'wasi:sockets/ip-name-lookup@',
+  // Type-only interface emitted by componentize-py for its pre-initialized
+  // runtime wrapper; the sidecar never calls its init function.
+  'componentize-py:init/types',
   'wasi:http/types@',
   'wasi:http/outgoing-handler@',
 ] as const
@@ -186,7 +205,7 @@ export function validateWasmComponent(bytes: Uint8Array, source = 'component'): 
     const lower = name.toLowerCase()
     if (!ALLOWED_WASM_IMPORT_PREFIXES.some((prefix) => lower.startsWith(prefix))) {
       throw new WasmComponentError(
-        `${source} imports unsupported interface "${name}". Wasm components may import WASI Clocks, Random, Stdio, io streams/poll, wasi:http/types and wasi:http/outgoing-handler; filesystem, sockets, terminal and custom host interfaces are rejected`,
+        `${source} imports unsupported interface "${name}". Wasm components may import WASI Clocks, Random, Stdio, io streams/poll, wasi:http/types, wasi:http/outgoing-handler and the capability-less Wasm toolchain runtime interfaces; other custom host interfaces are rejected`,
       )
     }
   }

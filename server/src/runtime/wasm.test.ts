@@ -413,7 +413,7 @@ test('auto-reverts a merged Wasm version whose component fails to start', async 
   const badTree = await treeOf(repoPath(host, 'filament'), badCommit)
   const badBuild = buildDir(host, 'filament', badTree)
   mkdirSync(badBuild, { recursive: true })
-  writeFileSync(join(badBuild, 'handler.wasm'), testComponent({ imports: ['wasi:filesystem/types@0.2.12'] }))
+  writeFileSync(join(badBuild, 'handler.wasm'), testComponent({ imports: ['local:custom/host@1.0.0'] }))
   const badVersion = recordVersionFor(badCommit)
   await expect(
     rt.deploy({ project: 'filament', version: badVersion, commit: badCommit, reason: 'merge' }),

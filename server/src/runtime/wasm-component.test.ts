@@ -86,12 +86,32 @@ test('validates a component that only imports allowed WASI interfaces and export
   })
 })
 
-test('rejects filesystem, sockets, terminal and custom host imports', () => {
-  for (const name of [
-    'wasi:filesystem/types@0.2.12',
-    'wasi:sockets/network@0.2.12',
+test('accepts Wasm toolchain runtime imports without granting capabilities', () => {
+  const imports = [
+    'wasi:cli/environment@0.2.12',
     'wasi:cli/terminal-input@0.2.12',
+    'wasi:cli/terminal-output@0.2.12',
+    'wasi:cli/terminal-stdin@0.2.12',
+    'wasi:cli/terminal-stdout@0.2.12',
+    'wasi:cli/terminal-stderr@0.2.12',
+    'wasi:filesystem/types@0.2.12',
+    'wasi:filesystem/preopens@0.2.12',
+    'wasi:sockets/network@0.2.12',
+    'wasi:sockets/instance-network@0.2.12',
+    'wasi:sockets/udp@0.2.12',
+    'wasi:sockets/udp-create-socket@0.2.12',
+    'wasi:sockets/tcp@0.2.12',
+    'wasi:sockets/tcp-create-socket@0.2.12',
+    'wasi:sockets/ip-name-lookup@0.2.12',
+    'componentize-py:init/types',
+  ]
+  expect(validateWasmComponent(component({ imports })).imports).toEqual([...imports].sort())
+})
+
+test('rejects custom host and threading imports', () => {
+  for (const name of [
     'local:custom/host@1.0.0',
+    'wasi:threads/thread@0.2.12',
   ]) {
     expect(() => validateWasmComponent(component({ imports: [name] }))).toThrow(WasmComponentError)
     expect(() => validateWasmComponent(component({ imports: [name] }))).toThrow(/unsupported interface/)

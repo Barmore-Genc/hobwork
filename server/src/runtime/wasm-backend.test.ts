@@ -94,8 +94,8 @@ test('rejects a build without a valid component before spawning a sidecar', asyn
   await expect(backend.start(spec(dir))).rejects.toThrow(/no \.wasm component in dist/)
   await expect(backend.start(spec(dir))).rejects.toBeInstanceOf(WasmComponentError)
 
-  writeFileSync(join(dir, 'handler.wasm'), testComponent({ imports: ['wasi:sockets/network@0.2.12'] }))
-  await expect(backend.start(spec(dir))).rejects.toThrow(/unsupported interface "wasi:sockets\/network@0.2.12"/)
+  writeFileSync(join(dir, 'handler.wasm'), testComponent({ imports: ['local:custom/host@1.0.0'] }))
+  await expect(backend.start(spec(dir))).rejects.toThrow(/unsupported interface "local:custom\/host@1.0.0"/)
 })
 
 test('reports a sidecar that exits during component startup before it is ready', async (context) => {

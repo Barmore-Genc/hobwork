@@ -121,7 +121,7 @@ Backend specifics:
   - calls guest with serialized request; provides guest outgoing HTTP via host bridge over UDS so host policy/TLS/secret filling/`hobwork.internal` lives in Node;
   - enables component async, Clocks/Random/Stdio, no filesystem preopens/sockets/env except placeholders;
   - sets `StoreLimits` (maps `resources.runtime.memoryMb`), epoch/fuel CPU limits, no threads; host also kills process on timeout;
-  - precompiles/deserializes component. Handler mode uses a fresh store and component instance per request with a concurrency cap (default 8); app mode uses one persistent instance serialized behind a mutex, dropped after a trap or protocol error so the next request starts fresh. Log lines are attributed per invocation.
+  - precompiles/deserializes component. Both modes use one persistent instance serialized behind a mutex, dropped after a trap or protocol error so the next request starts fresh. Log lines are attributed per invocation.
 - Build:
   - rootless Podman builder container uses jco/componentize-js for TS/JS, or language toolchains for Rust (`Cargo.lock`, `wasm32-wasip2`), Go (`go.sum`, TinyGo `-target=wasip2`) and Python (`componentize-py`, requires `scripts.build`), and emits `dist/*.wasm`; Wasm builds never use the VM pipeline path;
   - template single `hobwork.json` runtime selector drives handler build target (no separate template);

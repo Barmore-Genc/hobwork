@@ -28,14 +28,14 @@ A missing/unexecutable sidecar fails deploy and invocation with an actionable `R
 ## Handler mode
 
 - Serves the same `GET /ready` + `POST /invoke` JSON protocol (version 1, bearer token) as the Node runner. Handler list, secret placeholders and protocol version reach the component through the `x-hobwork-config` header; real env/secrets never do.
-- **Fresh instance per request:** each handler request instantiates a fresh store and component instance from a precompiled `ProxyPre`; module state resets. A semaphore caps concurrent requests (default `--max-concurrency` 8).
+- **One persistent instance:** a single store and component instance serves every request behind a mutex, so requests run one at a time and module state persists across invocations. Epoch and fuel limits reset before each request; a trap or protocol error drops the instance so the next request starts fresh.
 - **TS/JS runner shim:** `hobworkViteConfig()` detects `runtime: "wasm"` and builds the UI plus a single handler bundle (`packages/sdk/src/runner/wasm-entry.ts`, `wasm-runner.ts`) with no Node built-ins, then `componentize-js` emits `dist/handler.wasm` (world `wasi:http/proxy@0.2.12`, no fetch-event/stdio). The shim uses Web-standard `Request`/`Response`/streams/`fetch`/timers/TextEncoder/base64 and reuses SDK clients over `http://hobwork.internal/v1/*` (DB, files, logs, fetch, secrets placeholders, HA, mail, browser, devices). No `node:*`, `Buffer`, `process`, `fs`, `path`, `async_hooks`, etc.
 - Output: sidecar line-buffers guest stdout/stderr per store into runtime logs; JS `console.*` and `ctx.log` go through internal log batches keyed by invocation ID so concurrent invocations stay attributed.
 
 ## App mode
 
 - The component serves ordinary HTTP through the sidecar; the host proxies the hob's app origin with the same session/CSP/health/preview lifecycle as other runtimes.
-- **One persistent instance** per sidecar behind a mutex; requests are serialized. Epoch/fuel limits reset each request; after a trap or protocol error the instance is dropped so the next request starts fresh. No filesystem, no `/data`.
+- Uses the same single persistent instance and serialization as handler mode. No filesystem, no `/data`.
 
 ## Network and secrets
 
@@ -44,9 +44,9 @@ A missing/unexecutable sidecar fails deploy and invocation with an actionable `R
 
 ## Limits and lifecycle
 
-- `StoreLimits` from `resources.runtime.memoryMb` (host runtime default 384 MB): linear memory size, table/memory/instance limits and trap-on-grow-failure. Standalone sidecar defaults are 256 MB memory, 30 s CPU, 5 min invoke timeout, 64 MB max response body and concurrency 8; the host passes `memoryMb`, `max-concurrency` 8, `cpu-ms` 30 s and `invoke-timeout-ms` 5 min, and leaves epoch at 10 ms, max response at 64 MB and fuel at its default (`cpu_ms * 1_000_000`, so fuel is always active). Fuel and epoch ticks interrupt CPU-bound guests; the host invocation timeout retires the instance and stops the sidecar (SIGTERM then SIGKILL after 2 s). Startup prechecks component instantiation before `/ready`, so startup traps fail deploy and auto-revert.
+- `StoreLimits` from `resources.runtime.memoryMb` (host runtime default 384 MB, allowed 64-8192 MB): linear memory size, table/memory/instance limits and trap-on-grow-failure. On hosts with cgroup v2 the sidecar process is also held to `resources.runtime.memoryMb` and `cpus` (`capProcess`). Standalone sidecar defaults are 256 MB memory, 30 s CPU, 5 min invoke timeout, 64 MB max response body and 10 ms epoch; the host passes `memoryMb`, `cpu-ms` 30 s and `invoke-timeout-ms` 5 min, and leaves epoch at 10 ms, max response at 64 MB and fuel at its default (`cpu_ms * 1_000_000`, so fuel is always active). Fuel and epoch ticks interrupt CPU-bound guests; the host invocation timeout retires the instance and stops the sidecar (SIGTERM then SIGKILL after 2 s). Startup prechecks component instantiation before `/ready`, so startup traps fail deploy and auto-revert. A TypeScript/JavaScript component (StarlingMonkey) compiles and instantiates at about 340-360 MB RSS and needs about 384 MB and 0.25 vCPU or more to start; at 0.2 vCPU or less it did not become ready within 120 s, and at 0.25 vCPU requests occasionally waited 70-85 ms behind the CPU quota, while 0.5 vCPU showed none.
 - Guest CPU/memory/timeout errors are returned as failed invocations; the sidecar stays up for later handler requests after per-request traps, and the host retires an instance whose invocation times out.
-- App-mode serialization means a slow guest holds the instance until it finishes or times out; handler mode is bounded by concurrency 8 per sidecar. Preview instances also use the host preview idle cap (15 minutes) and the 1-hour max lifetime.
+- Serialization means a slow guest holds the instance until it finishes or times out. Preview instances also use the host preview idle cap (15 minutes) and the 1-hour max lifetime.
 
 ## Languages, toolchains and caveats
 

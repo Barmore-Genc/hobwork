@@ -24,7 +24,7 @@ VM hobs run in Gondolin QEMU micro-VMs, built in fresh Gondolin pipeline VMs. Ex
 
 ## Resources, lifecycle and limits
 
-- Runtime/preview default: 384 MB memory and 0.5 vCPU (boots 1 vCPU and is capped at half a core with cgroup v2 on Linux; a host without cgroup v2 CPU quota requires whole vCPUs and defaults to 1). `resources.runtime` can ask for less; above defaults is capped. Workspace/pipeline default 1536 MB / 2 vCPUs. All VMs share the host VM budget.
+- Runtime/preview default: 384 MB memory and 0.5 vCPU (boots 1 vCPU and is capped at half a core with cgroup v2 on Linux; a host without cgroup v2 CPU quota requires whole vCPUs and defaults to 1). Workspace/pipeline default 1536 MB / 2 vCPUs. `resources.runtime`, `resources.workspace` and `resources.pipeline` can ask for less or more than the defaults, from 64 to 8192 MB and 0.1 to 8 vCPUs; the host VM budget still has to fit the request. All VMs share the host VM budget.
 - Idle timeout default 1h (`idleTimeout`), maximum lifetime 1h (retired and replaced), deploy swaps by starting new VM, waiting ready, draining old invocations, stopping old VM. Cold start roughly 0.5s macOS / 0.7s Linux host.
 - Invocations/requests time out after 5 minutes; handler response bodies are limited to 24 MB; stdout/stderr and logs are line-split/rate-limited. A crashed runtime is logged and the next request starts a fresh VM.
 - Preview VMs stop after branch `idleTimeout`, at most 15 minutes.

@@ -25,7 +25,7 @@ Container hobs run in rootless Podman pods on the host and build in rootless Pod
 
 ## App container security and mounts
 
-- Read-only root filesystem, tmpfs `/tmp` (64 MB), `--cap-drop=ALL`, `--security-opt=no-new-privileges`, default seccomp, `--pids-limit 256`, memory and CPU limits from `resources.runtime` and host budget. The guard reserves 128 MB / 0.25 vCPU in the same pod budget.
+- Read-only root filesystem, tmpfs `/tmp` (64 MB), `--cap-drop=ALL`, `--security-opt=no-new-privileges`, default seccomp, `--pids-limit 256`, memory and CPU limits from `resources.runtime` (default 384 MB / 0.5 vCPU, allowed from 64 to 8192 MB and 0.1 to 8 vCPUs) and host budget. The guard reserves 128 MB / 0.25 vCPU in the same pod budget. Small stock Node handler hobs start and serve in 64 MB (peak about 45-55 MB); larger app handlers peaked around 72 MB, so give those 80-96 MB. A 0.1 vCPU share still answers requests but queues behind the 100 ms CFS period; heavier handlers saw waits at 0.1-0.25 and none at 0.5.
 - Mounts: stored build read-only at `/app` (when no `Containerfile`), or the image tagged for the repo tree; CA cert/bundle; `/etc/resolv.conf`; in app mode persistent per-hob data writable at `/data` (`HOBWORK_DATA_DIR=/data`, stored under `projects/<hob>/app-data`, previews under its `previews/` directory); in handler mode the runner directory read-only and a token directory whose file the runner deletes. The host copies guard/runner code into a per-run temp directory and removes it on stop; it never mounts the Hobwork install.
 - Container processes are stopped and removed with `pod rm -f`; cleanup removes the per-run directory and release the budget lease.
 

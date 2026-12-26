@@ -6,7 +6,15 @@ category: builds
 
 # Builds and scripts
 
-The pipeline runs `validate`, `install`, `typecheck`, `lint`, `test`, `build` and the migration dry run. The candidate checkout runs in a fresh VM per pipeline run; `dist/` is copied to host build storage after the VM stops.
+The pipeline runs `validate`, `install`, `typecheck`, `lint`, `test`, `build` and the migration dry run. Build backends follow the hob's runtime:
+
+- `runtime: "vm"` (default): the candidate checkout runs in a fresh Gondolin pipeline VM per pipeline run; `dist/` is copied to host build storage after the VM stops.
+- `runtime: "container"` and `runtime: "wasm"`: the candidate checkout runs in a fresh rootless Podman **builder container** on the host, using the pinned `hobwork-builder` image from `images/container/build.sh`. The builder runs in a `--network=none` pod with the network guard, a read-only root filesystem, tmpfs `/tmp`, dropped capabilities, `no-new-privileges`, pids/memory/CPU limits and only the checkout, the copied icon renderer and no host secrets mounted. Host code never runs project build commands. The builder is stopped and removed before the host copies artifacts into `data/builds` with the existing no-symlink, size-limited copy rules.
+- Build egress in builder containers goes through the host policy proxy. Only the package registries for the detected language (npm, crates.io, Go proxy, PyPI) are allowed; arbitrary egress is blocked and reported like runtime egress. The existing pnpm protections (`pnpm_config_minimum_release_age`, lockfile/frozen installs, `.npmrc`/pnpmfile checks) apply in the builder container too.
+
+For a container or Wasm hob with no Podman, pipeline and deploy builds fail with an actionable error while VM hobs keep building in VMs. On macOS, start the Podman machine (`podman machine start`) and build the images with `images/container/build.sh` first.
+
+## Pipelines and artifacts
 
 Commands are detected from the repository language manifest:
 
@@ -31,4 +39,17 @@ Any step can be overridden in `hobwork.json`:
 
 Explicit scripts always win. If more than one supported manifest is present, steps that are not overridden fail with an ambiguity message instead of guessing. The pnpm workspace, `.npmrc` and pnpmfile protections still apply to Node hobs.
 
-A string `entrypoint` must be an executable file in the built output. VM builds run in a shared checkout whose guest filesystem does not apply `chmod` to an existing file, so commit the executable bit (and copy with permissions) or create the file with an execute mode; otherwise use an argv entrypoint such as `["python3", "server.py"]` or `["node", "server.js"]`.
+Artifacts are keyed by git tree (so a restore or an unchanged branch preview reuses a build), kept for the newest versions, builds in use, and recent builds, and cleaned up by the daily housekeeping job. VM builds store `dist/`; container builds store either `dist/` for the stock `hobwork-runtime` image or, when the repo has a committed `Containerfile`/`Dockerfile`, a rootless Podman image tagged `localhost/hobwork-<hob>-<tree>`, with the image reference stored in the build directory and the image removed when that build is cleaned up or the hob is deleted. A `Containerfile` build uses the candidate checkout as its only build context, reads the `Containerfile` from the committed tree, runs in its own guard pod (`--network=container:<guard>`, no privileges or host mounts), and its `RUN` steps use the restricted build proxy; base image pulls are done by Podman.
+
+A string `entrypoint` must be an executable file in the built output. VM builds run in a shared checkout whose guest filesystem does not apply `chmod` to an existing file, so commit the executable bit (and copy with permissions) or create the file with an execute mode; otherwise use an argv entrypoint such as `["python3", "server.py"]` or `["node", "server.js"]`. The same advice applies to container builds.
+
+## Workspace build and test
+
+Workspace VMs stay Gondolin VMs per branch, including for container and Wasm hobs. Canonical build/test for uncommitted changes runs in the same pinned builder container as the pipeline through the host-side build service:
+
+```sh
+hobwork build
+hobwork test
+```
+
+The host plans the install/build or install/test commands from the committed branch head (`hobwork.json` and language manifests; it never reads or runs the workspace checkout), then starts a fresh rootless Podman builder pod with the workspace checkout bind-mounted read-write at `/workspace`. Uncommitted workspace files are therefore visible to the build/test commands. The builder uses the same image, egress rules, install protections, limits and timeouts as pipeline builds and is removed after the command. The service is exposed only inside the workspace through the session-authenticated internal API (`POST /v1/workspace/build` and `/test`) and the `hobwork` CLI; it requires rootless Podman and the builder image. VM hobs keep using their workspace VM (run the configured scripts there instead).

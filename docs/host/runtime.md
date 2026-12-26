@@ -21,7 +21,7 @@ category: runtime
 |---|---|---|---|---|
 | `vm` (default) | Gondolin guest image; KVM on Linux or HVF on macOS | Gondolin QEMU VM | Fresh Gondolin pipeline VM | Default, existing TS handler template, app or non-Node entrypoints VM image supports. Slowest cold start, fixed runtime 384 MB / 0.5 vCPU defaults. |
 | `container` | Rootless Podman with cgroup v2 `cpu`/`memory`; pinned images; on macOS a running `podman machine` | Rootless Podman pod + network guard | Fresh rootless Podman builder container | Stock HTTP apps/images, own `Containerfile`, Linux-first. Requires rootless Podman; stock image mounts `dist/` at `/app`. |
-| `wasm` | Host Wasmtime sidecar (`hobwork-wasm-runtime`) at runtime; rootless Podman for builds | Native Rust Wasmtime sidecar, `wasi:http/proxy` component | Fresh rootless Podman builder container | Small sandbox, TS/JS handler hobs, single persistent app component. No ambient network/filesystem/Node built-ins; no MITM CA; handler fresh instance per request. |
+| `wasm` | Host Wasmtime sidecar (`hobwork-wasm-runtime`) at runtime; rootless Podman for builds | Native Rust Wasmtime sidecar, `wasi:http/proxy` component | Fresh rootless Podman builder container | Small sandbox; TS/JS handler hobs or WASI P2 components (Rust/Go/Python toolchains in the builder image); single persistent app component. No ambient network/filesystem/Node built-ins; no MITM CA; handler fresh instance per request. |
 
 See [runtime-vm](runtime-vm.md), [runtime-container](runtime-container.md) and [runtime-wasm](runtime-wasm.md) for backend details and limits.
 

@@ -1,6 +1,6 @@
 # Language-agnostic hobs and runtime backends
 
-Status: proposed, not yet implemented. This file records the decisions made while planning so the work can be split across agents without losing context.
+Status: in progress. This file records the decisions made while planning so the work can be split across agents without losing context. The Wasm runtime sidecar, component validation, host policy bridge, browser/web-standard TS/JS runner and rootless Podman Wasm build path are implemented; see `docs/host/runtime.md` and `docs/host/builds.md` for current behavior and limitations.
 
 ## Goal and principles
 

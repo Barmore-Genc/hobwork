@@ -62,7 +62,9 @@ test('builds only the handlers when the hob has no index.html', async () => {
 })
 
 
-test('runtime wasm builds the dashboard and a wasi:http component into dist/handler.wasm', async () => {
+// ComponentizeJS builds can take several seconds when the workspace test suite
+// runs packages in parallel, so these two tests get a larger timeout.
+test('runtime wasm builds the dashboard and a wasi:http component into dist/handler.wasm', { timeout: 30_000 }, async () => {
   write({
     'hobwork.json': JSON.stringify({
       runtime: 'wasm',
@@ -81,7 +83,7 @@ test('runtime wasm builds the dashboard and a wasi:http component into dist/hand
   expect(existsSync(join(dir, 'dist/handlers'))).toBe(false)
 })
 
-test('a Wasm build explains that ComponentizeJS evaluates module top level', async () => {
+test('a Wasm build explains that ComponentizeJS evaluates module top level', { timeout: 30_000 }, async () => {
   write({
     'hobwork.json': JSON.stringify({ runtime: 'wasm', routes: { 'GET /bad': { handler: 'src/bad.ts' } } }),
     'src/bad.ts': "throw new Error('top level side effect')\nexport default () => ({})\n",

@@ -71,5 +71,14 @@ export function internalPost(baseUrl: string, path: string, body: string): Promi
   const headers: Record<string, string> = { 'content-type': 'application/json' }
   if (session) headers['x-hobwork-session'] = session
   else if (new URL(baseUrl).hostname === 'hobwork.internal' && existsSync(BROKER)) return viaHelper(path, body)
-  return fetch(new URL(path, baseUrl), { method: 'POST', headers, body })
+  return fetch(new URL(path, baseUrl), { method: 'POST', headers, body }).catch((err: unknown) => {
+    throw withCause(err)
+  })
+}
+
+// fetch says only "fetch failed"; why is in the cause, which hob logs do not keep.
+function withCause(err: unknown): unknown {
+  if (!(err instanceof TypeError) || !(err.cause instanceof Error)) return err
+  const { code, message } = err.cause as Error & { code?: string }
+  return new TypeError(`${err.message} (${[code, message].filter(Boolean).join(': ')})`, { cause: err.cause })
 }

@@ -964,3 +964,116 @@ test("a hob app's token goes with its grant", async () => {
   expect(next.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push' }])
   expect(pushes('app2-kaan-iphone')).toEqual([])
 })
+
+// The relay is out of reach: nothing is sent.
+const relayDown = async () => {
+  throw failed({ code: 'ECONNREFUSED' })
+}
+
+const ends = () => pushes('kaan-iphone').length
+
+async function running() {
+  const phone = pair('kaan-iphone')
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  const id = (host.db.prepare('SELECT id FROM live_activities').get() as { id: string }).id
+  await report(phone, { id, activity: 'ak-1', state: 'active', token: 'update-1' })
+  return { phone, id }
+}
+
+const states = () => host.db.prepare('SELECT state FROM live_activity_devices').all().map((r) => r.state)
+const endedAt = () => host.db.prepare('SELECT ended_at FROM live_activities').get()!.ended_at
+
+test('an end whose push failed stays owed, and asking again sends it', async () => {
+  await running()
+  relayFetch = relayDown
+  const first = await devices.liveActivities.end('filament', 'dryer', {}, 'all')
+  expect(first.devices).toMatchObject([{ error: { code: 'push_failed' } }])
+  expect(states()).toEqual(['ending'])
+  expect(endedAt()).toBeNull()
+  // No update goes to a card the hob ended.
+  expect(await devices.liveActivities.update('filament', 'dryer', { title: 'x' }, 'all')).toEqual({ updated: false, devices: [] })
+
+  relayFetch = fetch
+  const before = ends()
+  const second = await devices.liveActivities.end('filament', 'dryer', {}, 'all')
+  expect(second).toEqual({ ended: true, devices: [{ device: 'kaan-iphone', delivery: 'push' }] })
+  expect(ends()).toBe(before + 1)
+  expect(states()).toEqual(['ended'])
+  expect(endedAt()).not.toBeNull()
+})
+
+test('an owed end is sent again by itself, with the dismissal time asked for, every few minutes until it goes out', async () => {
+  await running()
+  let tries = 0
+  relayFetch = async () => {
+    tries++
+    throw failed({ code: 'ECONNREFUSED' })
+  }
+  await devices.liveActivities.end('filament', 'dryer', { dismissAt: 'now' }, 'all')
+  const asked = clock
+  await devices.liveActivities.tick()
+  expect(tries).toBe(2)
+  clock += 60_000
+  await devices.liveActivities.tick()
+  expect(tries).toBe(2)
+
+  const sent: string[] = []
+  relayFetch = (input, init) => {
+    sent.push(String(init?.body))
+    return fetch(input, init)
+  }
+  const before = ends()
+  clock += PUSH_INTERVAL_MS
+  await devices.liveActivities.tick()
+  expect(ends()).toBe(before + 1)
+  expect(sent).toHaveLength(1)
+  expect(host.db.prepare('SELECT content FROM live_activities').get()!.content).toContain(`"endDismissAt":${asked / 1000}`)
+  expect(states()).toEqual(['ended'])
+  expect(endedAt()).not.toBeNull()
+  await devices.liveActivities.tick()
+  expect(ends()).toBe(before + 1)
+})
+
+test('an owed end is dropped once iOS has removed the card', async () => {
+  await running()
+  relayFetch = relayDown
+  await devices.liveActivities.end('filament', 'dryer', {}, 'all')
+  clock += 12 * 60 * 60 * 1000
+  await devices.liveActivities.tick()
+  expect(states()).toEqual(['ended'])
+  expect(endedAt()).not.toBeNull()
+})
+
+test('a swipe on the device settles an owed end', async () => {
+  const { phone, id } = await running()
+  relayFetch = relayDown
+  await devices.liveActivities.end('filament', 'dryer', {}, 'all')
+  await report(phone, { id, activity: 'ak-1', state: 'dismissed' })
+  expect(states()).toEqual(['dismissed'])
+  expect(endedAt()).not.toBeNull()
+})
+
+test('the app reporting its token again gets the owed end, not an update', async () => {
+  const { phone, id } = await running()
+  relayFetch = relayDown
+  await devices.liveActivities.end('filament', 'dryer', {}, 'all')
+  relayFetch = fetch
+  const before = ends()
+  await report(phone, { id, activity: 'ak-1', state: 'active', token: 'update-2' })
+  expect(ends()).toBe(before + 1)
+  expect(states()).toEqual(['ended'])
+  expect(endedAt()).not.toBeNull()
+})
+
+test('a new start while an end is owed makes a new card and ends the old one', async () => {
+  await running()
+  relayFetch = relayDown
+  await devices.liveActivities.end('filament', 'dryer', {}, 'all')
+  relayFetch = fetch
+  const before = ends()
+  const started = await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', dryer)
+  expect(started.devices).toEqual([{ device: 'kaan-iphone', delivery: 'push' }])
+  // The start, and the end of the old card.
+  expect(ends()).toBe(before + 2)
+  expect(states()).toEqual(['starting'])
+})

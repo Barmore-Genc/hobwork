@@ -64,6 +64,8 @@ export type Button = { title: string; route: string; method?: string; body?: unk
 
 // As the hob sent it, dates as ISO strings.
 export type Content = {
+  // When the hob asked for the card to leave the screen, kept while the end is owed.
+  endDismissAt?: number
   title: string
   subtitle?: string
   swatches?: string[]
@@ -299,7 +301,9 @@ export type ActivityRow = {
   endedAt: string | null
 }
 
-export type DeviceRowState = 'starting' | 'active' | 'dismissed' | 'ended'
+// ending: the hob ended it and the device has not been told yet, so the end is
+// still owed and is sent again.
+export type DeviceRowState = 'starting' | 'active' | 'ending' | 'dismissed' | 'ended'
 
 export type DeviceRow = {
   activityId: string
@@ -442,6 +446,10 @@ function forgetDeviceRow(db: DatabaseSync, activityId: string, deviceId: number)
 }
 
 const LIVE: DeviceRowState[] = ['starting', 'active']
+// The states a card may still be on screen in.
+const SHOWN: DeviceRowState[] = [...LIVE, 'ending']
+// iOS has removed a card this long after its start, so an end still owed is dropped.
+const END_GIVE_UP_MS = 12 * 60 * 60 * 1000
 // How long Apple keeps trying to deliver a start push.
 const START_TTL_S = 60 * 60
 
@@ -713,21 +721,29 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     return { delivery: 'push', app }
   }
 
+  // Marked ended only once the end went out. A failure leaves it ending.
   async function endOn(device: Device, row: ActivityRow, current: DeviceRow, dismissAt: number | undefined): Promise<Sent> {
     const state = deviceState(row.content, current.stillRunning)
     const app = current.app ?? undefined
-    setDeviceState(db, row.id, device.id, 'ended')
+    setDeviceState(db, row.id, device.id, 'ending')
+    // Only if the app has not reported it dismissed or ended meanwhile.
+    const done = () => db.prepare("UPDATE live_activity_devices SET state = 'ended' WHERE activity_id = ? AND device_id = ? AND state = 'ending'").run(row.id, device.id)
     if (current.app === null) {
       const socket = await overSocket(device, 'end', { id: row.id, state, ...(dismissAt !== undefined ? { dismissAt } : {}) })
       if (socket.sent) {
         recordSent(db, row.id, device.id, row.revision, state, now())
+        done()
         return { delivery: 'app' }
       }
     }
     // Ended once the app reports the token (stateEvent).
-    if (!current.token) return { delivery: 'queued', app }
+    if (!current.token) {
+      done()
+      return { delivery: 'queued', app }
+    }
     await push(device, row, current.app, { event: 'end', token: current.token, state, priority: 10, dismissalDate: dismissAt, ttlS: 12 * 60 * 60 })
     recordSent(db, row.id, device.id, row.revision, state, now())
+    done()
     return { delivery: 'push', app }
   }
 
@@ -765,11 +781,31 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
             run: () => Promise.reject(new DeviceError('dismissed', `${device.name} dismissed this Live Activity, so it is not shown there again until it ends`)),
           }
         }
+        if (current?.state === 'ending') return { device, run: () => startOver(device, row, current) }
         if (current && LIVE.includes(current.state) && !startExpired(current)) return { device, run: () => updateOn(device, row, current, true) }
         return { device, run: () => startOn(device, row) }
       }),
     )
     return { id: row.key, devices: results }
+  }
+
+  // A new start where an end is still owed: a new card, and the old one ended
+  // when a push made the new one (the app does it itself otherwise).
+  async function startOver(device: Device, row: ActivityRow, old: DeviceRow): Promise<Sent> {
+    const sent = await startOn(device, row)
+    if (sent.delivery === 'push' && old.token) {
+      const state = deviceState(row.content, false)
+      await push(device, row, old.app, { event: 'end', token: old.token, state, priority: 10, dismissalDate: Math.floor(now() / 1000), ttlS: 12 * 60 * 60 }).catch(
+        (err: unknown) => deps.projectLog(row.project, 'warn', `Ending the old Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
+      )
+    }
+    return sent
+  }
+
+  // The activity is over once no device may still show it.
+  function finishIfDone(activityId: string) {
+    if (deviceRows(db, activityId).some((d) => SHOWN.includes(d.state))) return
+    db.prepare('UPDATE live_activities SET ended_at = ?, updated_at = ? WHERE id = ? AND ended_at IS NULL').run(iso(now()), iso(now()), activityId)
   }
 
   function byKey(project: string, key: unknown): ActivityRow | undefined {
@@ -778,9 +814,9 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     return row && row.endedAt === null ? row : undefined
   }
 
-  function liveRows(row: ActivityRow, scope: Scope): { device: Device; current: DeviceRow }[] {
+  function liveRows(row: ActivityRow, scope: Scope, states = LIVE): { device: Device; current: DeviceRow }[] {
     return deviceRows(db, row.id)
-      .filter((d) => LIVE.includes(d.state) && inScope(scope, d.deviceId))
+      .filter((d) => states.includes(d.state) && inScope(scope, d.deviceId))
       .map((d) => ({ device: getDevice(db, d.deviceId), current: d }))
       .filter((d): d is { device: Device; current: DeviceRow } => deps.reachable(d.device))
   }
@@ -824,12 +860,12 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       checkSize(project, content)
       row = saveContent(db, row.id, content, now())
     }
-    const targets = liveRows(row, scope)
+    // Kept for an end that has to be sent again.
+    if (dismissAt !== undefined) row = saveContent(db, row.id, { ...row.content, endDismissAt: dismissAt }, now())
+    const targets = liveRows(row, scope, SHOWN)
     const ended = row
-    const devices = await each(targets.map(({ device, current }) => ({ device, run: () => endOn(device, ended, current, dismissAt) })))
-    if (!deviceRows(db, row.id).some((d) => LIVE.includes(d.state))) {
-      db.prepare('UPDATE live_activities SET ended_at = ?, updated_at = ? WHERE id = ?').run(iso(now()), iso(now()), row.id)
-    }
+    const devices = await each(targets.map(({ device, current }) => ({ device, run: () => endOn(device, ended, current, dismissAt ?? ended.content.endDismissAt) })))
+    finishIfDone(row.id)
     return { ended: targets.length > 0, devices }
   }
 
@@ -845,7 +881,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     const app = from ?? null
     const previous = deviceRow(db, row.id, device.id)
     recordStart(db, row, device.id, app, state, null, now())
-    if (previous && LIVE.includes(previous.state) && previous.app !== app) void retire(device, row, previous)
+    if (previous && SHOWN.includes(previous.state) && previous.app !== app) void retire(device, row, previous)
     return { id: row.key, activity: { hob: project, ...socketArgs(row, state) } }
   }
 
@@ -877,10 +913,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
         device.id,
       )
       const next = deviceRow(db, id, device.id)!
-      if (current.state === 'ended' && next.token) {
-        await push(device, row, next.app, { event: 'end', token: next.token, state: deviceState(row.content, next.stillRunning), priority: 10, ttlS: 12 * 60 * 60 }).catch(
-          (err: unknown) => deps.projectLog(row.project, 'warn', `Ending Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
+      if ((current.state === 'ended' || current.state === 'ending') && next.token) {
+        await endOn(device, row, next, row.content.endDismissAt).catch((err: unknown) =>
+          deps.projectLog(row.project, 'warn', `Ending Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
         )
+        finishIfDone(id)
         return
       }
       if (current.state === 'starting') setDeviceState(db, id, device.id, 'active')
@@ -895,6 +932,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     if (current.activity !== activity) return
     if (current.state === 'dismissed') return
     setDeviceState(db, id, device.id, state)
+    if (current.state === 'ending') finishIfDone(id)
   }
 
   function startTokenEvent(device: Device, data: Record<string, unknown>, from?: string) {
@@ -934,11 +972,39 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       .catch((err: unknown) => deps.projectLog(row.project, 'warn', `${what} failed: ${(err as Error).message}`))
   }
 
+  // An end that did not go out: again on the next tick, then every few minutes.
+  const endRetried = new Map<string, number>()
+  async function retryEnds(at: number): Promise<void> {
+    const rows = db.prepare("SELECT * FROM live_activity_devices WHERE state = 'ending'").all().map(toDeviceRow)
+    for (const current of rows) {
+      const row = getActivity(db, current.activityId)
+      const device = getDevice(db, current.deviceId)
+      if (!row) continue
+      const key = `${current.activityId}:${current.deviceId}`
+      if (at - current.startedAt >= END_GIVE_UP_MS) {
+        setDeviceState(db, row.id, current.deviceId, 'ended')
+        endRetried.delete(key)
+        finishIfDone(row.id)
+        continue
+      }
+      if (!deps.reachable(device) || at - (endRetried.get(key) ?? -PUSH_INTERVAL_MS) < PUSH_INTERVAL_MS) continue
+      endRetried.set(key, at)
+      try {
+        await endOn(device, row, current, row.content.endDismissAt)
+        endRetried.delete(key)
+        finishIfDone(row.id)
+      } catch (err) {
+        deps.projectLog(row.project, 'warn', `Ending Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`)
+      }
+    }
+  }
+
   // Every minute: activities near iOS's 8 hour limit restart or switch to
   // "Still running", and progress held back for the push budget goes out.
   async function tick(): Promise<void> {
     const at = now()
     db.prepare('DELETE FROM live_activities WHERE ended_at IS NOT NULL AND ended_at <= ?').run(iso(at - ENDED_RETENTION_MS))
+    await retryEnds(at)
     const rows = db
       .prepare(
         `SELECT d.* FROM live_activity_devices d JOIN live_activities a ON a.id = d.activity_id

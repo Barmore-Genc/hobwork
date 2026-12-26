@@ -73,7 +73,8 @@ RUN cd /opt/hobwork/platform \
   && ln -s /opt/hobwork/platform/node_modules /node_modules \
   && rm -rf /opt/hobwork/pnpm-store /root/.npm /root/.cache /root/.local /tmp/* \
   && mkdir -p /opt/hobwork/fonts /opt/hobwork/icons /workspace /tmp/home /tmp/.cache /tmp/.config /tmp/.local/share \
-  && cp /usr/share/fonts/opentype/inter/Inter-*.otf /opt/hobwork/fonts/
+  && cp /usr/share/fonts/opentype/inter/Inter-*.otf /opt/hobwork/fonts/ \
+  && printf '%s\n' 'export PATH=/opt/cargo/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin' > /etc/profile.d/hobwork-path.sh
 
 ENV PATH=/opt/cargo/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
     RUSTUP_HOME=/opt/rustup \

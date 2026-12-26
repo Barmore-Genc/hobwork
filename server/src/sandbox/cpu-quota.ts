@@ -1,5 +1,5 @@
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { join, dirname } from 'node:path'
 
 // cgroup v2 gives out CPU time in periods, and a share is a quota within one.
 const PERIOD_US = 100_000
@@ -64,7 +64,18 @@ export function probeQuota(platform: NodeJS.Platform, io: CgroupIo, controllers:
   if (mount === undefined) return { mode: 'none', reason: 'it has no cgroup v2 mount' }
   const candidates: [string, boolean][] = []
   // This host's own cgroup first, where a delegated slice may create children.
-  if (mount.self !== undefined) candidates.push([mount.self, true])
+  if (mount.self !== undefined) {
+    // Its ancestors too: a CPU probe parks this process in a child of the
+    // slice, and that child only carries the controllers the probe enabled.
+    let path = mount.self
+    for (;;) {
+      candidates.push([path, true])
+      if (path === mount.mount || !path.startsWith(`${mount.mount}/`)) break
+      const parent = dirname(path)
+      if (parent === mount.mount) break
+      path = parent
+    }
+  }
   if (mount.self !== mount.mount) candidates.push([mount.mount, false])
   return detectQuota(candidates, io, controllers)
 }
@@ -168,10 +179,14 @@ function probeLimits(dir: string, io: CgroupIo, controllers: string[]): string |
 
 function parkSelf(base: string, controllers: string[], io: CgroupIo): boolean {
   try {
+    const available = io.read(join(base, 'cgroup.controllers')).split(/\s+/)
     const park = join(base, 'host')
     io.mkdir(park)
     io.write(join(park, 'cgroup.procs'), String(process.pid))
-    io.write(join(base, 'cgroup.subtree_control'), controllers.map((controller) => `+${controller}`).join(' '))
+    // Children of the host, Podman among them, stay in this cgroup and only see
+    // the controllers enabled here, so memory is turned on besides the asked ones.
+    const enable = [...new Set([...controllers, 'memory'])].filter((controller) => available.includes(controller))
+    io.write(join(base, 'cgroup.subtree_control'), enable.map((controller) => `+${controller}`).join(' '))
     return true
   } catch {
     return false

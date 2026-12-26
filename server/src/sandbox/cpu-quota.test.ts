@@ -89,7 +89,7 @@ test('parks the host in a child cgroup when it has to', () => {
   })
   expect(probeCpuQuota('linux', io)).toEqual({ mode: 'cgroup', base: DELEGATED })
   expect(io.writes).toContainEqual([`${DELEGATED}/host/cgroup.procs`, String(process.pid)])
-  expect(io.writes).toContainEqual([`${DELEGATED}/cgroup.subtree_control`, '+cpu'])
+  expect(io.writes).toContainEqual([`${DELEGATED}/cgroup.subtree_control`, '+cpu +memory'])
 })
 
 test('a quota that stays unwritable leaves no quota at all', () => {
@@ -175,6 +175,28 @@ test('a process limit needs both cpu and memory controllers and enables them tog
   expect(detectQuota([['/sys/fs/cgroup', false]], io, ['cpu', 'memory'])).toEqual({ mode: 'cgroup', base: '/sys/fs/cgroup' })
   expect(io.writes).toContainEqual(['/sys/fs/cgroup/cgroup.subtree_control', '+cpu +memory'])
   expect(io.dirs).not.toContain('/sys/fs/cgroup/hobwork-probe')
+})
+
+test('a process quota finds the delegated slice above the cgroup a CPU probe parked the host in', () => {
+  const parked = `${DELEGATED}/host`
+  let enabled = ''
+  const io = fakeIo({
+    files: {
+      '/proc/self/mountinfo': MOUNTINFO,
+      '/proc/self/cgroup': '0::/user.slice/user-1000.slice/app.slice/hobwork.service/host\n',
+      [`${parked}/cgroup.controllers`]: 'cpu',
+      [`${DELEGATED}/cgroup.controllers`]: 'cpu memory',
+    },
+    failWrite: (path, value) => {
+      if (path.endsWith('cgroup.subtree_control')) enabled = value
+      const controller = path.endsWith('memory.max') ? 'memory' : 'cpu'
+      return (path.endsWith('cpu.max') || path.endsWith('memory.max')) && !enabled.includes(controller)
+        ? 'ENOENT: no such file or directory'
+        : undefined
+    },
+  })
+  expect(probeQuota('linux', io, ['cpu', 'memory'])).toEqual({ mode: 'cgroup', base: DELEGATED })
+  expect(io.writes).toContainEqual([`${DELEGATED}/cgroup.subtree_control`, '+cpu +memory'])
 })
 
 test('caps a process with memory and CPU limits and releases its cgroup', async () => {

@@ -18,6 +18,8 @@
     "test": "vitest run"
   },
   "devDependencies": {
+    "@bytecodealliance/componentize-js": "0.25.1",
+    "@bytecodealliance/jco": "1.44.0",
     "@tailwindcss/vite": "4.3.3",
     "@twemoji/svg": "15.0.0",
     "@types/node": "^24.13.3",

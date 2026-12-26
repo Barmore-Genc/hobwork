@@ -5,7 +5,8 @@ import type {
   BrowserTab,
   BrowserTabInfo,
 } from '../webbrowser.ts'
-import { internalPost } from './internal-fetch.ts'
+import { base64ToBytes } from './base64.ts'
+import type { InternalPost } from './internal-post.ts'
 import { BROWSER_MAX_TIMEOUT_MS, type BrowserRequest, type BrowserResponse } from './protocol.ts'
 
 // The runner and the handler bundle each have a copy of this class, so
@@ -106,7 +107,7 @@ export function createBrowserClient(send: BrowserSend, secrets: Record<string, s
       screenshot: async (options) => {
         const { fullPage, ...rest } = options ?? {}
         const data = await call<string>({ action: 'screenshot', ...(fullPage ? { fullPage: true } : {}) }, rest)
-        return Uint8Array.from(Buffer.from(data, 'base64'))
+        return base64ToBytes(data)
       },
       close: () => call<void>({ action: 'close' }),
     }
@@ -125,9 +126,9 @@ export function createBrowserClient(send: BrowserSend, secrets: Record<string, s
   }
 }
 
-export function httpBrowserSender(baseUrl: string, invocation?: () => number | undefined): BrowserSend {
+export function postBrowserSender(post: InternalPost, baseUrl: string, invocation?: () => number | undefined): BrowserSend {
   return async (request) => {
-    const res = await internalPost(baseUrl, '/v1/browser', JSON.stringify({ ...request, invocation: invocation?.() }))
+    const res = await post(baseUrl, '/v1/browser', JSON.stringify({ ...request, invocation: invocation?.() }))
     const body = (await res.json().catch(() => undefined)) as BrowserResponse | { error?: string } | undefined
     if (body && 'ok' in body) return body
     throw new BrowserError('host_error', `The host could not answer the browser call: HTTP ${res.status}${body?.error ? ` ${body.error}` : ''}`)

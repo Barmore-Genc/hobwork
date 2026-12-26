@@ -8,7 +8,8 @@ import { createInterface } from 'node:readline'
 // VMs and the host's tests have no helper and send plain requests.
 const BROKER = '/usr/local/bin/hobwork-broker'
 
-export type InternalReply = { status: number; json(): Promise<unknown> }
+export type { InternalReply } from './internal-post.ts'
+import type { InternalReply } from './internal-post.ts'
 
 type Pending = { resolve: (reply: InternalReply) => void; reject: (err: Error) => void }
 

@@ -12,21 +12,22 @@ export type HostClient = {
 const FLUSH_DELAY_MS = 100
 const MAX_BATCH = 200
 
-export function createHostClient(baseUrl: string): HostClient {
+export function createHostClient(baseUrl: string, fetchImpl: typeof fetch = globalThis.fetch.bind(globalThis)): HostClient {
   let pending: LogLine[] = []
-  let timer: NodeJS.Timeout | undefined
+  let timer: ReturnType<typeof setTimeout> | undefined
   let sending: Promise<void> = Promise.resolve()
 
   async function post(lines: LogLine[]): Promise<void> {
     try {
-      const res = await fetch(new URL('/v1/logs', baseUrl), {
+      const res = await fetchImpl(new URL('/v1/logs', baseUrl), {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ lines } satisfies LogBatch),
       })
       if (!res.ok) throw new Error(`HTTP ${res.status}`)
     } catch (err) {
-      process.stderr.write(`Could not send ${lines.length} log lines to the host: ${(err as Error).message}\n`)
+      // console is the only output channel shared by Node and the Wasm engine.
+      console.error(`Could not send ${lines.length} log lines to the host: ${(err as Error).message}`)
     }
   }
 

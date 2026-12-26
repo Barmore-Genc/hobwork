@@ -1,5 +1,5 @@
 import type { Mail, MailErrorCode, MailFetchOptions, MailFetchResult } from '../mail.ts'
-import { internalPost } from './internal-fetch.ts'
+import type { InternalPost } from './internal-post.ts'
 import type { MailRequest, MailResponse } from './protocol.ts'
 
 // The runner and the handler bundle each have their own copy of this class, so
@@ -44,9 +44,9 @@ export function createMailClient(send: MailSend): Mail {
   }
 }
 
-export function httpMailSender(baseUrl: string, invocation?: () => number | undefined): MailSend {
+export function postMailSender(post: InternalPost, baseUrl: string, invocation?: () => number | undefined): MailSend {
   return async (request) => {
-    const res = await internalPost(baseUrl, '/v1/mail', JSON.stringify({ ...request, invocation: invocation?.() }))
+    const res = await post(baseUrl, '/v1/mail', JSON.stringify({ ...request, invocation: invocation?.() }))
     const body = (await res.json().catch(() => undefined)) as MailResponse | { error?: string } | undefined
     if (body && 'ok' in body) return body
     if (res.status === 404) {

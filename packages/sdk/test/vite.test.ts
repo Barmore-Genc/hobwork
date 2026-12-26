@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createBuilder } from 'vite'
@@ -59,4 +59,33 @@ test('builds only the handlers when the hob has no index.html', async () => {
   expect(existsSync(join(dir, 'dist/index.html'))).toBe(false)
   const handler = await import(join(dir, 'dist/handlers/src/greeting-route.js'))
   expect(handler.default()).toEqual({ greeting: 'hello' })
+})
+
+
+test('runtime wasm builds the dashboard and a wasi:http component into dist/handler.wasm', async () => {
+  write({
+    'hobwork.json': JSON.stringify({
+      runtime: 'wasm',
+      routes: { 'GET /hello': { handler: 'src/hello.ts' } },
+    }),
+    'src/hello.ts': "export default async () => ({ greeting: 'hello' })\n",
+    'index.html': '<!doctype html><div id="root"></div><script type="module" src="/ui/main.ts"></script>',
+    'ui/main.ts': "document.getElementById('root')!.textContent = 'hi'\n",
+  })
+  const builder = await createBuilder({ ...hobworkViteConfig(dir), root: dir, configFile: false, logLevel: 'silent' })
+  await builder.buildApp()
+  expect(existsSync(join(dir, 'dist/index.html'))).toBe(true)
+  const wasm = readFileSync(join(dir, 'dist/handler.wasm'))
+  expect([...wasm.subarray(0, 8)]).toEqual([0, 0x61, 0x73, 0x6d, 0x0d, 0, 1, 0])
+  expect(wasm.includes(Buffer.from('wasi:http/incoming-handler@0.2.12'))).toBe(true)
+  expect(existsSync(join(dir, 'dist/handlers'))).toBe(false)
+})
+
+test('a Wasm build explains that ComponentizeJS evaluates module top level', async () => {
+  write({
+    'hobwork.json': JSON.stringify({ runtime: 'wasm', routes: { 'GET /bad': { handler: 'src/bad.ts' } } }),
+    'src/bad.ts': "throw new Error('top level side effect')\nexport default () => ({})\n",
+  })
+  const builder = await createBuilder({ ...hobworkViteConfig(dir), root: dir, configFile: false, logLevel: 'silent' })
+  await expect(builder.buildApp()).rejects.toThrow(/ComponentizeJS evaluates module top level at build time \(Wizer\)/)
 })

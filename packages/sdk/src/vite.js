@@ -1,25 +1,86 @@
 // Plain JavaScript with a .d.ts next to it, because Vite loads vite.config.ts
 // dependencies with Node, which does not strip types under node_modules.
-import { existsSync, readFileSync, rmSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
 import react from '@vitejs/plugin-react'
 import { parseHobworkJson } from './hobwork-json.js'
 
+function readHobworkConfig(dir) {
+  return parseHobworkJson(readFileSync(join(dir, 'hobwork.json'), 'utf8'))
+}
+
+function handlerPaths(config) {
+  return [config.routes, config.crons, config.webhooks, config.triggers]
+    .flatMap((entries) => Object.values(entries ?? {}))
+    .map((entry) => entry.handler)
+}
+
 // Hobwork loads each handler in hobwork.json from dist/handlers/<path without
 // extension>.js, with its dependencies bundled in.
 export function handlerEntries(dir) {
-  const config = parseHobworkJson(readFileSync(join(dir, 'hobwork.json'), 'utf8'))
-  const handlers = [config.routes, config.crons, config.webhooks, config.triggers]
-    .flatMap((entries) => Object.values(entries ?? {}))
-    .map((entry) => entry.handler)
+  const handlers = handlerPaths(readHobworkConfig(dir))
   return Object.fromEntries(handlers.map((path) => [path.replace(/^\.\//, '').replace(/\.[cm]?[jt]sx?$/, ''), path]))
 }
 
+const WASM_ENTRY = fileURLToPath(new URL('./runner/wasm-entry.ts', import.meta.url))
+const WASM_WIT = fileURLToPath(new URL('../wit', import.meta.url))
+const WASM_EXTERNALS = ['wasi:http/types@0.2.12']
+
+function wasmHandlersPlugin(dir, handlers) {
+  const id = 'virtual:hobwork-handlers'
+  const resolved = '\0' + id
+  return {
+    name: 'hobwork-wasm-handlers',
+    resolveId(source) {
+      if (source === id) return resolved
+      return null
+    },
+    load(source) {
+      if (source !== resolved) return null
+      const imports = handlers.map((path, index) => `import h${index} from ${JSON.stringify(resolve(dir, path))}`)
+      const entries = handlers.map((path, index) => `${JSON.stringify(path)}: h${index}`)
+      return `${imports.join('\n')}\nexport const handlers = { ${entries.join(', ')} }\n`
+    },
+  }
+}
+
+async function componentizeWasm(entryPath, outputPath) {
+  let componentize
+  try {
+    ;({ componentize } = await import('@bytecodealliance/componentize-js'))
+  } catch (err) {
+    throw new Error(`Building a Wasm hob needs @bytecodealliance/componentize-js in the build environment: ${err instanceof Error ? err.message : String(err)}`)
+  }
+  let result
+  try {
+    result = await componentize({
+      sourcePath: entryPath,
+      witPath: WASM_WIT,
+      worldName: 'wasi:http/proxy@0.2.12',
+      // No filesystem/terminal imports and no engine fetch-event router; the
+      // bundled entry installs wasi:http/incoming-handler itself.
+      disableFeatures: ['fetch-event', 'stdio'],
+    })
+  } catch (err) {
+    throw new Error(
+      `Componentizing the handlers failed: ${err instanceof Error ? err.message : String(err)}. ComponentizeJS evaluates module top level at build time (Wizer), so keep handler modules side-effect-free at top level`,
+    )
+  }
+  mkdirSync(dirname(outputPath), { recursive: true })
+  writeFileSync(outputPath, result.component)
+}
+
 export function hobworkViteConfig(dir = process.cwd()) {
+  const config = readHobworkConfig(dir)
+  const isWasm = config.runtime === 'wasm'
+  const wasmHandlers = isWasm ? handlerPaths(config) : []
+  const wasmWork = isWasm ? mkdtempSync(join(tmpdir(), 'hobwork-wasm-')) : undefined
   return {
     base: '/',
-    plugins: [react(), tailwindcss()],
+    plugins: [react(), tailwindcss(), ...(isWasm ? [wasmHandlersPlugin(dir, wasmHandlers)] : [])],
     // `vite build` builds the dashboard (client) and the handlers. The dashboard
     // is optional: a hob without index.html has no UI.
     builder: {
@@ -28,6 +89,16 @@ export function hobworkViteConfig(dir = process.cwd()) {
         // The client build empties dist/. Without it, an index.html left from an
         // earlier build would still be served as the hob's UI.
         if (!hasUi) rmSync(join(dir, 'dist'), { recursive: true, force: true })
+        if (isWasm) {
+          if (hasUi) await builder.build(builder.environments.client)
+          await builder.build(builder.environments.handlers)
+          try {
+            await componentizeWasm(join(wasmWork, 'entry.js'), join(dir, 'dist', 'handler.wasm'))
+          } finally {
+            rmSync(wasmWork, { recursive: true, force: true })
+          }
+          return
+        }
         for (const environment of Object.values(builder.environments)) {
           if (environment.name === 'client' && !hasUi) continue
           await builder.build(environment)
@@ -36,14 +107,29 @@ export function hobworkViteConfig(dir = process.cwd()) {
     },
     environments: {
       client: { build: { rollupOptions: { input: 'index.html' } } },
-      handlers: {
-        consumer: 'server',
-        resolve: { noExternal: true },
-        build: {
-          outDir: 'dist/handlers',
-          rollupOptions: { input: handlerEntries(dir), output: { format: 'es', entryFileNames: '[name].js' } },
-        },
-      },
+      handlers: isWasm
+        ? {
+            consumer: 'server',
+            resolve: { noExternal: true },
+            build: {
+              outDir: wasmWork,
+              emptyOutDir: true,
+              rollupOptions: {
+                input: WASM_ENTRY,
+                external: WASM_EXTERNALS,
+                preserveEntrySignatures: 'strict',
+                output: { format: 'es', entryFileNames: 'entry.js', codeSplitting: false },
+              },
+            },
+          }
+        : {
+            consumer: 'server',
+            resolve: { noExternal: true },
+            build: {
+              outDir: 'dist/handlers',
+              rollupOptions: { input: handlerEntries(dir), output: { format: 'es', entryFileNames: '[name].js' } },
+            },
+          },
     },
     test: {
       include: ['tests/**/*.test.ts'],

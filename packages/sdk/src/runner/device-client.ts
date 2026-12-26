@@ -1,7 +1,7 @@
 import type { Device, DeviceInfo, NotificationControl } from '../devices.ts'
 import type { LiveActivityControl } from '../live-activities.ts'
 import type { Person, PersonDevices } from '../people.ts'
-import { internalPost } from './internal-fetch.ts'
+import type { InternalPost } from './internal-post.ts'
 import type { DeviceRequest, DeviceResponse } from './protocol.ts'
 
 // The runner and the handler bundle each have their own copy of this class, so
@@ -116,9 +116,9 @@ export function createDeviceClient(send: DeviceSend): DeviceClient {
   }
 }
 
-export function httpDeviceSender(baseUrl: string, invocation?: () => number | undefined): DeviceSend {
+export function postDeviceSender(post: InternalPost, baseUrl: string, invocation?: () => number | undefined): DeviceSend {
   return async (request) => {
-    const res = await internalPost(baseUrl, '/v1/devices', JSON.stringify({ ...request, invocation: invocation?.() }))
+    const res = await post(baseUrl, '/v1/devices', JSON.stringify({ ...request, invocation: invocation?.() }))
     const body = (await res.json().catch(() => undefined)) as DeviceResponse | { error?: string } | undefined
     if (body && 'ok' in body) return body
     throw new DeviceError('host_error', `The host could not handle the device call: HTTP ${res.status}${body?.error ? ` ${body.error}` : ''}`)

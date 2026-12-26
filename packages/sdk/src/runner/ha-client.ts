@@ -1,5 +1,5 @@
 import type { HaServiceResult, HaState, HomeAssistant } from '../homeassistant.ts'
-import { internalPost } from './internal-fetch.ts'
+import type { InternalPost } from './internal-post.ts'
 import { HA_MAX_RETRIES, type HaRequest, type HaResponse } from './protocol.ts'
 
 // The runner and the handler bundle each have their own copy of this class, so
@@ -69,9 +69,9 @@ export function createHaClient(send: HaSend, { retryDelayMs = 500 } = {}): HomeA
   }
 }
 
-export function httpHaSender(baseUrl: string, invocation?: () => number | undefined): HaSend {
+export function postHaSender(post: InternalPost, baseUrl: string, invocation?: () => number | undefined): HaSend {
   return async (request) => {
-    const res = await internalPost(baseUrl, '/v1/ha', JSON.stringify({ ...request, invocation: invocation?.() }))
+    const res = await post(baseUrl, '/v1/ha', JSON.stringify({ ...request, invocation: invocation?.() }))
     const body = (await res.json().catch(() => undefined)) as HaResponse | { error?: string } | undefined
     if (body && 'ok' in body) return body
     throw new HomeAssistantError(

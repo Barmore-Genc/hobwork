@@ -1,5 +1,6 @@
 import type { Db, Row, SqlParams, SqlValue, Statement, StatementResult } from '../index.ts'
-import { internalPost } from './internal-fetch.ts'
+import { base64ToBytes, bytesToBase64 } from './base64.ts'
+import type { InternalPost } from './internal-post.ts'
 import type { DbRequest, DbResponse, WireResult, WireStatement, WireValue } from './protocol.ts'
 
 export class DbError extends Error {
@@ -19,13 +20,13 @@ export function encodeValue(value: SqlValue): WireValue {
   if (value === null || typeof value === 'number' || typeof value === 'string') return value
   if (typeof value === 'boolean') return value ? 1 : 0
   if (typeof value === 'bigint') return { $bigint: value.toString() }
-  if (value instanceof Uint8Array) return { $blob: Buffer.from(value.buffer, value.byteOffset, value.byteLength).toString('base64') }
+  if (value instanceof Uint8Array) return { $blob: bytesToBase64(value) }
   throw new TypeError(`Cannot store a value of type ${value === undefined ? 'undefined' : typeof value} in SQLite`)
 }
 
 export function decodeValue(value: WireValue): null | number | string | bigint | Uint8Array {
   if (value !== null && typeof value === 'object') {
-    if ('$blob' in value) return new Uint8Array(Buffer.from(value.$blob, 'base64'))
+    if ('$blob' in value) return base64ToBytes(value.$blob)
     return BigInt(value.$bigint)
   }
   return value
@@ -74,9 +75,9 @@ export function createDbClient(send: (request: DbRequest) => Promise<DbResponse>
   }
 }
 
-export function httpDbSender(baseUrl: string, invocation?: () => number | undefined) {
+export function postDbSender(post: InternalPost, baseUrl: string, invocation?: () => number | undefined) {
   return async (request: DbRequest): Promise<DbResponse> => {
-    const res = await internalPost(baseUrl, '/v1/db', JSON.stringify({ ...request, invocation: invocation?.() }))
+    const res = await post(baseUrl, '/v1/db', JSON.stringify({ ...request, invocation: invocation?.() }))
     const body = (await res.json().catch(() => undefined)) as DbResponse | { error?: string } | undefined
     if (body && 'ok' in body) return body
     throw new DbError(`The host could not run the query: HTTP ${res.status}${body?.error ? ` ${body.error}` : ''}`)

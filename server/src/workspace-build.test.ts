@@ -206,7 +206,9 @@ test('plans Wasm workspace commands from the committed runtime and language tool
   const backend = createPodmanBuildBackend({ runner: fake.runner, tmpBase: mkdtempSync(join(tmpdir(), 'hb-ws-')) })
   const service = createWorkspaceBuildService({ host, workspaces, backend })
   expect((await service.run('filament', 'wasm-branch', 'build')).ok).toBe(true)
-  expect(commands).toContain('mkdir -p dist && tinygo build -target=wasip2 -o dist/tool.wasm ./cmd/tool')
+  expect(commands).toContain(
+    'mkdir -p dist && tinygo build -target=wasip2 -wit-world wasip2 -o dist/tool.wasm ./cmd/tool',
+  )
   commands.length = 0
   expect((await service.run('filament', 'wasm-branch', 'test')).ok).toBe(true)
   expect(commands).toContain('go test -mod=readonly ./...')

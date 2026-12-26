@@ -4,6 +4,7 @@ import { Ajv, type ErrorObject, type ValidateFunction } from 'ajv'
 import { parseHobworkJson } from '../../../packages/sdk/src/hobwork-json.js'
 import { isTimeZone } from '../../../packages/sdk/src/time.ts'
 import { cpuShareProblem } from '../sandbox/cpu-quota.ts'
+import { wasmCpuProblem } from '../sandbox/budget.ts'
 import { matchRoute, parseRoutes } from '../runtime/routes.ts'
 import { entrypointProblem } from '../runtime/config.ts'
 
@@ -69,15 +70,17 @@ function configProblems(config: unknown): string[] {
 }
 
 // A share of a core is only real where the host can cap the VM's CPU time. The
-// shared Wasm sidecar holds each guest to its share itself on every host.
+// shared Wasm sidecar holds each guest to its share itself on every host, and
+// never above one core.
 function resourceProblems(config: unknown): string[] {
   const { resources = {}, runtime } = config as {
     resources?: Record<string, { cpus?: number }>
     runtime?: string
   }
   return Object.entries(resources).flatMap(([kind, { cpus }]) => {
+    if (cpus === undefined) return []
     const problem =
-      cpus === undefined || (runtime === 'wasm' && kind === 'runtime') ? undefined : cpuShareProblem(cpus)
+      runtime === 'wasm' && kind === 'runtime' ? wasmCpuProblem(cpus) : cpuShareProblem(cpus)
     return problem === undefined ? [] : [`/resources/${kind}/cpus: ${problem}`]
   })
 }

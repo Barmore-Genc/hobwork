@@ -139,10 +139,10 @@ impl Manager {
                 "instance id must be 1-128 ASCII letters, digits, '-' or '_'".into(),
             ));
         }
-        if !req.cpus.is_finite() || req.cpus <= 0.0 {
+        if !req.cpus.is_finite() || req.cpus <= 0.0 || req.cpus > 1.0 {
             return Err((
                 StatusCode::BAD_REQUEST,
-                "cpus must be a positive number".into(),
+                "cpus must be a share of a core, at most 1".into(),
             ));
         }
         let cancel = Arc::new(AtomicBool::new(false));
@@ -428,4 +428,41 @@ pub async fn serve(
     while connections.join_next().await.is_some() {}
     manager.shutdown().await;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn request(cpus: f64) -> AddInstanceRequest {
+        AddInstanceRequest {
+            id: "guest".into(),
+            socket: PathBuf::from("/tmp/guest.sock"),
+            component: PathBuf::from("/tmp/guest.wasm"),
+            bridge: PathBuf::from("/tmp/bridge.sock"),
+            bridge_token: "token".into(),
+            token: None,
+            mode: Mode::Handler,
+            memory_mb: 64,
+            cpus,
+            cpu_ms: default_cpu_ms(),
+            fuel: None,
+            invoke_timeout_ms: default_invoke_timeout_ms(),
+            max_response_bytes: default_max_response_bytes(),
+            env: BTreeMap::new(),
+        }
+    }
+
+    #[tokio::test]
+    async fn refuses_a_share_above_one_core() {
+        let manager = Manager::new(10, "secret".into()).unwrap();
+        for cpus in [0.0, 1.5] {
+            let err = manager
+                .add(request(cpus))
+                .await
+                .expect_err("bad cpus accepted");
+            assert_eq!(err.0, StatusCode::BAD_REQUEST);
+            assert!(err.1.contains("at most 1"), "{}", err.1);
+        }
+    }
 }

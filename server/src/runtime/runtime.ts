@@ -635,7 +635,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         ...defaults,
         memoryMb: options.memory ? memoryMbOf(options.memory) : defaults.memoryMb,
       },
-      { fractional: runtimeName === 'wasm' },
+      { wasm: runtimeName === 'wasm' },
     )
     const label = deployed.branch === undefined ? `runtime ${project} v${deployed.version}` : `preview ${project}/${deployed.branch}`
     let entrypoint: Entrypoint | undefined = deployed.config.entrypoint

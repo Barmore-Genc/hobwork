@@ -7,7 +7,6 @@ import { dirname, join, resolve } from 'node:path'
 import { allHandlers } from './config.ts'
 import { RUNNER_PROTOCOL_VERSION } from '../../../packages/sdk/src/runner/protocol.ts'
 import { createSandboxPolicy } from '../sandbox/policy.ts'
-import { capProcess, processQuota, type ProcessCap, type CpuQuota } from '../sandbox/cpu-quota.ts'
 import type { PrivateEgressRule } from '../sandbox/egress.ts'
 import type { OutputChunk } from '../sandbox/sandbox.ts'
 import type { VmScheduler } from '../sandbox/scheduler.ts'
@@ -33,8 +32,7 @@ export type WasmRuntimeBackendOptions = {
   maxResponseBytes?: number
   maxBridgeBodyBytes?: number
   invokeTimeoutMs?: number
-  // Test seams for the host cgroup quota and the shared VM budget.
-  quota?: CpuQuota
+  // Test seam for the shared VM budget.
   scheduler?: Pick<VmScheduler, 'acquire'>
 }
 
@@ -49,15 +47,7 @@ const CONTROL_REQUEST_TIMEOUT_MS = 5_000
 const ADD_INSTANCE_TIMEOUT_MS = 60_000
 const SIDECAR_OUTPUT_LINE_CHARS = 1024 * 1024
 
-// A shared sidecar keeps the Wasmtime engine, compiled components and glibc's
-// retained compilation scratch for every guest it runs. The first TS component
-// peaks around 350-500 MB untrimmed and each extra compiled component keeps
-// roughly 60 MB. This overhead sits above each guest's StoreLimits cap.
-const SHARED_BASE_MEMORY_MB = 512
-const SHARED_INSTANCE_OVERHEAD_MB = 64
-
 type ExitResult = { exitCode: number; signal?: number }
-type SharedMember = { memoryMb: number; cpus: number }
 type OutputHandler = (chunk: OutputChunk) => void
 
 type SharedSidecar = {
@@ -69,12 +59,9 @@ type SharedSidecar = {
   finished: Promise<void>
   dead: boolean
   refs: number
-  cap?: ProcessCap
-  memoryCapMb?: number
   stopping?: Promise<void>
   tail: string[]
   outputs: Map<string, OutputHandler>
-  members: Map<string, SharedMember>
   exits: Map<string, (result: ExitResult) => void>
 }
 
@@ -199,21 +186,6 @@ function controlRequest(
   })
 }
 
-function applySharedLimits(shared: SharedSidecar): void {
-  if (!shared.cap) return
-  let memoryMb = SHARED_BASE_MEMORY_MB
-  let cpus = 0
-  for (const member of shared.members.values()) {
-    memoryMb += SHARED_INSTANCE_OVERHEAD_MB + member.memoryMb
-    cpus += member.cpus
-  }
-  // glibc keeps freed compilation memory in the process, so lowering the cap
-  // below what the sidecar already holds could OOM it on the next allocation.
-  memoryMb = Math.max(memoryMb, shared.memoryCapMb ?? 0)
-  shared.cap.update({ memoryMb, cpus: Math.max(0.1, cpus) })
-  shared.memoryCapMb = memoryMb
-}
-
 export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}): WasmRuntimeBackend {
   const active = new Map<string, () => Promise<void>>()
   let shared: SharedSidecar | undefined
@@ -227,7 +199,6 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
   }
 
   async function spawnShared(binary: string): Promise<SharedSidecar> {
-    const quota: CpuQuota = options.quota ?? processQuota()
     const base = options.tmpBase ?? join(tmpdir(), `hb-wasm-${process.getuid?.() ?? 'u'}`)
     mkdirSync(base, { recursive: true, mode: 0o700 })
     const workDir = mkdtempSync(join(base, 's-'))
@@ -288,7 +259,6 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
       refs: 0,
       tail: [],
       outputs: new Map(),
-      members: new Map(),
       exits: new Map(),
     }
     const stdoutSplitter = createLineSplitter((line) => {
@@ -322,30 +292,12 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
         stderrSplitter.flush()
         created.dead = true
         if (shared === created) shared = undefined
-        if (created.cap) {
-          await created.cap.release().catch((err: unknown) => {
-            console.error(`Releasing the Wasm sidecar's cgroup failed: ${(err as Error).message}`)
-          })
-        }
         rmSync(created.workDir, { recursive: true, force: true })
         const exits = [...created.exits.values()]
         created.exits.clear()
         for (const notify of exits) notify(result)
       })
       .catch(() => undefined)
-
-    if (quota.mode === 'cgroup' && child.pid !== undefined) {
-      try {
-        created.cap = await capProcess(quota, child.pid, { memoryMb: SHARED_BASE_MEMORY_MB, cpus: 1 })
-      } catch (err) {
-        child.kill('SIGKILL')
-        await exited.catch(() => undefined)
-        await created.finished
-        throw new RuntimeUnavailable(
-          `Could not apply the Wasm sidecar's memory and CPU limits: ${(err as Error).message}`,
-        )
-      }
-    }
 
     const deadline = Date.now() + CONTROL_START_TIMEOUT_MS
     for (;;) {
@@ -528,7 +480,6 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
 
     let bridge: Awaited<ReturnType<typeof startWasmBridge>> | undefined
     let sharedSidecar: SharedSidecar | undefined
-    let memberAdded = false
     let outputAdded = false
     let exitAdded = false
     let refHeld = false
@@ -544,17 +495,6 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
           if (exitAdded) {
             sharedSidecar.exits.delete(id)
             exitAdded = false
-          }
-          if (memberAdded) {
-            sharedSidecar.members.delete(id)
-            memberAdded = false
-            if (!sharedSidecar.dead) {
-              try {
-                applySharedLimits(sharedSidecar)
-              } catch (err) {
-                console.error(`Updating the Wasm sidecar's limits failed: ${(err as Error).message}`)
-              }
-            }
           }
         }
         await bridge?.close().catch((err: unknown) => console.error('Closing the Wasm policy bridge failed', err))
@@ -606,17 +546,7 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
     outputAdded = true
     sidecar.exits.set(id, finishExit)
     exitAdded = true
-    sidecar.members.set(id, { memoryMb: spec.resources.memoryMb, cpus: spec.resources.cpus })
-    memberAdded = true
 
-    try {
-      applySharedLimits(sidecar)
-    } catch (err) {
-      await cleanup()
-      throw new RuntimeUnavailable(
-        `Could not apply the Wasm sidecar's memory and CPU limits: ${(err as Error).message}`,
-      )
-    }
     try {
       await addInstance(sidecar, {
         id,

@@ -34,11 +34,18 @@ test('a fraction is only allowed where the host can hold a VM to it', () => {
   }
 })
 
-test('the shared Wasm sidecar can hold a guest to a fraction on any host', () => {
-  expect(resolveResources('runtime', { runtime: { cpus: 0.25 } }, undefined, { fractional: true })).toEqual({
+test('a Wasm guest can use a share of a core on any host, but never more than one', () => {
+  expect(resolveResources('runtime', { runtime: { cpus: 0.25 } }, undefined, { wasm: true })).toEqual({
     memoryMb: 384,
     cpus: 0.25,
   })
+  expect(resolveResources('runtime', { runtime: { cpus: 1 } }, undefined, { wasm: true })).toEqual({
+    memoryMb: 384,
+    cpus: 1,
+  })
+  expect(() => resolveResources('runtime', { runtime: { cpus: 2 } }, undefined, { wasm: true })).toThrow(
+    'resources.runtime.cpus: a Wasm guest can use at most 1 vCPU',
+  )
 })
 
 test('parses memory sizes', () => {

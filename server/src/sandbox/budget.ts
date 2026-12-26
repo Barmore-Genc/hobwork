@@ -34,6 +34,13 @@ function clamp(value: number, limit: { min: number; max: number }): number {
   return Math.min(limit.max, Math.max(limit.min, value))
 }
 
+// A Wasm guest serves one request at a time in one persistent instance, so the
+// shared sidecar holds it to its share of a core itself and never gives it more
+// than one.
+export function wasmCpuProblem(cpus: number): string | undefined {
+  return cpus > 1 ? 'a Wasm guest can use at most 1 vCPU' : undefined
+}
+
 // A hob can ask for less or more than the defaults, within the limits. A
 // fraction is only allowed where the host can hold the guest to it: with a VM
 // that needs cgroup v2, while the shared Wasm sidecar limits its guests itself.
@@ -41,14 +48,14 @@ export function resolveResources(
   kind: ResourceKind,
   requested: ResourceRequest | undefined,
   defaults: Resources = defaultResources()[kind],
-  options: { fractional?: boolean } = {},
+  options: { wasm?: boolean } = {},
 ): Resources {
   const ask = requested?.[kind]
   const resources = {
     memoryMb: clamp(ask?.memoryMb ?? defaults.memoryMb, resourceLimits.memoryMb),
     cpus: clamp(ask?.cpus ?? defaults.cpus, resourceLimits.cpus),
   }
-  const problem = options.fractional ? undefined : cpuShareProblem(resources.cpus)
+  const problem = options.wasm ? wasmCpuProblem(resources.cpus) : cpuShareProblem(resources.cpus)
   if (problem) throw new Error(`resources.${kind}.cpus: ${problem}`)
   return resources
 }

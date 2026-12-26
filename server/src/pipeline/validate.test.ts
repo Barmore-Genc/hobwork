@@ -65,6 +65,10 @@ test('a share of a core is only valid where the host can hold a VM to one', () =
     ])
   }
   expect(validateHobworkJson('{ "runtime": "wasm", "resources": { "runtime": { "cpus": 0.1 } } }')).toEqual([])
+  expect(validateHobworkJson('{ "runtime": "wasm", "resources": { "runtime": { "cpus": 1 } } }')).toEqual([])
+  expect(validateHobworkJson('{ "runtime": "wasm", "resources": { "runtime": { "cpus": 2 } } }')).toEqual([
+    '/resources/runtime/cpus: a Wasm guest can use at most 1 vCPU',
+  ])
 })
 
 test('accepts runtime fields and rejects conflicting modes clearly', () => {

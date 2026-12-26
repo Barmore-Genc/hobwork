@@ -28,8 +28,8 @@ pub struct CpuLimiter {
 
 impl CpuLimiter {
     pub fn new(cpus: f64) -> Arc<Self> {
-        // An instance serves one request at a time, so it can never use more
-        // than one core regardless of a larger share.
+        // A whole core is no limit at all: one persistent instance serves one
+        // request at a time, so it cannot use more than one core.
         if !cpus.is_finite() || cpus <= 0.0 || cpus >= 1.0 {
             return Self::unlimited();
         }
@@ -127,6 +127,15 @@ mod tests {
     fn unlimited_never_charges_or_waits() {
         let limiter = CpuLimiter::unlimited();
         limiter.begin_slice();
+        limiter.end_slice();
+        assert!(!limiter.sample_over_budget());
+    }
+
+    #[tokio::test]
+    async fn a_whole_core_bypasses_the_limiter() {
+        let limiter = CpuLimiter::new(1.0);
+        limiter.begin_slice();
+        tokio::time::sleep(Duration::from_millis(150)).await;
         limiter.end_slice();
         assert!(!limiter.sample_over_budget());
     }

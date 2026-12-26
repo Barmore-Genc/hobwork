@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { budgetedSandboxFactory, defaultResources, loadMemoryOvercommit, loadVmBudget, memoryMbOf, resolveResources } from './budget.ts'
+import { budgetedSandboxFactory, defaultResources, loadGuestCpus, loadMemoryOvercommit, loadVmBudget, memoryMbOf, resolveResources } from './budget.ts'
 import { cpuQuota } from './cpu-quota.ts'
 import type { OomVictim } from './oom.ts'
 import type { Sandbox } from './sandbox.ts'
@@ -23,15 +23,23 @@ test('the runtime gets half a core where the host can cap one and a whole one wh
   })
 })
 
-test('a fraction is only allowed where the host can hold a VM to it', () => {
+test('a fraction is only allowed where the host can share CPU with a VM', () => {
   const quota = cpuQuota()
   if (quota.mode === 'cgroup') {
     expect(resolveResources('runtime', { runtime: { cpus: 0.25 } })).toEqual({ memoryMb: 384, cpus: 0.25 })
   } else {
     expect(() => resolveResources('runtime', { runtime: { cpus: 0.25 } })).toThrow(
-      'resources.runtime.cpus: this host cannot cap a VM at 0.25 vCPUs',
+      'resources.runtime.cpus: this host cannot limit a VM to 0.25 vCPUs',
     )
   }
+})
+
+test('guests share the host minus a core unless HOBWORK_GUEST_CPUS says otherwise', () => {
+  expect(loadGuestCpus({}, 16)).toBe(15)
+  expect(loadGuestCpus({}, 1)).toBe(1)
+  expect(loadGuestCpus({ HOBWORK_GUEST_CPUS: '12' }, 16)).toBe(12)
+  expect(() => loadGuestCpus({ HOBWORK_GUEST_CPUS: '0' }, 16)).toThrow('HOBWORK_GUEST_CPUS')
+  expect(() => loadGuestCpus({ HOBWORK_GUEST_CPUS: 'half' }, 16)).toThrow('HOBWORK_GUEST_CPUS')
 })
 
 test('a Wasm guest can use a share of a core on any host, but never more than one', () => {

@@ -64,7 +64,7 @@ test('starts a fresh builder pod with guard, checkout mount, egress isolation an
   expect(builder!.args).toContain('--cap-drop=ALL')
   expect(builder!.args).toContain('--security-opt=no-new-privileges')
   expect(builder!.args).toContain('--memory=1536M')
-  expect(builder!.args).toContain('--cpus=2')
+  expect(builder!.args).toContain('--cpu-shares=2048')
   expect(builder!.args.some((arg) => arg.includes(`${checkout}:/workspace:rw`))).toBe(true)
   expect(builder!.args.some((arg) => arg.includes(':/opt/hobwork/icons:ro'))).toBe(true)
   expect(builder!.args.some((arg) => arg.includes(':/etc/resolv.conf:ro'))).toBe(true)

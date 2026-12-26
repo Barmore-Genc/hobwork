@@ -17,7 +17,7 @@ import {
   type SpawnOptions,
 } from './sandbox.ts'
 import { checkIsolation, createVmDir, isolationMode, prepareQemu, startVfsWorker, type VfsWorker, type VmDir } from './isolation.ts'
-import { assertCpuShare, capVmCpu, cpuQuota } from './cpu-quota.ts'
+import { assertCpuShare, cpuQuota, guestCpu, shareGuestCpu } from './cpu-quota.ts'
 import { relativePaths, toProviders } from './mounts.ts'
 import { createSandboxPolicy, refusalReporter, secretFiller, secretGuard } from './policy.ts'
 import { qemuPath } from './qemu.ts'
@@ -58,7 +58,7 @@ export async function createGondolinSandbox(options: SandboxOptions): Promise<Sa
   checkIsolation()
   const mounts = options.mounts ?? {}
   const cpus = options.cpus ?? 2
-  // Before boot, so a share this host cannot hold the VM to never starts one.
+  // Before boot, so a share this host cannot weight the VM at never starts one.
   assertCpuShare(cpus, 'cpus')
   const isolated = isolationMode() === 'namespaces' ? await startIsolated(mounts) : undefined
   let vm: VM
@@ -93,7 +93,7 @@ export async function createGondolinSandbox(options: SandboxOptions): Promise<Sa
   try {
     await vm.start()
     await bindVmDiskDirs(vm, mounts)
-    await capCpuShare(vm, cpus)
+    await applyCpuShare(vm, cpus)
   } catch (err) {
     await vm.close()
     isolated?.close()
@@ -102,15 +102,16 @@ export async function createGondolinSandbox(options: SandboxOptions): Promise<Sa
   return new GondolinSandbox(vm, isolated)
 }
 
-// QEMU takes whole vCPUs, so a VM asked for a share of a core boots with one and
-// the host caps the QEMU process instead. The guest cannot do this: the guest
-// owns the VM, so anything running in it can undo a limit set from inside.
-async function capCpuShare(vm: VM, cpus: number): Promise<void> {
-  if (Number.isInteger(cpus)) return
+// QEMU takes only whole vCPUs, so a VM asking for a share of a core boots with
+// one, and the host puts the QEMU process under the shared guest ceiling with a
+// weight for the share. The guest cannot do this: the guest owns the VM, so
+// anything running in it can undo a limit set from inside.
+async function applyCpuShare(vm: VM, cpus: number): Promise<void> {
+  if (cpuQuota().mode !== 'cgroup') return
   const pid = vm.getHostPid()
   if (pid === null) throw new Error(`the VM for ${cpus} vCPUs is not running`)
-  const cap = await capVmCpu(cpuQuota(), pid, cpus)
-  void vm.exited.then(() => cap.release())
+  const share = await shareGuestCpu(guestCpu(), 'vm', pid, cpus)
+  void vm.exited.then(() => share.release())
 }
 
 type Isolated = { dir: VmDir, worker: VfsWorker, close(): void }

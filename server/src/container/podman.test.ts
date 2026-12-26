@@ -56,7 +56,7 @@ test('container arguments use no network, dropped caps, no-new-privileges and li
   expect(args).toContain('--read-only')
   expect(args).toContain('--pids-limit=256')
   expect(args).toContain('--memory=1536M')
-  expect(args).toContain('--cpus=0.5')
+  expect(args).toContain('--cpu-shares=512')
   expect(args).toContain('--tmpfs=/tmp:rw,size=64m')
   expect(volumeArgs('/host/app', '/app', true, { relabel: false })).toEqual(['--volume', '/host/app:/app:ro'])
 })

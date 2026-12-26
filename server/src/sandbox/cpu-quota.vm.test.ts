@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { afterAll, describe, expect, test } from 'vitest'
-import { cpuQuota } from './cpu-quota.ts'
+import { cpuQuota, guestCpu } from './cpu-quota.ts'
 import { createGondolinSandbox } from './gondolin.ts'
 import { imageDir, imageExists } from './image.ts'
 import type { Sandbox } from './sandbox.ts'
@@ -29,28 +29,25 @@ describe.runIf(process.env.HOBWORK_VM_TESTS === '1' && quota.mode === 'cgroup')(
       return result.stdout.trim()
     }
 
-    const LOOP = 'node -e "let n = 0; for (let i = 0; i < 4e8; i++) n += i"'
-
-    async function timeLoop(sandbox: Sandbox): Promise<number> {
-      await exec(sandbox, 'node -e "let n = 0; for (let i = 0; i < 1e7; i++) n += i"')
-      const started = Date.now()
-      await exec(sandbox, LOOP)
-      return Date.now() - started
-    }
-
     afterAll(async () => {
       await Promise.all(started.map((sandbox) => sandbox.stop()))
     })
 
-    test('holds QEMU and everything in the guest to the share', async () => {
+    test('holds every VM under one shared ceiling, weighed by its share', async () => {
       const half = await boot(0.5)
-      const pid = half.hostPid()
-      expect(pid).not.toBeNull()
-      expect(readFileSync(`/proc/${pid}/cgroup`, 'utf8')).toContain(`/vm-${pid}`)
       const whole = await boot(2)
-      // The same work takes about twice as long on half a core as on a whole one.
-      const halfMs = await timeLoop(half)
-      expect(halfMs).toBeGreaterThan((await timeLoop(whole)) * 1.4)
+      const guest = guestCpu()
+      if (guest.quota.mode !== 'cgroup') throw new Error('expected a cgroup host')
+      const base = `${guest.quota.base}/guests`
+      const halfPid = half.hostPid()
+      const wholePid = whole.hostPid()
+      expect(halfPid).not.toBeNull()
+      expect(wholePid).not.toBeNull()
+      expect(readFileSync(`/proc/${halfPid}/cgroup`, 'utf8')).toContain(`/guests/vm-${halfPid}`)
+      expect(readFileSync(`${base}/vm-${halfPid}/cpu.weight`, 'utf8').trim()).toBe('50')
+      expect(readFileSync(`${base}/vm-${wholePid}/cpu.weight`, 'utf8').trim()).toBe('200')
+      expect(readFileSync(`${base}/cpu.max`, 'utf8').trim()).toBe(`${guest.maxCpus * 100_000} 100000`)
+      expect(await exec(half, 'echo running')).toBe('running')
     }, 300_000)
   },
 )

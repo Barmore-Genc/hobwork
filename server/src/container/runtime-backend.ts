@@ -248,7 +248,7 @@ export function createContainerRuntimeBackend(options: ContainerRuntimeBackendOp
       })
       proxy = await startContainerProxy(netDir, policy, spec.streamInternal ? { streamInternal: spec.streamInternal } : {})
 
-      const podResult = await podman.run(podCreateArgs(podName))
+      const podResult = await podman.run(podCreateArgs(podName, spec.resources.cpus + guardCpus))
       if (podResult.exitCode !== 0) {
         throw new Error(`Could not create the container pod: ${(podResult.stderr || podResult.stdout).trim()}`)
       }

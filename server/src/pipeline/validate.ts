@@ -69,7 +69,7 @@ function configProblems(config: unknown): string[] {
   return problems
 }
 
-// A share of a core is only real where the host can cap the VM's CPU time. The
+// A share of a core is only real where the host can share CPU with the VM. The
 // shared Wasm sidecar holds each guest to its share itself on every host, and
 // never above one core.
 function resourceProblems(config: unknown): string[] {

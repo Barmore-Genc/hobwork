@@ -274,7 +274,7 @@ export class Podman {
   }
 }
 
-export function podCreateArgs(name: string): string[] {
+export function podCreateArgs(name: string, cpus?: number): string[] {
   // `--network=none` leaves only loopback inside the pod network namespace;
   // the guard container is the pod's sole path to the host policy proxy.
   return [
@@ -288,7 +288,15 @@ export function podCreateArgs(name: string): string[] {
     'net',
     '--label',
     'hobwork=true',
+    ...(cpus === undefined ? [] : [`--cpu-shares=${cpuShares(cpus)}`]),
   ]
+}
+
+// Podman's CPU shares are the cgroup v2 weight in its own units, where 1024 is
+// the default weight of 100. Weighting a container by its vCPUs the same way as
+// a VM lets it use idle cores and share contended ones by what it asked for.
+export function cpuShares(cpus: number): number {
+  return Math.min(262_144, Math.max(2, Math.round(cpus * 1024)))
 }
 
 export type ContainerSecurityOptions = {
@@ -298,6 +306,8 @@ export type ContainerSecurityOptions = {
   noNewPrivileges?: boolean
   pidsLimit?: number
   memoryMb?: number
+  // The container's CPU weight, not a ceiling: it may use idle cores and gets a
+  // share of contended ones.
   cpus?: number
   tmpfs?: string[]
   stopTimeout?: number
@@ -313,7 +323,7 @@ export function securityArgs(options: ContainerSecurityOptions = {}): string[] {
   if (options.readOnlyRootfs) args.push('--read-only')
   if (options.pidsLimit !== undefined) args.push(`--pids-limit=${options.pidsLimit}`)
   if (options.memoryMb !== undefined) args.push(`--memory=${memorySize(options.memoryMb)}`)
-  if (options.cpus !== undefined) args.push(`--cpus=${options.cpus}`)
+  if (options.cpus !== undefined) args.push(`--cpu-shares=${cpuShares(options.cpus)}`)
   for (const tmpfs of options.tmpfs ?? []) args.push(`--tmpfs=${tmpfs}`)
   if (options.stopTimeout !== undefined) args.push(`--stop-timeout=${options.stopTimeout}`)
   if (options.user) args.push(`--user=${options.user}`)

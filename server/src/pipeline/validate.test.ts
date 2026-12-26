@@ -54,14 +54,14 @@ test('the schema resource limits match the host limits', () => {
   })
 })
 
-test('a share of a core is only valid where the host can hold a VM to one', () => {
+test('a share of a core is only valid where the host can share CPU with a VM', () => {
   const quota = cpuQuota()
   const json = '{ "resources": { "runtime": { "cpus": 0.1 } } }'
   if (quota.mode === 'cgroup') {
     expect(validateHobworkJson(json)).toEqual([])
   } else {
     expect(validateHobworkJson(json)).toEqual([
-      `/resources/runtime/cpus: this host cannot cap a VM at 0.1 vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`,
+      `/resources/runtime/cpus: this host cannot limit a VM to 0.1 vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`,
     ])
   }
   expect(validateHobworkJson('{ "runtime": "wasm", "resources": { "runtime": { "cpus": 0.1 } } }')).toEqual([])

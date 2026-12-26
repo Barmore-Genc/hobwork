@@ -91,7 +91,7 @@ test('starts an app in a rootless pod with a guard, CA trust, proxies and secret
   expect(app!.args).toContain('--security-opt=no-new-privileges')
   expect(app!.args).toContain('--pids-limit=256')
   expect(app!.args).toContain('--memory=384M')
-  expect(app!.args).toContain('--cpus=0.5')
+  expect(app!.args).toContain('--cpu-shares=512')
   expect(app!.args).toContain(`--volume`)
   expect(app!.args.some((arg) => arg.includes(':/app:ro'))).toBe(true)
   expect(app!.args.some((arg) => arg.includes(`${dataDir}:/data:rw`))).toBe(true)

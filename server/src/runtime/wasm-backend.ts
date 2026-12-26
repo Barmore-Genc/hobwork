@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path'
 import { allHandlers } from './config.ts'
 import { RUNNER_PROTOCOL_VERSION } from '../../../packages/sdk/src/runner/protocol.ts'
 import { createSandboxPolicy } from '../sandbox/policy.ts'
+import { cpuQuota, guestCpu, shareGuestCpu, type CpuShare } from '../sandbox/cpu-quota.ts'
 import type { PrivateEgressRule } from '../sandbox/egress.ts'
 import type { OutputChunk } from '../sandbox/sandbox.ts'
 import type { VmScheduler } from '../sandbox/scheduler.ts'
@@ -59,6 +60,10 @@ type SharedSidecar = {
   finished: Promise<void>
   dead: boolean
   refs: number
+  // The sidecar's cgroup. Its weight is the sum of its guests' weights, since
+  // the guests share the one process and the host shares CPU between cgroups.
+  share?: CpuShare
+  members: Map<string, number>
   stopping?: Promise<void>
   tail: string[]
   outputs: Map<string, OutputHandler>
@@ -186,6 +191,13 @@ function controlRequest(
   })
 }
 
+function applySharedCpu(shared: SharedSidecar): void {
+  if (!shared.share) return
+  let cpus = 0
+  for (const member of shared.members.values()) cpus += member
+  shared.share.update(Math.max(0.1, cpus))
+}
+
 export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}): WasmRuntimeBackend {
   const active = new Map<string, () => Promise<void>>()
   let shared: SharedSidecar | undefined
@@ -259,6 +271,7 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
       refs: 0,
       tail: [],
       outputs: new Map(),
+      members: new Map(),
       exits: new Map(),
     }
     const stdoutSplitter = createLineSplitter((line) => {
@@ -292,12 +305,28 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
         stderrSplitter.flush()
         created.dead = true
         if (shared === created) shared = undefined
+        if (created.share) {
+          await created.share.release().catch((err: unknown) => {
+            console.error(`Releasing the Wasm sidecar's cgroup failed: ${(err as Error).message}`)
+          })
+        }
         rmSync(created.workDir, { recursive: true, force: true })
         const exits = [...created.exits.values()]
         created.exits.clear()
         for (const notify of exits) notify(result)
       })
       .catch(() => undefined)
+
+    if (cpuQuota().mode === 'cgroup' && child.pid !== undefined) {
+      try {
+        created.share = await shareGuestCpu(guestCpu(), 'wasm', child.pid, 0.1)
+      } catch (err) {
+        child.kill('SIGKILL')
+        await exited.catch(() => undefined)
+        await created.finished
+        throw new RuntimeUnavailable(`Could not apply the Wasm sidecar's CPU share: ${(err as Error).message}`)
+      }
+    }
 
     const deadline = Date.now() + CONTROL_START_TIMEOUT_MS
     for (;;) {
@@ -480,6 +509,7 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
 
     let bridge: Awaited<ReturnType<typeof startWasmBridge>> | undefined
     let sharedSidecar: SharedSidecar | undefined
+    let memberAdded = false
     let outputAdded = false
     let exitAdded = false
     let refHeld = false
@@ -495,6 +525,17 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
           if (exitAdded) {
             sharedSidecar.exits.delete(id)
             exitAdded = false
+          }
+          if (memberAdded) {
+            sharedSidecar.members.delete(id)
+            memberAdded = false
+            if (!sharedSidecar.dead) {
+              try {
+                applySharedCpu(sharedSidecar)
+              } catch (err) {
+                console.error(`Updating the Wasm sidecar's CPU share failed: ${(err as Error).message}`)
+              }
+            }
           }
         }
         await bridge?.close().catch((err: unknown) => console.error('Closing the Wasm policy bridge failed', err))
@@ -546,7 +587,15 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
     outputAdded = true
     sidecar.exits.set(id, finishExit)
     exitAdded = true
+    sidecar.members.set(id, spec.resources.cpus)
+    memberAdded = true
 
+    try {
+      applySharedCpu(sidecar)
+    } catch (err) {
+      await cleanup()
+      throw new RuntimeUnavailable(`Could not apply the Wasm sidecar's CPU share: ${(err as Error).message}`)
+    }
     try {
       await addInstance(sidecar, {
         id,

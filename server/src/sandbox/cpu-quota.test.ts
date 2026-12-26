@@ -1,12 +1,13 @@
 import { expect, test } from 'vitest'
 import {
   assertCpuShare,
-  capVmCpu,
   cgroupMount,
   cpuQuota,
   cpuShareProblem,
+  cpuWeight,
   detectCpuQuota,
   probeCpuQuota,
+  shareGuestCpu,
   type CgroupIo,
   type CpuQuota,
 } from './cpu-quota.ts'
@@ -99,32 +100,54 @@ test('a quota that stays unwritable leaves no quota at all', () => {
   expect(quota).toMatchObject({ reason: expect.stringContaining('cannot set a cgroup CPU quota') })
 })
 
-test('a share is only allowed where the host can hold a VM to it', () => {
+test('a share is only allowed where the host can share CPU with a VM', () => {
   const cgroup: CpuQuota = { mode: 'cgroup', base: '/sys/fs/cgroup' }
   const none: CpuQuota = { mode: 'none', reason: 'it does not run Linux' }
   expect(cpuShareProblem(1, none)).toBeUndefined()
   expect(cpuShareProblem(0.5, cgroup)).toBeUndefined()
   expect(cpuShareProblem(0.5, none)).toBe(
-    'this host cannot cap a VM at 0.5 vCPUs, because it does not run Linux. Ask for a whole number of vCPUs, at least 1.',
+    'this host cannot limit a VM to 0.5 vCPUs, because it does not run Linux. Ask for a whole number of vCPUs, at least 1.',
   )
-  expect(() => assertCpuShare(0.5, 'resources.runtime.cpus', none)).toThrow('resources.runtime.cpus: this host cannot cap a VM at 0.5 vCPUs')
+  expect(() => assertCpuShare(0.5, 'resources.runtime.cpus', none)).toThrow('resources.runtime.cpus: this host cannot limit a VM to 0.5 vCPUs')
   expect(() => assertCpuShare(0.5, 'cpus', cgroup)).not.toThrow()
 })
 
-test('caps QEMU and everything below it, and checks they arrived', async () => {
-  const io = fakeIo({ tree: [42, 43] })
-  const cap = await capVmCpu({ mode: 'cgroup', base: '/cg' }, 42, 0.5, io)
-  expect(cap.dir).toBe('/cg/vm-42')
-  expect(io.read('/cg/vm-42/cpu.max')).toBe('50000 100000')
-  expect(io.read('/cg/vm-42/cgroup.procs')).toBe('42\n43')
-  await cap.release()
-  expect(io.dirs).not.toContain('/cg/vm-42')
+test('a guest weighs what it asks for', () => {
+  expect(cpuWeight(0.5)).toBe(50)
+  expect(cpuWeight(1)).toBe(100)
+  expect(cpuWeight(2)).toBe(200)
+  expect(cpuWeight(8)).toBe(800)
+  expect(cpuWeight(0.001)).toBe(1)
+  expect(cpuWeight(1000)).toBe(10_000)
 })
 
-test('a VM it cannot move in full fails instead of running uncapped', async () => {
+test('holds every guest under one shared ceiling, weighted by its share', async () => {
+  const io = fakeIo({ tree: [42, 43] })
+  const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 12 }
+  const share = await shareGuestCpu(guest, 'vm', 42, 0.5, io)
+  expect(share.dir).toBe('/cg/guests/vm-42')
+  expect(io.read('/cg/guests/cpu.max')).toBe('1200000 100000')
+  expect(io.read('/cg/guests/cgroup.subtree_control')).toBe('+cpu')
+  expect(io.read('/cg/guests/vm-42/cpu.weight')).toBe('50')
+  expect(io.read('/cg/guests/vm-42/cgroup.procs')).toBe('42\n43')
+  share.update(2)
+  expect(io.read('/cg/guests/vm-42/cpu.weight')).toBe('200')
+  await share.release()
+  expect(io.dirs).not.toContain('/cg/guests/vm-42')
+})
+
+test('a guest it cannot move in full fails instead of running unweighted', async () => {
   const io = fakeIo({ tree: [42, 43], failWrite: (_path, value) => (value === '43' ? 'ESRCH: no such process' : undefined) })
-  await expect(capVmCpu({ mode: 'cgroup', base: '/cg' }, 42, 0.5, io)).rejects.toThrow('1 of its processes stayed outside its cgroup (43)')
-  expect(io.dirs).not.toContain('/cg/vm-42')
+  const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 4 }
+  await expect(shareGuestCpu(guest, 'vm', 42, 0.5, io)).rejects.toThrow('1 of its processes stayed outside its cgroup (43)')
+  expect(io.dirs).not.toContain('/cg/guests/vm-42')
+})
+
+test('a host without cgroups refuses to share CPU', async () => {
+  const none: CpuQuota = { mode: 'none', reason: 'it does not run Linux' }
+  await expect(shareGuestCpu({ quota: none, maxCpus: 1 }, 'vm', 42, 0.5, fakeIo())).rejects.toThrow(
+    'this host cannot share CPU with the vm, because it does not run Linux',
+  )
 })
 
 test('this host says what it can do', () => {
@@ -135,7 +158,7 @@ test('this host says what it can do', () => {
 
 test.runIf(cpuQuota().mode === 'none')('a VM never starts at a share this host cannot hold', async () => {
   await expect(createGondolinSandbox({ image: '/nonexistent', cpus: 0.5 })).rejects.toThrow(
-    'cpus: this host cannot cap a VM at 0.5 vCPUs',
+    'cpus: this host cannot limit a VM to 0.5 vCPUs',
   )
 })
 

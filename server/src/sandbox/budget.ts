@@ -1,5 +1,5 @@
 import { cpus, totalmem } from 'node:os'
-import { cpuQuota, cpuShareProblem, type CpuQuota } from './cpu-quota.ts'
+import { cpuQuota, cpuShareProblem, defaultGuestCpus, type CpuQuota } from './cpu-quota.ts'
 import type { OomKiller } from './oom.ts'
 import type { Sandbox, SandboxFactory } from './sandbox.ts'
 import type { VmScheduler } from './scheduler.ts'
@@ -12,9 +12,9 @@ export type ResourceRequest = Partial<Record<ResourceKind, Partial<Resources>>>
 // Branch previews use the runtime's, builds the pipeline's.
 //
 // A handler serves one request at a time on one thread, so a runtime VM rarely
-// needs a whole core. QEMU takes whole vCPUs, and only a host that can cap a
-// VM's CPU time with cgroup v2 can give it a share of one (`cpu-quota.ts`), so
-// other hosts get a whole vCPU there.
+// needs a whole core. QEMU takes whole vCPUs, and only a host that can weight
+// a VM's CPU time with cgroup v2 can give it a share of one (`cpu-quota.ts`),
+// so other hosts get a whole vCPU there.
 export function defaultResources(quota: CpuQuota = cpuQuota()): Record<ResourceKind, Resources> {
   return {
     runtime: { memoryMb: 384, cpus: quota.mode === 'cgroup' ? 0.5 : 1 },
@@ -42,8 +42,8 @@ export function wasmCpuProblem(cpus: number): string | undefined {
 }
 
 // A hob can ask for less or more than the defaults, within the limits. A
-// fraction is only allowed where the host can hold the guest to it: with a VM
-// that needs cgroup v2, while the shared Wasm sidecar limits its guests itself.
+// fraction is only allowed where the host can share CPU with the guest: a VM
+// needs cgroup v2 for that, while the shared Wasm sidecar limits its guests itself.
 export function resolveResources(
   kind: ResourceKind,
   requested: ResourceRequest | undefined,
@@ -73,6 +73,15 @@ export function memorySize(memoryMb: number): string {
 export type VmBudget = { memoryMb: number; cpus: number; waitMs: number }
 
 const DEFAULT_WAIT_SECONDS = 60
+
+// The most CPU all guests together may use, as the ceiling one cgroup holds
+// them to. Inside it they share by weight, so one guest can use more than its
+// share while the others are idle.
+export function loadGuestCpus(env: NodeJS.ProcessEnv, cpuCount: number = cpus().length): number {
+  return env.HOBWORK_GUEST_CPUS
+    ? positiveInteger('HOBWORK_GUEST_CPUS', env.HOBWORK_GUEST_CPUS)
+    : defaultGuestCpus(cpuCount)
+}
 
 function positiveInteger(name: string, value: string): number {
   const number = Number(value)
@@ -121,7 +130,7 @@ export function loadMemoryOvercommit(env: NodeJS.ProcessEnv = process.env): numb
 
 // Reserves the VM's memory and vCPUs before it boots and gives them back when
 // it stops, exits or fails to boot. A share of a core is reserved as that share,
-// since the sandbox holds the VM to it, and a share of the memory by
+// since the sandbox weights the VM at it, and a share of the memory by
 // `memoryOvercommit`, since the guest only faults in what it uses. Every VM is
 // handed to `oom`, which stops them when the host runs out of memory.
 export function budgetedSandboxFactory(

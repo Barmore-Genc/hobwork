@@ -94,10 +94,11 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
     guardHostDir: string,
     egress: string[],
     appPort: number,
+    podCpus: number,
   ): Promise<{ close(): Promise<void> }> {
     const policy = createSandboxPolicy({ egress })
     const proxy = await startContainerProxy(netDir, policy, { mitm: false })
-    const pod = await podman.run(podCreateArgs(podName))
+    const pod = await podman.run(podCreateArgs(podName, podCpus))
     if (pod.exitCode !== 0) {
       await proxy.close().catch(() => undefined)
       throw new BuildError(`Could not create the build pod: ${(pod.stderr || pod.stdout).trim()}`)
@@ -203,7 +204,7 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
     }
     active.set(podName, stop)
     try {
-      network = await installGuard(podName, guardName, netDir, guardDir, buildEgress(startOptions.language), 8080)
+      network = await installGuard(podName, guardName, netDir, guardDir, buildEgress(startOptions.language), 8080, defaults.cpus + GUARD_CPUS)
       const builderArgs = [
         'run',
         '--pod',
@@ -324,7 +325,7 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
     let network: { close(): Promise<void> } | undefined
     try {
       const egress = [...new Set([...(options.containerfileEgress ?? CONTAINERFILE_EGRESS), ...buildEgress()])]
-      network = await installGuard(podName, guardName, netDir, guardDir, egress, 8080)
+      network = await installGuard(podName, guardName, netDir, guardDir, egress, 8080, GUARD_CPUS)
       const proxy = 'http://127.0.0.1:3128'
       const proxyEnv = {
         HTTP_PROXY: proxy,

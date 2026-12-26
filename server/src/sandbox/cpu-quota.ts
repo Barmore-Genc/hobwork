@@ -1,8 +1,18 @@
 import { mkdirSync, readdirSync, readFileSync, rmdirSync, writeFileSync } from 'node:fs'
+import { cpus } from 'node:os'
 import { join } from 'node:path'
 
-// cgroup v2 gives out CPU time in periods, and a share is a quota within one.
+// cgroup v2 gives out CPU time in periods, and a quota is time within one.
 const PERIOD_US = 100_000
+
+// The cgroup every guest runs under. It holds the ceiling all guests share and
+// passes the cpu controller on to the cgroup of each guest, where the weight is.
+const GUESTS = 'guests'
+
+// One of the host's own threads has the kernel's default weight of 100, so a
+// guest asking for one vCPU weighs the same.
+const WEIGHT_PER_CPU = 100
+const MAX_WEIGHT = 10_000
 
 // A VM starts processes while it is moved into its cgroup, so the move looks
 // again before it gives up.
@@ -12,6 +22,9 @@ const RELEASE_ATTEMPTS = 20
 const RELEASE_RETRY_MS = 50
 
 export type CpuQuota = { mode: 'cgroup', base: string } | { mode: 'none', reason: string }
+
+// The shared CPU ceiling (HOBWORK_GUEST_CPUS) and where guest cgroups live.
+export type GuestCpu = { quota: CpuQuota; maxCpus: number }
 
 export type CgroupIo = {
   read(path: string): string
@@ -38,9 +51,34 @@ export function cpuQuota(): CpuQuota {
   return cached
 }
 
-// Whether the host can hold a VM to a share of a core, by really making one:
-// a kernel or a container can allow every piece of this and still refuse the
-// quota, and the answer decides what the defaults and hobwork.json may say.
+let configuredMaxCpus: number | undefined
+
+// The most CPU all guests together may use. Set from HOBWORK_GUEST_CPUS before
+// any guest starts.
+export function configureGuestCpu(maxCpus: number): void {
+  configuredMaxCpus = maxCpus
+}
+
+// Without an explicit maximum the host keeps one core for itself, its own
+// processes and everything else running on the machine.
+export function defaultGuestCpus(cpuCount: number): number {
+  return Math.max(1, cpuCount - 1)
+}
+
+export function guestCpu(quota: CpuQuota = cpuQuota()): GuestCpu {
+  return { quota, maxCpus: configuredMaxCpus ?? defaultGuestCpus(cpus().length) }
+}
+
+// Weight of a guest asking for `cpus`: proportional to the vCPUs it asks for,
+// so contended guests split the shared ceiling the way their requests compare.
+export function cpuWeight(cpus: number): number {
+  return Math.min(MAX_WEIGHT, Math.max(1, Math.round(cpus * WEIGHT_PER_CPU)))
+}
+
+// Whether the host can share CPU with a guest at all, by really making a
+// cgroup: a kernel or a container can allow every piece of this and still
+// refuse the quota, and the answer decides what the defaults and hobwork.json
+// may say.
 export function probeCpuQuota(platform: NodeJS.Platform, io: CgroupIo): CpuQuota {
   if (platform !== 'linux') return { mode: 'none', reason: 'it does not run Linux' }
   const mountinfo = tryRead('/proc/self/mountinfo', io)
@@ -157,7 +195,7 @@ function tryWrite(path: string, value: string, io: CgroupIo): boolean {
 // The reason a VM cannot be held to `cpus`, or undefined when it can.
 export function cpuShareProblem(cpus: number, quota: CpuQuota = cpuQuota()): string | undefined {
   if (Number.isInteger(cpus) || quota.mode === 'cgroup') return undefined
-  return `this host cannot cap a VM at ${cpus} vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`
+  return `this host cannot limit a VM to ${cpus} vCPUs, because ${quota.reason}. Ask for a whole number of vCPUs, at least 1.`
 }
 
 export function assertCpuShare(cpus: number, where: string, quota: CpuQuota = cpuQuota()): void {
@@ -165,29 +203,62 @@ export function assertCpuShare(cpus: number, where: string, quota: CpuQuota = cp
   if (problem) throw new Error(`${where}: ${problem}`)
 }
 
-export type CpuCap = { readonly dir: string, release(): Promise<void> }
+export type CpuShare = {
+  readonly dir: string
+  // Rewrites the weight, for a guest whose share changed while it runs.
+  update(cpus: number): void
+  release(): Promise<void>
+}
 
-// Holds QEMU and every process below it to `cpus` of a core, and resolves only
-// once they are all inside the cgroup, so the share is in force and not just
-// written down. Removing it afterwards is the caller's job, when QEMU is gone.
-export async function capVmCpu(quota: CpuQuota, pid: number, cpus: number, io: CgroupIo = realIo): Promise<CpuCap> {
-  if (quota.mode !== 'cgroup') throw new Error(`this host cannot cap the VM at ${cpus} vCPUs, because ${quota.reason}`)
-  const dir = join(quota.base, `vm-${pid}`)
+// Creates (or reopens) the cgroup all guests run under and writes the ceiling
+// they share to it. It holds no processes, so it can hand the cpu controller to
+// its children, which is where each guest's weight lives.
+export function openGuestSlice(quota: CpuQuota, maxCpus: number, io: CgroupIo = realIo): string {
+  if (quota.mode !== 'cgroup') throw new Error(`this host cannot limit guest CPU, because ${quota.reason}`)
+  const dir = join(quota.base, GUESTS)
+  io.mkdir(dir)
+  io.write(join(dir, 'cpu.max'), `${Math.max(1000, Math.round(maxCpus * PERIOD_US))} ${PERIOD_US}`)
+  io.write(join(dir, 'cgroup.subtree_control'), '+cpu')
+  return dir
+}
+
+// Puts a guest under the shared ceiling with a weight for `cpus`, and resolves
+// only once the process and everything below it is inside its cgroup, so the
+// share is in force and not just written down. Removing it afterwards is the
+// caller's job, when the guest is gone.
+export async function shareGuestCpu(
+  guest: GuestCpu,
+  kind: string,
+  pid: number,
+  cpus: number,
+  io: CgroupIo = realIo,
+): Promise<CpuShare> {
+  if (guest.quota.mode !== 'cgroup') {
+    throw new Error(`this host cannot share CPU with the ${kind}, because ${guest.quota.reason}`)
+  }
+  const slice = openGuestSlice(guest.quota, guest.maxCpus, io)
+  const dir = join(slice, `${kind}-${pid}`)
   try {
     io.mkdir(dir)
-    io.write(join(dir, 'cpu.max'), `${Math.max(1000, Math.round(cpus * PERIOD_US))} ${PERIOD_US}`)
+    io.write(join(dir, 'cpu.weight'), String(cpuWeight(cpus)))
   } catch (err) {
     await releaseCgroup(dir, io)
-    throw new Error(`this host cannot cap the VM at ${cpus} vCPUs (${messageOf(err)})`)
+    throw new Error(`this host cannot set the ${kind}'s CPU share at ${cpus} vCPUs (${messageOf(err)})`)
   }
   const left = await moveInto(pid, dir, io)
   if (left.length) {
     await releaseCgroup(dir, io)
     throw new Error(
-      `could not hold the VM to ${cpus} vCPUs: ${left.length} of its processes stayed outside its cgroup (${left.join(', ')})`,
+      `could not set the ${kind}'s CPU share at ${cpus} vCPUs: ${left.length} of its processes stayed outside its cgroup (${left.join(', ')})`,
     )
   }
-  return { dir, release: () => releaseCgroup(dir, io) }
+  return {
+    dir,
+    update(next) {
+      io.write(join(dir, 'cpu.weight'), String(cpuWeight(next)))
+    },
+    release: () => releaseCgroup(dir, io),
+  }
 }
 
 async function moveInto(pid: number, dir: string, io: CgroupIo): Promise<number[]> {

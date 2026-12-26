@@ -43,6 +43,7 @@ import { callRoute, jsonBody } from './runtime/http.ts'
 import { runUploadTriggers } from './runtime/uploads.ts'
 import { createRuntime } from './runtime/runtime.ts'
 import { budgetedSandboxFactory, loadMemoryOvercommit } from './sandbox/budget.ts'
+import { configureGuestCpu } from './sandbox/cpu-quota.ts'
 import { createGondolinSandbox } from './sandbox/gondolin.ts'
 import { createVmScheduler } from './sandbox/scheduler.ts'
 import { imageDir, imageExists } from './sandbox/image.ts'
@@ -56,6 +57,7 @@ import { createWorkspaceApi } from './workspace-api.ts'
 import { createWorkspaceManager, type InteractiveWorkspaceVm, type WorkspaceManager } from './workspaces.ts'
 
 const config = loadConfig()
+configureGuestCpu(config.guestCpus)
 const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir }
 
 // Keeps hooks current in repos created by an older host version.

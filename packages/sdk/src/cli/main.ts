@@ -5,6 +5,7 @@
 import { spawn } from 'node:child_process'
 import { request } from 'node:http'
 import { createInterface } from 'node:readline'
+import { runDocs } from './docs.ts'
 
 const BASE_URL = process.env.HOBWORK_INTERNAL_URL ?? 'http://hobwork.internal'
 const FOLLOW_WAIT_SECONDS = 25
@@ -25,7 +26,10 @@ const USAGE = `Usage: hobwork <command>
   sql "<statement>"      run one SQL statement on the branch DB, a copy of the
                          production DB taken when the workspace VM started
   ha state <entity_id>   a Home Assistant entity's state and attributes
-  ha states [<domain>]   every entity's state, or those of one domain (light, sensor, ...)`
+  ha states [<domain>]   every entity's state, or those of one domain (light, sensor, ...)
+  docs [list|search|retrieve] [arg]
+                         offline host guides from /opt/hobwork/docs
+                         (list guides, search "<query>", retrieve <id>; list [category])`
 
 type CliResult = { output: string; ok: boolean; cursor?: number }
 
@@ -184,6 +188,9 @@ async function main(argv: string[]): Promise<void> {
       return sql(text(args, 'SQL statement'))
     case 'ha':
       return ha(args)
+    case 'docs':
+      process.exitCode = runDocs(args)
+      return
     case 'invocations':
       return print(await call('GET', `/v1/workspace/invocations?limit=${count(args, 20)}${branch(args)}`))
     case undefined:

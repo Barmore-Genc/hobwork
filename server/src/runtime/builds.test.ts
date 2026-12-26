@@ -1,12 +1,14 @@
-import { existsSync, readFileSync, statSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { startHostPipelineVm } from '../pipeline/host-backend.ts'
 import type { StartPipelineVm } from '../pipeline/runner.ts'
+import type { PipelineBackend } from '../pipeline/backend.ts'
 import { createProject } from '../projects.ts'
 import { createTestHost } from '../test-host.ts'
 import { fakePackageJson, seedMain } from '../test-project.ts'
-import { createBuilder } from './builds.ts'
+import { createBuilder, saveBuild } from './builds.ts'
+import { testComponent } from '../test-wasm.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
 
@@ -77,4 +79,38 @@ test('keeps execute bits on built entrypoints', async () => {
   })
   const dir = await createBuilder(host, startHostPipelineVm).ensure('filament', commit)
   expect(statSync(join(dir, 'server')).mode & 0o111).not.toBe(0)
+})
+
+
+test('validates Wasm components before storing a build', async () => {
+  const project = {
+    'package.json': fakePackageJson({ build: 'true' }),
+    'hobwork.json': JSON.stringify({ runtime: 'wasm', routes: { 'GET /x': { handler: 'src/x.ts' } } }),
+  }
+  const makeBackend = (bytes: Uint8Array): PipelineBackend => ({
+    runtime: 'wasm',
+    async start(options) {
+      return {
+        async stop() {},
+        async exec(command, execOptions) {
+          const vm = await startHostPipelineVm(options)
+          const result = await vm.exec(command, execOptions)
+          mkdirSync(join(options.dir, 'dist'), { recursive: true })
+          writeFileSync(join(options.dir, 'dist', 'handler.wasm'), bytes)
+          return result
+        },
+      }
+    },
+    async saveArtifact(input) {
+      return saveBuild(input.host, input)
+    },
+  })
+  const commit = await seedMain(host, 'filament', project)
+  const dir = await createBuilder(host, makeBackend(testComponent())).ensure('filament', commit)
+  expect(existsSync(join(dir, 'handler.wasm'))).toBe(true)
+
+  const badCommit = await seedMain(host, 'filament', { ...project, description: 'bad' })
+  await expect(createBuilder(host, makeBackend(testComponent({ exports: [] }))).ensure('filament', badCommit)).rejects.toThrow(
+    /does not export/,
+  )
 })

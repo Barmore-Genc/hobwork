@@ -11,7 +11,9 @@ import { FAKE_PROJECT, fakePackageJson, seedMain } from '../test-project.ts'
 import type { ExecResult } from '../workspaces.ts'
 import { extraDependencies, platformPackages } from '../platform.ts'
 import { failInterruptedRuns, getRun, latestRun, runPipeline, type PipelineOptions, type PipelineVm } from './runner.ts'
+import type { StartPipelineVmOptions } from './backend.ts'
 import type { PipelineBackend } from './backend.ts'
+import { testComponent } from '../test-wasm.ts'
 
 let host: ReturnType<typeof createTestHost>
 let commands: string[]
@@ -312,4 +314,97 @@ test('a custom pipeline backend receives the runtime and stores the detected art
   expect(run.status).toBe('passed')
   expect(started).toEqual([{ runtime: 'vm', kind: 'pipeline', project: 'filament' }])
   expect(saved).toEqual([{ kind: 'dist', runtime: 'vm' }])
+})
+
+
+test('runs Wasm pipeline steps in the builder backend and validates the component before saving', async () => {
+  const saved: { kind?: string; runtime?: string }[] = []
+  const backend: PipelineBackend = {
+    runtime: 'wasm',
+    async start(options) {
+      expect(options.runtime).toBe('wasm')
+      expect(options.language).toBe('node')
+      return {
+        async stop() {},
+        async exec(command) {
+          mkdirSync(join(options.dir, 'dist'), { recursive: true })
+          writeFileSync(join(options.dir, 'dist', 'handler.wasm'), testComponent())
+          return { exitCode: 0, stdout: `ran ${command}\n`, stderr: '' }
+        },
+      }
+    },
+    async saveArtifact(input) {
+      saved.push({ kind: input.kind, runtime: input.runtime })
+      return '/stored'
+    },
+  }
+  const files = {
+    'package.json': fakePackageJson({ build: 'true' }),
+    'hobwork.json': JSON.stringify({ runtime: 'wasm', routes: { 'GET /x': { handler: 'src/x.ts' } } }),
+  }
+  const run = await runPipeline(host, { backend }, { project: 'filament', ...(await seed(files)) })
+  expect(run.status).toBe('passed')
+  expect(saved).toEqual([{ kind: 'wasm-component', runtime: 'wasm' }])
+})
+
+test('fails a Wasm pipeline build with unsupported imports before saving the artifact', async () => {
+  const saved: string[] = []
+  const backend: PipelineBackend = {
+    runtime: 'wasm',
+    async start(options) {
+      return {
+        async stop() {},
+        async exec(command) {
+          mkdirSync(join(options.dir, 'dist'), { recursive: true })
+          writeFileSync(join(options.dir, 'dist', 'handler.wasm'), testComponent({ imports: ['wasi:filesystem/types@0.2.12'] }))
+          return { exitCode: 0, stdout: `ran ${command}\n`, stderr: '' }
+        },
+      }
+    },
+    async saveArtifact() {
+      saved.push('saved')
+      return '/stored'
+    },
+  }
+  const run = await runPipeline(host, { backend }, {
+    project: 'filament',
+    ...(await seed({
+      'package.json': fakePackageJson({ build: 'true' }),
+      'hobwork.json': JSON.stringify({ runtime: 'wasm', routes: { 'GET /x': { handler: 'src/x.ts' } } }),
+    })),
+  })
+  expect(run.status).toBe('failed')
+  expect(run.failedStep).toBe('build')
+  expect(run.steps.find((s) => s.name === 'build')?.output).toContain('unsupported interface "wasi:filesystem/types@0.2.12"')
+  expect(saved).toEqual([])
+})
+
+test('uses the wasm runtime config when building the plan so build output is not mistaken for a VM dist', async () => {
+  const seen: StartPipelineVmOptions[] = []
+  const backend: PipelineBackend = {
+    runtime: 'wasm',
+    async start(options) {
+      seen.push(options)
+      return {
+        async stop() {},
+        async exec() {
+          mkdirSync(join(options.dir, 'dist'), { recursive: true })
+          writeFileSync(join(options.dir, 'dist', 'handler.wasm'), testComponent())
+          return { exitCode: 0, stdout: '', stderr: '' }
+        },
+      }
+    },
+    async saveArtifact() {
+      return '/stored'
+    },
+  }
+  const run = await runPipeline(host, { backend }, {
+    project: 'filament',
+    ...(await seed({
+      'package.json': fakePackageJson({ build: 'true' }),
+      'hobwork.json': JSON.stringify({ runtime: 'wasm', scripts: { build: 'true' } }),
+    })),
+  })
+  expect(run.status).toBe('passed')
+  expect(seen[0]).toMatchObject({ runtime: 'wasm', language: 'node' })
 })

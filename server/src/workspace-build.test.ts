@@ -183,3 +183,31 @@ test('exposes hobwork build and test through the workspace API and CLI', async (
     await new Promise<void>((done) => server.close(() => done()))
   }
 })
+
+
+test('plans Wasm workspace commands from the committed runtime and language toolchain', async () => {
+  await seedMain(host, 'filament')
+  await seedBranch(host, 'filament', 'wasm-branch', {
+    'go.mod': 'module example.com/house/tool\n\ngo 1.24\n',
+    'go.sum': '',
+    'cmd/tool/main.go': 'package main\nfunc main() {}\n',
+    'hobwork.json': JSON.stringify({ runtime: 'wasm' }),
+  })
+  const workspaces = createWorkspaceManager<ExecWorkspaceVm>(host)
+  const commands: string[] = []
+  const fake = fakePodmanRunner({
+    images: IMAGES,
+    onExec: (args, options) => {
+      commands.push(args.at(-1)!)
+      options.onOutput?.({ stream: 'stdout', text: 'ok\n' })
+      return Promise.resolve({ exitCode: 0, timedOut: false, killed: false, stdout: '', stderr: '' })
+    },
+  })
+  const backend = createPodmanBuildBackend({ runner: fake.runner, tmpBase: mkdtempSync(join(tmpdir(), 'hb-ws-')) })
+  const service = createWorkspaceBuildService({ host, workspaces, backend })
+  expect((await service.run('filament', 'wasm-branch', 'build')).ok).toBe(true)
+  expect(commands).toContain('mkdir -p dist && tinygo build -target=wasip2 -o dist/tool.wasm ./cmd/tool')
+  commands.length = 0
+  expect((await service.run('filament', 'wasm-branch', 'test')).ok).toBe(true)
+  expect(commands).toContain('go test -mod=readonly ./...')
+})

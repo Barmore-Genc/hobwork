@@ -181,7 +181,7 @@ describe.runIf(process.env.HOBWORK_VM_TESTS === '1')('project DBs, secrets and e
       // Node does not strip types under node_modules, so the client is copied out.
       command:
         'cp -r /opt/hobwork/platform/node_modules/@hobwork/sdk/src /tmp/sdk-src && ' +
-        `node --input-type=module -e "import { createDbClient, httpDbSender } from '/tmp/sdk-src/runner/db-client.ts'; ` +
+        `node --input-type=module -e "import { createDbClient } from '/tmp/sdk-src/runner/db-client.ts'; import { httpDbSender } from '/tmp/sdk-src/runner/http-senders.ts'; ` +
         `const db = createDbClient(httpDbSender('http://hobwork.internal')); console.log(JSON.stringify(await db.query('SELECT label FROM hits')))"`,
     })
     expect(client, client).toContain('[{"label":"branch"}]')

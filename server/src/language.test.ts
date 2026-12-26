@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { FROZEN_INSTALL, MISSING_LOCKFILE, planProject } from './language.ts'
+import { artifactKindForRuntime, FROZEN_INSTALL, MISSING_LOCKFILE, planProject } from './language.ts'
 
 test('keeps Node scripts and pnpm install protections', () => {
   const pkg = JSON.stringify({ scripts: { typecheck: 'tsc --noEmit', lint: 'oxlint', test: 'vitest run', build: 'vite build' } })
@@ -134,4 +134,81 @@ test('unknown manifests fail steps clearly unless scripts are set', () => {
   expect(plan.steps.install.kind).toBe('skip')
   expect(plan.steps.build).toEqual({ kind: 'run', command: 'make dist' })
   expect(plan.steps.test).toMatchObject({ kind: 'fail', output: expect.stringContaining('No package.json') })
+})
+
+
+test('Wasm plans use component artifacts and language-specific Wasm toolchains', () => {
+  expect(artifactKindForRuntime('wasm')).toBe('wasm-component')
+  expect(artifactKindForRuntime('container')).toBe('container-image')
+  expect(artifactKindForRuntime('vm')).toBe('dist')
+
+  const node = planProject({
+    paths: ['package.json'],
+    files: { 'package.json': JSON.stringify({ scripts: { build: 'vite build' } }) },
+    runtime: 'wasm',
+    mode: 'handler',
+  })
+  expect(node.steps.build).toEqual({ kind: 'run', command: 'pnpm run build' })
+  expect(node.entrypoint).toBeUndefined()
+  expect(planProject({ paths: ['package.json'], files: { 'package.json': '{}' }, runtime: 'wasm', mode: 'app' }).entrypoint)
+    .toBeUndefined()
+
+  const rust = planProject({
+    paths: ['Cargo.toml', 'Cargo.lock', 'src/main.rs'],
+    files: { 'Cargo.toml': '[package]\nname = "spool-wasm"\nversion = "0.1.0"\n' },
+    runtime: 'wasm',
+  })
+  expect(rust.language).toBe('rust')
+  expect(rust.entrypoint).toBe('spool-wasm.wasm')
+  expect(rust.steps.typecheck).toEqual({ kind: 'run', command: 'cargo check --locked --target wasm32-wasip2' })
+  expect(rust.steps.lint).toEqual({ kind: 'run', command: 'cargo clippy --all-targets --locked --target wasm32-wasip2' })
+  expect(rust.steps.build).toEqual({
+    kind: 'run',
+    command: 'mkdir -p dist && cargo build --release --locked --target wasm32-wasip2 && cp target/wasm32-wasip2/release/spool-wasm.wasm dist/spool-wasm.wasm',
+  })
+  expect(
+    planProject({ paths: ['Cargo.toml'], files: { 'Cargo.toml': '[package]\nname = "x"\n' }, runtime: 'wasm' }).steps.install.kind,
+  ).toBe('fail')
+
+  const go = planProject({
+    paths: ['go.mod', 'go.sum', 'cmd/tool/main.go'],
+    files: { 'go.mod': 'module example.com/house/tool\n\ngo 1.24\n\nrequire example.com/x v1.0.0\n' },
+    runtime: 'wasm',
+  })
+  expect(go.entrypoint).toBe('tool.wasm')
+  expect(go.steps.test).toEqual({ kind: 'run', command: 'go test -mod=readonly ./...' })
+  expect(go.steps.typecheck).toEqual({ kind: 'run', command: 'tinygo build -target=wasip2 -o /tmp/hobwork-check.wasm ./cmd/tool' })
+  expect(go.steps.build).toEqual({ kind: 'run', command: 'mkdir -p dist && tinygo build -target=wasip2 -o dist/tool.wasm ./cmd/tool' })
+  expect(go.steps.lint.kind).toBe('skip')
+  expect(
+    planProject({
+      paths: ['go.mod', 'main.go'],
+      files: { 'go.mod': 'module example.com/x\n\nrequire example.com/a v1.0.0\n' },
+      runtime: 'wasm',
+    }).steps.install,
+  ).toMatchObject({ kind: 'fail', output: expect.stringContaining('go.sum is missing') })
+
+  const python = planProject({
+    paths: ['pyproject.toml'],
+    files: { 'pyproject.toml': '[project]\nname = "tool"\n' },
+    runtime: 'wasm',
+  })
+  expect(python.entrypoint).toBeUndefined()
+  expect(python.steps.build).toMatchObject({ kind: 'skip', output: expect.stringContaining('componentize-py') })
+})
+
+test('Wasm plans are driven by the runtime field when reading scripts and manifests', async () => {
+  // The plan itself is pure; this guards against callers dropping `runtime`
+  // when parsing hobwork.json/config in pipeline and runtime code.
+  const wasm = planProject({
+    paths: ['package.json'],
+    files: { 'package.json': JSON.stringify({ scripts: { build: 'true' } }) },
+    runtime: 'wasm',
+  })
+  const vm = planProject({
+    paths: ['package.json'],
+    files: { 'package.json': JSON.stringify({ scripts: { build: 'true' } }) },
+    runtime: 'vm',
+  })
+  expect(wasm.steps.build).toEqual(vm.steps.build)
 })

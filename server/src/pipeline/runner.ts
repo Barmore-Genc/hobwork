@@ -17,6 +17,7 @@ import {
   type BuildPlan,
 } from '../language.ts'
 import { parseProjectConfig, type ProjectConfig, type ScriptName } from '../runtime/config.ts'
+import { validateWasmBuild } from '../runtime/wasm-component.ts'
 import { checkInstallConfig, describeAllowedBuildsChange, explainFrozenInstallFailure } from './pnpm-settings.ts'
 import { checkViteConfig, validateHobworkJson } from './validate.ts'
 import { checkout, readBlob, readInstallConfig } from './files.ts'
@@ -142,7 +143,7 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
           // The validate step reports a bad hobwork.json before any step uses this.
         }
       }
-      const plan = planProject(await readLanguageInput(gitDir, commit, config?.scripts, config?.mode))
+      const plan = planProject(await readLanguageInput(gitDir, commit, config?.scripts, config?.mode, config?.runtime))
       return { plan, ...(config ? { config } : {}) }
     })()
     return planPromise
@@ -223,7 +224,8 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
       const previous = await readBlob(gitDir, `${commit}^`, 'pnpm-workspace.yaml')
       const notice = describeAllowedBuildsChange(previous, workspaceFile)
       const { plan, config } = await buildPlan()
-      if (config?.mode === 'app' && config.entrypoint === undefined && plan.entrypoint === undefined) {
+      const declaredRuntime = config?.runtime ?? candidate.runtime ?? 'vm'
+      if (declaredRuntime !== 'wasm' && config?.mode === 'app' && config.entrypoint === undefined && plan.entrypoint === undefined) {
         return {
           status: 'failed',
           output:
@@ -253,13 +255,20 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
       // The sandbox is stopped first: while it runs, build code can still change dist/ as the copy reads it.
       if (outcome.status !== 'failed') {
         if (!backend) throw new Error('This Hobwork host cannot run the pipeline: no pipeline build backend is configured')
+        const { plan } = await buildPlan()
+        const checkoutDir = await dir()
         await stopVm()
+        if (runtime === 'wasm') {
+          // Validate the component after the builder stops, before the artifact
+          // is stored, so unsupported imports fail the pipeline instead of a deploy.
+          validateWasmBuild(join(checkoutDir, 'dist'), plan.entrypoint)
+        }
         await backend.saveArtifact({
           host,
           project: candidate.project,
           gitDir,
           commit,
-          dir: await dir(),
+          dir: checkoutDir,
           kind: artifactKindForRuntime(runtime),
           runtime,
         })

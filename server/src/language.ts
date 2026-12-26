@@ -1,6 +1,6 @@
 import { git } from './git.ts'
 import { extraDependencies } from './platform.ts'
-import type { AppMode, Entrypoint, ProjectScripts, ScriptName } from './runtime/config.ts'
+import type { AppMode, Entrypoint, ProjectScripts, RuntimeName, ScriptName } from './runtime/config.ts'
 
 // Frozen install command for Node extras. `--ignore-pnpmfile` is a second line
 // behind the validate step: a pnpmfile is code that runs during install and
@@ -50,6 +50,7 @@ export type LanguageInput = {
   files: Partial<Record<'package.json' | 'Cargo.toml' | 'go.mod' | 'pyproject.toml' | 'pnpm-lock.yaml', string>>
   scripts?: ProjectScripts
   mode?: AppMode
+  runtime?: RuntimeName
 }
 
 export type StepResolution =
@@ -169,6 +170,7 @@ function nodeEntrypoint(pkg: Record<string, unknown>): Entrypoint | undefined {
 export function planProject(input: LanguageInput): BuildPlan {
   const present = MANIFESTS.filter(([, path]) => input.paths.includes(path) || input.files[path] !== undefined)
   const scripts = input.scripts ?? {}
+  const runtime = input.runtime ?? 'vm'
   const ambiguous = present.length > 1 ? present.map(([language]) => language) : undefined
   const language = present.length === 1 ? present[0]![0] : undefined
 
@@ -217,50 +219,91 @@ export function planProject(input: LanguageInput): BuildPlan {
       plans.lint = run('pnpm run lint')
       plans.test = run('pnpm run test')
       plans.build = run('pnpm run build')
-      if (input.mode === 'app') entrypoint = nodeEntrypoint(pkg)
+      // A Wasm TypeScript/JavaScript hob builds a component from the Vite
+      // handler bundle; its entrypoint is the resulting dist/*.wasm file,
+      // chosen automatically (or explicitly with hobwork.json entrypoint).
+      if (input.mode === 'app' && runtime !== 'wasm') entrypoint = nodeEntrypoint(pkg)
     }
   } else if (language === 'rust') {
     const cargo = input.files['Cargo.toml'] ?? ''
     const { packageName, bins } = cargoTargets(cargo)
     const mainTarget = bins.length === 1 ? bins[0] : bins.length === 0 && packageName && input.paths.includes('src/main.rs') ? packageName : undefined
     const copyTargets = bins.length > 0 ? bins : mainTarget ? [mainTarget] : []
-    if (mainTarget) entrypoint = mainTarget
-    plans.install = input.paths.includes('Cargo.lock')
-      ? run('cargo fetch --locked')
-      : fail('Cargo.lock is missing. Run cargo fetch in the workspace, then commit Cargo.lock')
-    plans.typecheck = run('cargo check --locked')
-    plans.lint = run('cargo clippy --all-targets --locked')
-    plans.test = run('cargo test --locked')
-    plans.build = run(
-      copyTargets.length > 0
-        ? `mkdir -p dist && cargo build --release --locked && cp ${copyTargets.map((name) => `target/release/${name} dist/${name}`).join(' ')}`
-        : 'cargo build --release --locked',
-    )
+    if (runtime === 'wasm') {
+      const wasmName = mainTarget ?? (bins.length === 1 ? bins[0] : undefined)
+      if (wasmName) entrypoint = `${wasmName}.wasm`
+      plans.install = input.paths.includes('Cargo.lock')
+        ? run('cargo fetch --locked')
+        : fail('Cargo.lock is missing. Run cargo fetch in the workspace, then commit Cargo.lock')
+      plans.typecheck = run('cargo check --locked --target wasm32-wasip2')
+      plans.lint = run('cargo clippy --all-targets --locked --target wasm32-wasip2')
+      plans.test = run('cargo test --locked')
+      plans.build = run(
+        wasmName
+          ? `mkdir -p dist && cargo build --release --locked --target wasm32-wasip2 && cp target/wasm32-wasip2/release/${wasmName}.wasm dist/${wasmName}.wasm`
+          : 'cargo build --release --locked --target wasm32-wasip2',
+      )
+    } else {
+      if (mainTarget) entrypoint = mainTarget
+      plans.install = input.paths.includes('Cargo.lock')
+        ? run('cargo fetch --locked')
+        : fail('Cargo.lock is missing. Run cargo fetch in the workspace, then commit Cargo.lock')
+      plans.typecheck = run('cargo check --locked')
+      plans.lint = run('cargo clippy --all-targets --locked')
+      plans.test = run('cargo test --locked')
+      plans.build = run(
+        copyTargets.length > 0
+          ? `mkdir -p dist && cargo build --release --locked && cp ${copyTargets.map((name) => `target/release/${name} dist/${name}`).join(' ')}`
+          : 'cargo build --release --locked',
+      )
+    }
   } else if (language === 'go') {
     const goMod = input.files['go.mod'] ?? ''
     const { moduleName, cmdDirs, rootMain } = goTargets(goMod, input.paths)
     const requires = /^\s*require\b/m.test(goMod)
     const target = cmdDirs.length === 1 ? cmdDirs[0] : cmdDirs.length === 0 && rootMain ? moduleName : undefined
-    if (target) entrypoint = target
-    plans.install =
-      input.paths.includes('go.sum')
-        ? run('go mod download')
-        : requires
-          ? fail('go.sum is missing. Run go mod tidy in the workspace, then commit go.sum')
-          : skip('No Go dependencies to install')
-    plans.typecheck = run('go build -mod=readonly ./...')
-    plans.lint = run('go vet -mod=readonly ./...')
-    plans.test = run('go test -mod=readonly ./...')
-    plans.build = run(
-      cmdDirs.length === 1
-        ? `mkdir -p dist && go build -mod=readonly -o dist/${cmdDirs[0]} ./cmd/${cmdDirs[0]}`
+    if (runtime === 'wasm') {
+      if (target) entrypoint = `${target}.wasm`
+      plans.install =
+        input.paths.includes('go.sum')
+          ? run('go mod download')
+          : requires
+            ? fail('go.sum is missing. Run go mod tidy in the workspace, then commit go.sum')
+            : skip('No Go dependencies to install')
+      plans.typecheck = cmdDirs.length === 1
+        ? run(`tinygo build -target=wasip2 -o /tmp/hobwork-check.wasm ./cmd/${cmdDirs[0]}`)
         : cmdDirs.length === 0 && rootMain && moduleName
-          ? `mkdir -p dist && go build -mod=readonly -o dist/${moduleName} .`
-          : 'go build -mod=readonly ./...',
-    )
+          ? run('tinygo build -target=wasip2 -o /tmp/hobwork-check.wasm .')
+          : fail('A Wasm Go hob needs one main package in cmd/<name> or main.go, or set "scripts.typecheck" and "scripts.build" in hobwork.json')
+      plans.lint = skip('TinyGo has no separate lint step; set "scripts.lint" in hobwork.json to run one')
+      plans.test = run('go test -mod=readonly ./...')
+      plans.build = cmdDirs.length === 1
+        ? run(`mkdir -p dist && tinygo build -target=wasip2 -o dist/${cmdDirs[0]}.wasm ./cmd/${cmdDirs[0]}`)
+        : cmdDirs.length === 0 && rootMain && moduleName
+          ? run(`mkdir -p dist && tinygo build -target=wasip2 -o dist/${moduleName}.wasm .`)
+          : fail('A Wasm Go hob needs one main package in cmd/<name> or main.go, or set "scripts.build" in hobwork.json')
+    } else {
+      if (target) entrypoint = target
+      plans.install =
+        input.paths.includes('go.sum')
+          ? run('go mod download')
+          : requires
+            ? fail('go.sum is missing. Run go mod tidy in the workspace, then commit go.sum')
+            : skip('No Go dependencies to install')
+      plans.typecheck = run('go build -mod=readonly ./...')
+      plans.lint = run('go vet -mod=readonly ./...')
+      plans.test = run('go test -mod=readonly ./...')
+      plans.build = run(
+        cmdDirs.length === 1
+          ? `mkdir -p dist && go build -mod=readonly -o dist/${cmdDirs[0]} ./cmd/${cmdDirs[0]}`
+          : cmdDirs.length === 0 && rootMain && moduleName
+            ? `mkdir -p dist && go build -mod=readonly -o dist/${moduleName} .`
+            : 'go build -mod=readonly ./...',
+      )
+    }
   } else if (language === 'python') {
     const pyproject = input.files['pyproject.toml'] ?? ''
-    entrypoint = pythonTargets(pyproject, input.paths)
+    if (runtime !== 'wasm') entrypoint = pythonTargets(pyproject, input.paths)
     plans.install = input.paths.includes('requirements.txt')
       ? run('python3 -m pip install -r requirements.txt')
       : input.paths.includes('uv.lock')
@@ -269,7 +312,9 @@ export function planProject(input: LanguageInput): BuildPlan {
     plans.typecheck = skip('No Python typecheck command; set "scripts.typecheck" in hobwork.json to run one')
     plans.lint = skip('No Python lint command; set "scripts.lint" in hobwork.json to run one')
     plans.test = run(input.paths.some((path) => /^tests\/.+\.py$/.test(path)) ? 'python3 -m unittest discover -s tests' : 'python3 -m unittest discover')
-    plans.build = skip('No Python build command; set "scripts.build" in hobwork.json to produce dist/')
+    plans.build = runtime === 'wasm'
+      ? skip('No Python Wasm build command; set "scripts.build" in hobwork.json to emit dist/<name>.wasm (for example with componentize-py)')
+      : skip('No Python build command; set "scripts.build" in hobwork.json to produce dist/')
   }
 
   // Explicit overrides win over every detected default.
@@ -297,6 +342,7 @@ export async function readLanguageInput(
   commit: string,
   scripts: ProjectScripts | undefined,
   mode: AppMode | undefined,
+  runtime?: RuntimeName,
 ): Promise<LanguageInput> {
   const tree = await git(['--git-dir', gitDir, 'ls-tree', '-r', '--name-only', commit])
   const paths = tree.split('\n').filter(Boolean)
@@ -310,7 +356,7 @@ export async function readLanguageInput(
       files[path] = content
     }),
   )
-  return { paths, files, ...(scripts ? { scripts } : {}), ...(mode ? { mode } : {}) }
+  return { paths, files, ...(scripts ? { scripts } : {}), ...(mode ? { mode } : {}), ...(runtime ? { runtime } : {}) }
 }
 
 // For callers that already have the scripts/mode from hobwork.json (runtime and builds).
@@ -319,6 +365,7 @@ export async function planProjectAtCommit(
   commit: string,
   scripts: ProjectScripts | undefined,
   mode: AppMode | undefined,
+  runtime?: RuntimeName,
 ): Promise<BuildPlan> {
-  return planProject(await readLanguageInput(gitDir, commit, scripts, mode))
+  return planProject(await readLanguageInput(gitDir, commit, scripts, mode, runtime))
 }

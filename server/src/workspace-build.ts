@@ -60,7 +60,7 @@ export function createWorkspaceBuildService(options: WorkspaceBuildServiceOption
     const pnpmProblems = checkInstallConfig(await readInstallConfig(repo, commit))
     if (pnpmProblems.length) return { ok: false, output: pnpmProblems.join('\n') }
     const plan = planProject(
-      await readLanguageInput(repo, commit, config?.scripts, config?.mode),
+      await readLanguageInput(repo, commit, config?.scripts, config?.mode, runtime),
     )
     const commands = workspaceBuildCommands(plan, script)
     if ('fail' in commands) return { ok: false, output: commands.fail }

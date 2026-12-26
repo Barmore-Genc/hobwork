@@ -25,6 +25,7 @@ import { parseProjectConfig, type ProjectConfig } from './config.ts'
 import { checkInstallConfig, explainFrozenInstallFailure } from '../pipeline/pnpm-settings.ts'
 import { checkout, readBlob, readInstallConfig } from '../pipeline/files.ts'
 import type { PipelineBackend, StartPipelineVm } from '../pipeline/backend.ts'
+import { validateWasmBuild } from './wasm-component.ts'
 
 // A build is the project's dist/ after `pnpm run build`. Builds are keyed by
 // git tree rather than commit: a restore commits an old tree as a new commit,
@@ -155,7 +156,7 @@ export function createBuilder(host: Host, backendOrStartVm: PipelineBackend | St
         }
       }
       const runtime = config?.runtime ?? 'vm'
-      const plan = planProject(await readLanguageInput(gitDir, commit, config?.scripts, config?.mode))
+      const plan = planProject(await readLanguageInput(gitDir, commit, config?.scripts, config?.mode, runtime))
       const install = plan.steps.install
       const buildStep = plan.steps.build
       const failStep = (step: StepResolution) => {
@@ -194,6 +195,7 @@ export function createBuilder(host: Host, backendOrStartVm: PipelineBackend | St
       const running = vm
       await running.stop()
       vm = undefined
+      if (runtime === 'wasm') validateWasmBuild(join(dir, 'dist'), plan.entrypoint)
       return await backend.saveArtifact({
         host,
         project,

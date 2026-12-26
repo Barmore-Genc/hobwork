@@ -635,10 +635,18 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     const label = deployed.branch === undefined ? `runtime ${project} v${deployed.version}` : `preview ${project}/${deployed.branch}`
     let entrypoint: Entrypoint | undefined = deployed.config.entrypoint
     if (entrypoint === undefined && deployed.config.mode === 'app') {
-      const plan = await planProjectAtCommit(repoPath(host, project), deployed.commit, deployed.config.scripts, deployed.config.mode)
+      const plan = await planProjectAtCommit(
+        repoPath(host, project),
+        deployed.commit,
+        deployed.config.scripts,
+        deployed.config.mode,
+        runtimeName,
+      )
       entrypoint = plan.entrypoint
     }
-    if (deployed.config.mode === 'app' && entrypoint === undefined) {
+    // A Wasm component is the entrypoint itself; a single dist/*.wasm is
+    // selected automatically by the Wasm backend when none is configured.
+    if (deployed.config.mode === 'app' && entrypoint === undefined && runtimeName !== 'wasm') {
       throw new Error(
         'app mode needs an entrypoint: set "entrypoint" in hobwork.json or add a manifest (package.json main/bin/start, Cargo.toml, go.mod or pyproject.toml) the host can detect',
       )

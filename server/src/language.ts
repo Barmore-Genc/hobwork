@@ -10,6 +10,39 @@ export const MISSING_LOCKFILE = 'pnpm-lock.yaml is missing. Run pnpm install in 
 
 export type LanguageName = 'node' | 'rust' | 'go' | 'python'
 
+export const NPM_REGISTRY = 'registry.npmjs.org'
+
+// Package registries needed by build toolchains. Pipeline and workspace build
+// containers allow only these hosts for installs, never arbitrary egress.
+export const REGISTRY_EGRESS: Record<LanguageName, string[]> = {
+  node: [NPM_REGISTRY],
+  rust: ['crates.io', 'index.crates.io', 'static.crates.io'],
+  go: ['proxy.golang.org', 'sum.golang.org'],
+  python: ['pypi.org', 'files.pythonhosted.org'],
+}
+
+export function buildEgress(language?: LanguageName): string[] {
+  return language ? REGISTRY_EGRESS[language] : [NPM_REGISTRY]
+}
+
+// Containerfile RUN steps may install system packages or language dependencies
+// from the usual public registries, still only through the host build proxy.
+export const CONTAINERFILE_EGRESS = [
+  ...new Set([
+    ...Object.values(REGISTRY_EGRESS).flat(),
+    'dl-cdn.alpinelinux.org',
+    'deb.debian.org',
+    'security.debian.org',
+    'archive.ubuntu.com',
+    'security.ubuntu.com',
+    'registry-1.docker.io',
+    'auth.docker.io',
+    'production.cloudflare.docker.com',
+    'ghcr.io',
+    'pkg-containers.githubusercontent.com',
+  ]),
+]
+
 export type LanguageInput = {
   // Every path in the candidate tree, relative to the hob root.
   paths: string[]

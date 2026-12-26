@@ -3,7 +3,7 @@ import { readRegularFile } from './files.ts'
 import { parseHobworkJson } from '../../packages/sdk/src/hobwork-json.js'
 import { HeadTailOutput } from './mcp/output.ts'
 import { MIN_RELEASE_AGE_MINUTES } from './pipeline/pnpm-settings.ts'
-import type { LanguageName } from './language.ts'
+import { buildEgress } from './language.ts'
 import type { StartPipelineVm } from './pipeline/runner.ts'
 import { defaultResources, memorySize, resolveResources, type ResourceKind, type ResourceRequest } from './sandbox/budget.ts'
 import { extraDependencies } from './platform.ts'
@@ -382,15 +382,6 @@ export function workspaceVmBackend(
   }
 }
 
-// Package registries needed by build toolchains. Only these: pipeline installs
-// dependencies but never runs project code that needs arbitrary network.
-const REGISTRY_EGRESS: Record<LanguageName, string[]> = {
-  node: [NPM_REGISTRY],
-  rust: ['crates.io', 'index.crates.io', 'static.crates.io'],
-  go: ['proxy.golang.org', 'sum.golang.org'],
-  python: ['pypi.org', 'files.pythonhosted.org'],
-}
-
 export function pipelineVmBackend(options: GuestVmOptions): { start: StartPipelineVm; stopAll(): Promise<void> } {
   const running = new Set<Sandbox>()
   return {
@@ -399,7 +390,7 @@ export function pipelineVmBackend(options: GuestVmOptions): { start: StartPipeli
       // The checkout is fresh, so no VM has written to it yet.
       const hobworkJson = await readRegularFile(join(dir, 'hobwork.json'), 'hobwork.json').catch(() => undefined)
       const resources = await hobworkResources(hobworkJson, 'pipeline')
-      const egress = language ? REGISTRY_EGRESS[language] : [NPM_REGISTRY]
+      const egress = buildEgress(language)
       const base = sandboxOptions(options, dir, egress, kind, { kind, project, resources })
       const sandbox = await options.createSandbox({
         ...base,

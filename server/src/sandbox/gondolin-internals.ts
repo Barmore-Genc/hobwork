@@ -36,7 +36,7 @@ type ProtocolModule = {
 type ErrnoModule = { LINUX_ERRNO: { EIO: number } }
 type MitmModule = {
   resolveMitmCertDir(dir?: string): string
-  loadOrCreateMitmCaSync(dir: string): { certPem: string }
+  loadOrCreateMitmCaSync(dir: string): { certPem: string; keyPem: string }
 }
 
 const mounts = await load<MountsModule>('./vfs/mounts.js')
@@ -57,4 +57,15 @@ export async function mitmCaCertificate(): Promise<string> {
   const mitm = await load<MitmModule>('./mitm.js')
   const pem = mitm.loadOrCreateMitmCaSync(mitm.resolveMitmCertDir()).certPem
   return pem.endsWith('\n') ? pem : `${pem}\n`
+}
+
+// The CA key stays on the host. Container runtimes inject only the certificate
+// into the guest's trust stores and sign leaves here, the same way Gondolin does.
+export async function mitmCa(): Promise<{ keyPem: string; certPem: string }> {
+  const mitm = await load<MitmModule>('./mitm.js')
+  const ca = mitm.loadOrCreateMitmCaSync(mitm.resolveMitmCertDir())
+  return {
+    keyPem: ca.keyPem,
+    certPem: ca.certPem.endsWith('\n') ? ca.certPem : `${ca.certPem}\n`,
+  }
 }

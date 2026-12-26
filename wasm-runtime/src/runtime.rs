@@ -81,7 +81,6 @@ pub struct SidecarConfig {
     pub epoch_ms: u64,
     pub cpu_ms: u64,
     pub fuel: Option<u64>,
-    pub max_concurrency: usize,
     pub env: BTreeMap<String, String>,
     pub invoke_timeout_ms: u64,
     pub max_response_bytes: usize,
@@ -130,7 +129,7 @@ impl WasiHttpView for State {
     }
 }
 
-struct AppInstance {
+struct Instance {
     store: Store<State>,
     proxy: wasmtime_wasi_http::p2::bindings::Proxy,
 }
@@ -139,8 +138,9 @@ pub struct Sidecar {
     engine: Engine,
     pre: ProxyPre<State>,
     config: Arc<SidecarConfig>,
-    app: Arc<tokio::sync::Mutex<Option<AppInstance>>>,
-    semaphore: Arc<tokio::sync::Semaphore>,
+    // One persistent component instance serves every request of this hob,
+    // handler or app mode alike, so its resource limits cover the whole hob.
+    instance: Arc<tokio::sync::Mutex<Option<Instance>>>,
     config_header: Option<HeaderValue>,
 }
 
@@ -150,9 +150,6 @@ type Outcome = Result<http::Response<Full<Bytes>>, (StatusCode, String)>;
 fn validate_config(config: &SidecarConfig) -> anyhow::Result<()> {
     if config.memory_mb == 0 {
         bail!("--memory-mb must be at least 1");
-    }
-    if config.max_concurrency == 0 {
-        bail!("--max-concurrency must be at least 1");
     }
     if config.epoch_ms == 0 {
         bail!("--epoch-ms must be at least 1");
@@ -273,14 +270,12 @@ impl Sidecar {
         } else {
             None
         };
-        let max_concurrency = config.max_concurrency.max(1);
         let config = Arc::new(config);
         let sidecar = Self {
             engine,
             pre,
             config,
-            app: Arc::new(tokio::sync::Mutex::new(None)),
-            semaphore: Arc::new(tokio::sync::Semaphore::new(max_concurrency)),
+            instance: Arc::new(tokio::sync::Mutex::new(None)),
             config_header,
         };
 
@@ -298,9 +293,7 @@ impl Sidecar {
             .instantiate_async(&mut store)
             .await
             .map_err(|err| anyhow::anyhow!("instantiating the Wasm component: {err}"))?;
-        if self.config.mode == Mode::App {
-            self.app.lock().await.replace(AppInstance { store, proxy });
-        }
+        self.instance.lock().await.replace(Instance { store, proxy });
         Ok(())
     }
 
@@ -405,86 +398,11 @@ impl Sidecar {
         *guest_request.uri_mut() = uri;
         *guest_request.headers_mut() = headers;
 
-        match self.config.mode {
-            Mode::Handler => self.handle_handler(guest_request).await,
-            Mode::App => self.handle_app(guest_request).await,
-        }
+        self.handle_instance(guest_request).await
     }
 
-    async fn handle_handler(&self, request: hyper::Request<Incoming>) -> Outcome {
-        let _permit = self.semaphore.clone().acquire_owned().await.map_err(|_| {
-            (
-                StatusCode::SERVICE_UNAVAILABLE,
-                "Wasm runtime is shutting down".into(),
-            )
-        })?;
-
-        let mut store = self.new_store();
-        let stdout = store.data().stdout.clone();
-        let stderr = store.data().stderr.clone();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let req = store
-            .data_mut()
-            .http()
-            .new_incoming_request(Scheme::Http, request)
-            .map_err(|err| {
-                (
-                    StatusCode::BAD_REQUEST,
-                    format!("could not build guest request: {err:#}"),
-                )
-            })?;
-        let out = store
-            .data_mut()
-            .http()
-            .new_response_outparam(tx)
-            .map_err(|err| {
-                (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    format!("could not build response-outparam: {err:#}"),
-                )
-            })?;
-        let pre = self.pre.clone();
-        let task = tokio::spawn(async move {
-            let proxy = pre.instantiate_async(&mut store).await?;
-            proxy
-                .wasi_http_incoming_handler()
-                .call_handle(&mut store, req, out)
-                .await?;
-            Ok::<(), wasmtime::Error>(())
-        });
-
-        let response = match rx.await {
-            Ok(Ok(response)) => response,
-            Ok(Err(code)) => {
-                let _ = task.await;
-                stdout.flush();
-                stderr.flush();
-                return Err((StatusCode::BAD_GATEWAY, guest_error_code(&code)));
-            }
-            Err(_) => {
-                let joined = task.await;
-                stdout.flush();
-                stderr.flush();
-                return Err(guest_task_error(joined));
-            }
-        };
-
-        let head = response_head(&response);
-        let body = response.into_body();
-        let max = self.config.max_response_bytes;
-        let (body_result, task_result) = tokio::join!(collect_body(body, max), task);
-        stdout.flush();
-        stderr.flush();
-        let body = body_result.map_err(|message| (StatusCode::BAD_GATEWAY, message))?;
-        match task_result {
-            Ok(Ok(())) => {}
-            other => return Err(guest_task_error(other)),
-        }
-        Ok(build_response(head, body))
-    }
-
-    async fn handle_app(&self, request: hyper::Request<Incoming>) -> Outcome {
-        let mut guard = self.app.lock().await;
+    async fn handle_instance(&self, request: hyper::Request<Incoming>) -> Outcome {
+        let mut guard = self.instance.lock().await;
         let mut poison = false;
         let outcome: Outcome = async {
             if guard.is_none() {
@@ -494,13 +412,13 @@ impl Sidecar {
                     .instantiate_async(&mut store)
                     .await
                     .map_err(guest_wasmtime_error)?;
-                guard.replace(AppInstance { store, proxy });
+                guard.replace(Instance { store, proxy });
             }
-            let inst = guard.as_mut().expect("app instance inserted above");
+            let inst = guard.as_mut().expect("instance inserted above");
             self.reset_limits(&mut inst.store);
             let stdout = inst.store.data().stdout.clone();
             let stderr = inst.store.data().stderr.clone();
-            let AppInstance { store, proxy } = inst;
+            let Instance { store, proxy } = inst;
             let (tx, mut rx) = tokio::sync::oneshot::channel();
             let req = store
                 .data_mut()
@@ -711,22 +629,6 @@ fn guest_error_code(code: &ErrorCode) -> String {
     format!("Wasm guest failed the request: {code:?}")
 }
 
-fn guest_task_error(
-    result: Result<wasmtime::Result<()>, tokio::task::JoinError>,
-) -> (StatusCode, String) {
-    match result {
-        Ok(Ok(())) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "Wasm guest returned without setting response-outparam".into(),
-        ),
-        Ok(Err(err)) => guest_error_text(format!("{err:#}")),
-        Err(err) => (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Wasm guest task failed: {err}"),
-        ),
-    }
-}
-
 fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
     if a.len() != b.len() {
         return false;
@@ -754,7 +656,6 @@ mod tests {
             epoch_ms: 10,
             cpu_ms: 2000,
             fuel: None,
-            max_concurrency: 2,
             env: BTreeMap::new(),
             invoke_timeout_ms: 5000,
             max_response_bytes: 1024,
@@ -827,15 +728,6 @@ mod tests {
                 .unwrap_err()
                 .to_string()
                 .contains("--memory-mb")
-        );
-
-        let mut zero_concurrency = config();
-        zero_concurrency.max_concurrency = 0;
-        assert!(
-            validate_config(&zero_concurrency)
-                .unwrap_err()
-                .to_string()
-                .contains("--max-concurrency")
         );
 
         let mut zero_epoch = config();

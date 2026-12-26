@@ -179,7 +179,7 @@ const containerBackend = createContainerRuntimeBackend({
   privateEgress: config.privateEgress,
   scheduler: vmScheduler,
 })
-const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress })
+const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress, scheduler: vmScheduler })
 void podman
   .ensureAvailable()
   .then((info) => console.log(`rootless Podman${info.version ? ` ${info.version}` : ''} is available for container and Wasm hobs`))

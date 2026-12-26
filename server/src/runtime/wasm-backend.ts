@@ -6,7 +6,9 @@ import { dirname, join, resolve } from 'node:path'
 import { allHandlers } from './config.ts'
 import { RUNNER_PROTOCOL_VERSION } from '../../../packages/sdk/src/runner/protocol.ts'
 import { createSandboxPolicy } from '../sandbox/policy.ts'
+import { capProcess, processQuota, type CpuCap, type CpuQuota } from '../sandbox/cpu-quota.ts'
 import type { PrivateEgressRule } from '../sandbox/egress.ts'
+import type { VmScheduler } from '../sandbox/scheduler.ts'
 import { RuntimeUnavailable, type RuntimeBackend, type RuntimeHandle, type RuntimeStartSpec } from './backend.ts'
 import { unixTransport } from './transport.ts'
 import { startWasmBridge } from './wasm-bridge.ts'
@@ -25,10 +27,12 @@ export type WasmRuntimeBackendOptions = {
   extraCa?: string
   cpuMs?: number
   fuel?: number
-  maxConcurrency?: number
   maxResponseBytes?: number
   maxBridgeBodyBytes?: number
   invokeTimeoutMs?: number
+  // Test seams for the host cgroup quota and the shared VM budget.
+  quota?: CpuQuota
+  scheduler?: Pick<VmScheduler, 'acquire'>
 }
 
 export type WasmRuntimeBackend = RuntimeBackend & {
@@ -96,6 +100,17 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
       ...(spec.onSecretRefused ? { onSecretRefused: spec.onSecretRefused } : {}),
     })
 
+    const quota = options.quota ?? processQuota()
+    const lease = options.scheduler
+      ? await options.scheduler.acquire({
+          kind: spec.branch === undefined ? 'runtime' : 'preview',
+          project: spec.project,
+          ...(spec.branch === undefined ? {} : { branch: spec.branch }),
+          memoryMb: spec.resources.memoryMb,
+          cpus: spec.resources.cpus,
+        })
+      : undefined
+
     const base = options.tmpBase ?? join(tmpdir(), `hb-wasm-${process.getuid?.() ?? 'u'}`)
     mkdirSync(base, { recursive: true, mode: 0o700 })
     const work = mkdtempSync(join(base, 'r-'))
@@ -132,6 +147,7 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
           active.delete(work)
           await bridge?.close().catch((err: unknown) => console.error('Closing the Wasm policy bridge failed', err))
           rmSync(work, { recursive: true, force: true })
+          lease?.release()
         })()
         return promise
       }
@@ -165,8 +181,6 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
       spec.config.mode,
       '--memory-mb',
       String(spec.resources.memoryMb),
-      '--max-concurrency',
-      String(options.maxConcurrency ?? 8),
       '--cpu-ms',
       String(options.cpuMs ?? 30_000),
       ...(options.fuel !== undefined ? ['--fuel', String(options.fuel)] : []),
@@ -199,8 +213,23 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
         resolveExit({ exitCode: code ?? (number === undefined ? 1 : 128 + number), ...(number !== undefined ? { signal: number } : {}) })
       })
     })
-    const exited = exitPromise.then((result) => {
-      void cleanup()
+    let cap: CpuCap | undefined
+    const releaseCap = (() => {
+      let promise: Promise<void> | undefined
+      return () => {
+        promise ??= (async () => {
+          if (cap) {
+            await cap.release().catch((err: unknown) => {
+              console.error(`Releasing the Wasm sidecar's cgroup failed: ${(err as Error).message}`)
+            })
+          }
+        })()
+        return promise
+      }
+    })()
+    const exited = exitPromise.then(async (result) => {
+      await releaseCap()
+      await cleanup()
       return result
     })
 
@@ -227,6 +256,17 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
       spec.onOutput({ stream: 'stderr', text: `Wasm runtime sidecar error: ${err.message}\n` })
     })
 
+    if (quota.mode === 'cgroup' && child.pid !== undefined) {
+      try {
+        cap = await capProcess(quota, child.pid, { memoryMb: spec.resources.memoryMb, cpus: spec.resources.cpus })
+      } catch (err) {
+        child.kill('SIGKILL')
+        await exitPromise.catch(() => undefined)
+        await cleanup()
+        throw new RuntimeUnavailable(`Could not apply the Wasm sidecar's memory and CPU limits: ${(err as Error).message}`)
+      }
+    }
+
     let stopping = false
     const stop = async (): Promise<void> => {
       if (stopping) {
@@ -249,6 +289,7 @@ export function createWasmRuntimeBackend(options: WasmRuntimeBackendOptions = {}
           await exitPromise.catch(() => undefined)
         }
       }
+      await releaseCap()
       await cleanup()
     }
     active.set(work, stop)

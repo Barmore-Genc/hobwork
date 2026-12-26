@@ -1,12 +1,15 @@
 import { expect, test } from 'vitest'
 import {
   assertCpuShare,
+  capProcess,
   capVmCpu,
   cgroupMount,
   cpuQuota,
   cpuShareProblem,
   detectCpuQuota,
+  detectQuota,
   probeCpuQuota,
+  probeQuota,
   type CgroupIo,
   type CpuQuota,
 } from './cpu-quota.ts'
@@ -150,4 +153,49 @@ test('switches the cpu controller on below a mount that has not enabled it', () 
   })
   expect(detectCpuQuota([['/sys/fs/cgroup', false]], io)).toEqual({ mode: 'cgroup', base: '/sys/fs/cgroup' })
   expect(io.writes).toContainEqual(['/sys/fs/cgroup/cgroup.subtree_control', '+cpu'])
+})
+
+test('a process limit needs both cpu and memory controllers and enables them together', () => {
+  const noMemory = fakeIo({
+    files: { '/proc/self/mountinfo': MOUNTINFO, '/proc/self/cgroup': SELF, [`${DELEGATED}/cgroup.controllers`]: 'cpu io' },
+  })
+  expect(probeQuota('linux', noMemory, ['cpu', 'memory'])).toEqual({ mode: 'none', reason: 'its cgroup v2 has no memory controller' })
+
+  let enabled = ''
+  const io = fakeIo({
+    files: { '/sys/fs/cgroup/cgroup.controllers': 'cpuset cpu memory' },
+    failWrite: (path, value) => {
+      if (path.endsWith('cgroup.subtree_control')) enabled = value
+      const controller = path.endsWith('memory.max') ? 'memory' : 'cpu'
+      return (path.endsWith('cpu.max') || path.endsWith('memory.max')) && !enabled.includes(controller)
+        ? 'ENOENT: no such file or directory'
+        : undefined
+    },
+  })
+  expect(detectQuota([['/sys/fs/cgroup', false]], io, ['cpu', 'memory'])).toEqual({ mode: 'cgroup', base: '/sys/fs/cgroup' })
+  expect(io.writes).toContainEqual(['/sys/fs/cgroup/cgroup.subtree_control', '+cpu +memory'])
+  expect(io.dirs).not.toContain('/sys/fs/cgroup/hobwork-probe')
+})
+
+test('caps a process with memory and CPU limits and releases its cgroup', async () => {
+  const io = fakeIo({ tree: [77] })
+  const cap = await capProcess({ mode: 'cgroup', base: '/cg' }, 77, { memoryMb: 64, cpus: 0.5 }, io)
+  expect(cap.dir).toBe('/cg/process-77')
+  expect(io.read('/cg/process-77/memory.max')).toBe(String(64 * 1024 * 1024))
+  expect(io.read('/cg/process-77/memory.swap.max')).toBe('0')
+  expect(io.read('/cg/process-77/cpu.max')).toBe('50000 100000')
+  expect(io.read('/cg/process-77/cgroup.procs')).toBe('77')
+  await cap.release()
+  expect(io.dirs).not.toContain('/cg/process-77')
+})
+
+test('a process it cannot cap fails instead of running unlimited', async () => {
+  const io = fakeIo({ tree: [77], failWrite: (path) => (path.endsWith('memory.max') ? 'EACCES: permission denied' : undefined) })
+  await expect(capProcess({ mode: 'cgroup', base: '/cg' }, 77, { memoryMb: 64, cpus: 0.5 }, io)).rejects.toThrow(
+    'this host cannot cap the process at 64 MB and 0.5 vCPUs',
+  )
+  expect(io.dirs).not.toContain('/cg/process-77')
+  await expect(capProcess({ mode: 'none', reason: 'it does not run Linux' }, 77, { memoryMb: 64 }, io)).rejects.toThrow(
+    'this host cannot cap a process, because it does not run Linux',
+  )
 })

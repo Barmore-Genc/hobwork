@@ -11,6 +11,8 @@ const MOVE_RETRY_MS = 10
 const RELEASE_ATTEMPTS = 20
 const RELEASE_RETRY_MS = 50
 
+// cgroup v2 quota support for the host. Though named for CPU, the base is also
+// where a process's memory and CPU limits are placed.
 export type CpuQuota = { mode: 'cgroup', base: string } | { mode: 'none', reason: string }
 
 export type CgroupIo = {
@@ -32,16 +34,28 @@ const realIo: CgroupIo = {
 }
 
 let cached: CpuQuota | undefined
+let cachedProcess: CpuQuota | undefined
 
 export function cpuQuota(): CpuQuota {
   cached ??= probeCpuQuota(process.platform, realIo)
   return cached
 }
 
+// The base for holding a sidecar process to memory and CPU. Both controllers
+// must be writable, or the process carries no cgroup limit at all.
+export function processQuota(): CpuQuota {
+  cachedProcess ??= probeQuota(process.platform, realIo, ['cpu', 'memory'])
+  return cachedProcess
+}
+
 // Whether the host can hold a VM to a share of a core, by really making one:
 // a kernel or a container can allow every piece of this and still refuse the
 // quota, and the answer decides what the defaults and hobwork.json may say.
 export function probeCpuQuota(platform: NodeJS.Platform, io: CgroupIo): CpuQuota {
+  return probeQuota(platform, io, ['cpu'])
+}
+
+export function probeQuota(platform: NodeJS.Platform, io: CgroupIo, controllers: string[]): CpuQuota {
   if (platform !== 'linux') return { mode: 'none', reason: 'it does not run Linux' }
   const mountinfo = tryRead('/proc/self/mountinfo', io)
   const selfCgroup = tryRead('/proc/self/cgroup', io)
@@ -52,7 +66,7 @@ export function probeCpuQuota(platform: NodeJS.Platform, io: CgroupIo): CpuQuota
   // This host's own cgroup first, where a delegated slice may create children.
   if (mount.self !== undefined) candidates.push([mount.self, true])
   if (mount.self !== mount.mount) candidates.push([mount.mount, false])
-  return detectCpuQuota(candidates, io)
+  return detectQuota(candidates, io, controllers)
 }
 
 // Where cgroup v2 is mounted and this process's own cgroup below it. The mount
@@ -79,9 +93,13 @@ function unescape(value: string): string {
 // The first base whose children can be given a quota wins. `delegate` is false
 // for a mount this process has no cgroup of its own in.
 export function detectCpuQuota(candidates: [string, boolean][], io: CgroupIo): CpuQuota {
+  return detectQuota(candidates, io, ['cpu'])
+}
+
+export function detectQuota(candidates: [string, boolean][], io: CgroupIo, controllers: string[]): CpuQuota {
   let reason: string | undefined
   for (const [base, delegate] of candidates) {
-    const problem = baseProblem(base, delegate, io)
+    const problem = baseProblem(base, delegate, io, controllers)
     if (problem === undefined) return { mode: 'cgroup', base }
     // This process's own cgroup says more about why than the mount above it.
     reason ??= problem
@@ -89,30 +107,40 @@ export function detectCpuQuota(candidates: [string, boolean][], io: CgroupIo): C
   return { mode: 'none', reason: reason ?? 'it has no cgroup v2' }
 }
 
-function baseProblem(base: string, delegate: boolean, io: CgroupIo): string | undefined {
-  let controllers: string
+function quotaName(controllers: string[]): string {
+  if (controllers.length === 1 && controllers[0] === 'cpu') return 'CPU'
+  if (controllers.length === 1 && controllers[0] === 'memory') return 'memory'
+  return 'CPU and memory'
+}
+
+function baseProblem(base: string, delegate: boolean, io: CgroupIo, controllers: string[]): string | undefined {
+  let available: string
   try {
-    controllers = io.read(join(base, 'cgroup.controllers'))
+    available = io.read(join(base, 'cgroup.controllers'))
   } catch (err) {
     return `its cgroup v2 is not readable (${messageOf(err)})`
   }
-  if (!controllers.split(/\s+/).includes('cpu')) return 'its cgroup v2 has no cpu controller'
+  const present = available.split(/\s+/)
+  const missing = controllers.filter((controller) => !present.includes(controller))
+  if (missing.length) return `its cgroup v2 has no ${missing.join(' or ')} controller`
   const probe = join(base, 'hobwork-probe')
   try {
     io.mkdir(probe)
   } catch (err) {
     return `it cannot create a cgroup (${messageOf(err)})`
   }
+  const name = quotaName(controllers)
   try {
-    const problem = cpuMaxProblem(probe, io)
+    const problem = probeLimits(probe, io, controllers)
     if (problem === undefined) return undefined
-    // A cgroup hands the cpu controller to its children only once asked, and the
-    // kernel refuses to do that while it holds processes itself. The root cgroup
-    // is exempt, so a delegated slice parks this process in a child first.
-    const enabled = delegate ? parkSelf(base, io) : tryWrite(join(base, 'cgroup.subtree_control'), '+cpu', io)
-    if (!enabled) return `it cannot set a cgroup CPU quota (${problem})`
-    const retry = cpuMaxProblem(probe, io)
-    return retry === undefined ? undefined : `it cannot set a cgroup CPU quota (${retry})`
+    // A cgroup hands controllers to its children only once asked, and the kernel
+    // refuses to do that while it holds processes itself. The root cgroup is
+    // exempt, so a delegated slice parks this process in a child first.
+    const enable = controllers.map((controller) => `+${controller}`).join(' ')
+    const enabled = delegate ? parkSelf(base, controllers, io) : tryWrite(join(base, 'cgroup.subtree_control'), enable, io)
+    if (!enabled) return `it cannot set a cgroup ${name} quota (${problem})`
+    const retry = probeLimits(probe, io, controllers)
+    return retry === undefined ? undefined : `it cannot set a cgroup ${name} quota (${retry})`
   } finally {
     try {
       io.remove(probe)
@@ -120,21 +148,30 @@ function baseProblem(base: string, delegate: boolean, io: CgroupIo): string | un
   }
 }
 
-function cpuMaxProblem(dir: string, io: CgroupIo): string | undefined {
-  try {
-    io.write(join(dir, 'cpu.max'), `${Math.round(0.01 * PERIOD_US)} ${PERIOD_US}`)
-    return undefined
-  } catch (err) {
-    return messageOf(err)
+function probeLimits(dir: string, io: CgroupIo, controllers: string[]): string | undefined {
+  if (controllers.includes('cpu')) {
+    try {
+      io.write(join(dir, 'cpu.max'), `${Math.round(0.01 * PERIOD_US)} ${PERIOD_US}`)
+    } catch (err) {
+      return messageOf(err)
+    }
   }
+  if (controllers.includes('memory')) {
+    try {
+      io.write(join(dir, 'memory.max'), String(1024 * 1024 * 1024))
+    } catch (err) {
+      return messageOf(err)
+    }
+  }
+  return undefined
 }
 
-function parkSelf(base: string, io: CgroupIo): boolean {
+function parkSelf(base: string, controllers: string[], io: CgroupIo): boolean {
   try {
     const park = join(base, 'host')
     io.mkdir(park)
     io.write(join(park, 'cgroup.procs'), String(process.pid))
-    io.write(join(base, 'cgroup.subtree_control'), '+cpu')
+    io.write(join(base, 'cgroup.subtree_control'), controllers.map((controller) => `+${controller}`).join(' '))
     return true
   } catch {
     return false
@@ -184,6 +221,45 @@ export async function capVmCpu(quota: CpuQuota, pid: number, cpus: number, io: C
     )
   }
   return { dir, release: () => releaseCgroup(dir, io) }
+}
+
+export type ProcessLimits = { memoryMb?: number; cpus?: number }
+
+// Holds one process (and anything it starts) to a memory and CPU cap, and
+// resolves only once the process is inside its cgroup so the limits are in
+// force before it runs guest code.
+export async function capProcess(quota: CpuQuota, pid: number, limits: ProcessLimits, io: CgroupIo = realIo): Promise<CpuCap> {
+  if (quota.mode !== 'cgroup') throw new Error(`this host cannot cap a process, because ${quota.reason}`)
+  const dir = join(quota.base, `process-${pid}`)
+  try {
+    io.mkdir(dir)
+    if (limits.cpus !== undefined) {
+      io.write(join(dir, 'cpu.max'), `${Math.max(1000, Math.round(limits.cpus * PERIOD_US))} ${PERIOD_US}`)
+    }
+    if (limits.memoryMb !== undefined) {
+      io.write(join(dir, 'memory.max'), String(Math.max(1, Math.round(limits.memoryMb)) * 1024 * 1024))
+      try {
+        io.write(join(dir, 'memory.swap.max'), '0')
+      } catch {}
+    }
+  } catch (err) {
+    await releaseCgroup(dir, io)
+    throw new Error(`this host cannot cap the process at ${describeLimits(limits)} (${messageOf(err)})`)
+  }
+  const left = await moveInto(pid, dir, io)
+  if (left.length) {
+    await releaseCgroup(dir, io)
+    throw new Error(
+      `could not hold the process to ${describeLimits(limits)}: ${left.length} of its processes stayed outside its cgroup (${left.join(', ')})`,
+    )
+  }
+  return { dir, release: () => releaseCgroup(dir, io) }
+}
+
+function describeLimits(limits: ProcessLimits): string {
+  return [limits.memoryMb === undefined ? undefined : `${limits.memoryMb} MB`, limits.cpus === undefined ? undefined : `${limits.cpus} vCPUs`]
+    .filter((part): part is string => part !== undefined)
+    .join(' and ')
 }
 
 async function moveInto(pid: number, dir: string, io: CgroupIo): Promise<number[]> {

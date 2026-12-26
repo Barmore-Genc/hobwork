@@ -299,9 +299,9 @@ test('deploys and invokes componentized handlers with ctx, logs, secrets, egress
   expect(thrown.ok).toBe(false)
   if (!thrown.ok) expect(thrown.error.message).toContain('handler exploded')
 
-  // Handler mode uses a fresh store per request, so module state resets.
+  // Handler mode keeps one persistent instance for the hob, so module state persists.
   expect(responseBody(await invoke({ kind: 'count' }))).toEqual({ count: 1 })
-  expect(responseBody(await invoke({ kind: 'count' }))).toEqual({ count: 1 })
+  expect(responseBody(await invoke({ kind: 'count' }))).toEqual({ count: 2 })
 
   // Concurrent invocations keep their logs attributed to the right invocation.
   const [slowA, slowB] = await Promise.all([

@@ -23,7 +23,7 @@ struct Args {
 fn usage() -> &'static str {
     "hobwork-wasm-runtime --socket PATH --component PATH --bridge PATH --bridge-token TOKEN\n\
      \x20 [--token TOKEN] [--mode handler|app] [--memory-mb N] [--cpu-ms N] [--fuel N]\n\
-     \x20 [--epoch-ms N] [--max-concurrency N] [--invoke-timeout-ms N]\n\
+     \x20 [--epoch-ms N] [--invoke-timeout-ms N]\n\
      \x20 [--max-response-bytes N] [--env-json JSON | --env-file PATH]"
 }
 
@@ -43,7 +43,6 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Arg
     let mut epoch_ms: u64 = 10;
     let mut cpu_ms: u64 = 30_000;
     let mut fuel: Option<u64> = None;
-    let mut max_concurrency: usize = 8;
     let mut invoke_timeout_ms: u64 = 300_000;
     let mut max_response_bytes: usize = 64 * 1024 * 1024;
     let mut env_json: Option<String> = None;
@@ -94,11 +93,6 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Arg
                         .context("--fuel must be an integer")?,
                 )
             }
-            "--max-concurrency" => {
-                max_concurrency = value("--max-concurrency")?
-                    .parse()
-                    .context("--max-concurrency must be an integer")?
-            }
             "--invoke-timeout-ms" => {
                 invoke_timeout_ms = value("--invoke-timeout-ms")?
                     .parse()
@@ -142,7 +136,6 @@ fn parse_args_from(args: impl IntoIterator<Item = String>) -> anyhow::Result<Arg
             epoch_ms,
             cpu_ms,
             fuel,
-            max_concurrency,
             env,
             invoke_timeout_ms,
             max_response_bytes,
@@ -264,8 +257,6 @@ mod tests {
             "250",
             "--fuel",
             "1000000",
-            "--max-concurrency",
-            "4",
             "--invoke-timeout-ms",
             "2000",
             "--max-response-bytes",
@@ -284,7 +275,6 @@ mod tests {
         assert_eq!(parsed.config.epoch_ms, 5);
         assert_eq!(parsed.config.cpu_ms, 250);
         assert_eq!(parsed.config.fuel, Some(1_000_000));
-        assert_eq!(parsed.config.max_concurrency, 4);
         assert_eq!(parsed.config.invoke_timeout_ms, 2000);
         assert_eq!(parsed.config.max_response_bytes, 65536);
         assert_eq!(
@@ -403,6 +393,5 @@ mod tests {
             Some(r#"["src/a.ts"]"#)
         );
         assert_eq!(parsed.config.memory_mb, 256);
-        assert_eq!(parsed.config.max_concurrency, 8);
     }
 }

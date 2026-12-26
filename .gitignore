@@ -28,5 +28,8 @@ xcuserdata/
 # Release packages
 /release/out/
 
+# Rust sidecar build output
+/wasm-runtime/target/
+
 # Vendored Gondolin ships its compiled sources
 !/vendor/gondolin/dist/

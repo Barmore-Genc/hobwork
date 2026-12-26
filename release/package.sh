@@ -4,8 +4,9 @@
 #
 # Needs git, node and pnpm, and must run on the target platform because
 # node_modules are platform-specific (Gondolin has per-platform optional
-# dependencies). Expects web/dist (`pnpm -C web build`) and images/build/<arch>
-# (`images/build.sh`) built from the same commit.
+# dependencies). Expects web/dist (`pnpm -C web build`), images/build/<arch>
+# (`images/build.sh`) and wasm-runtime/target/release/hobwork-wasm-runtime
+# (`cargo build --release --locked` in wasm-runtime) built from the same commit.
 set -eu
 
 version=${1:?usage: release/package.sh <version>}
@@ -23,6 +24,11 @@ for dir in web/dist "images/build/$arch"; do
     exit 1
   fi
 done
+wasm_runtime="$root/wasm-runtime/target/release/hobwork-wasm-runtime"
+if [ ! -x "$wasm_runtime" ]; then
+  echo "missing wasm-runtime/target/release/hobwork-wasm-runtime, build it first" >&2
+  exit 1
+fi
 
 name="hobwork-$version-linux-$arch"
 out="$root/release/out"
@@ -44,6 +50,9 @@ git -C "$root" archive --format=tar HEAD \
 cp -R "$root/web/dist" "$stage/web/dist"
 mkdir -p "$stage/images/build"
 cp -R "$root/images/build/$arch" "$stage/images/build/$arch"
+mkdir -p "$stage/wasm-runtime/target/release"
+cp "$wasm_runtime" "$stage/wasm-runtime/target/release/hobwork-wasm-runtime"
+chmod 755 "$stage/wasm-runtime/target/release/hobwork-wasm-runtime"
 
 # Installed in the staged tree rather than with `pnpm deploy`, because the
 # server imports packages/sdk and packages/theme by relative path.

@@ -6,8 +6,9 @@ Status: proposed, not yet implemented. This file records the decisions made whil
 
 - A hob should be a normal app in a normal repo. It should run outside Hobwork with ordinary env vars and config, and an off-the-shelf app should be addable to Hobwork with as little Hobwork-specific code as possible.
 - Hobwork capabilities (`ctx.db`, `ctx.files`, devices, Home Assistant, mail, browser, the handler-style `ctx`) remain available through language SDKs for hobs that want them, but are optional. An app that uses its own SQLite/files and normal env vars works too.
-- Dev workspace and pipeline VMs stay Gondolin QEMU VMs. Only the deployed runtime backend becomes selectable per hob and switchable per version.
-- The host never executes hob code itself: no builds, no container builds, no handler code in the host process except the shared policy/proxy logic.
+- Dev workspace VMs stay Gondolin QEMU VMs. Deployed runtime backends and pipeline build backends are selectable per hob and switchable per version.
+- Build isolation follows the runtime choice: VM hobs build in Gondolin VMs; container and Wasm hobs build in rootless Podman build containers.
+- The host never executes hob code itself: no builds, no container builds, no handler code in the host process except the shared policy/proxy logic. Build commands run inside a sandbox (VM or build container).
 - Network and secrets stay host-owned capabilities:
   - egress allowlist/private/port rules, secret placeholder substitution/refusal, OpenRouter interception and blocked-egress logging live in one host policy module;
   - guests only see `GONDOLIN_SECRET_*` style placeholders and never real secret values;
@@ -20,8 +21,11 @@ Status: proposed, not yet implemented. This file records the decisions made whil
 | Runtime selector | Optional per hob in `hobwork.json`, switchable per version: `vm` (default), `wasm`, `container`. |
 | Entrypoint config | One Hobwork config, `hobwork.json` (already read/schema-validated/JSONC). Fields for `runtime`, optional `entrypoint`/`port`/`health`/`scripts`; auto-detect defaults from language manifests when unambiguous. Do not stuff Hobwork fields into `package.json`/`pyproject.toml`/`Cargo.toml` (Go has nowhere to put them anyway). |
 | App shape | Standard app mode: normal process listening on a port (or runtime-provided socket) and speaking ordinary HTTP; host reverse-proxies and injects env/CA/secrets. Existing handler-template mode stays as an optional adapter speaking the existing `/ready` + `POST /invoke` JSON protocol. |
-| VMs | Language-agnostic entrypoint; Gondolin still runs everything. Existing MITM CA mechanism stays. |
-| Containers | Rootless Podman only. Stock app image/artifact and/or image built inside the pipeline VM (never on host). Network guard replicates Gondolin's transparent network/TLS interception with a CA certificate injected into standard trust stores; no direct network in the container. |
+| VMs | Language-agnostic entrypoint; Gondolin still runs everything. Existing MITM CA mechanism stays. VM hobs build in Gondolin pipeline VMs as today. |
+| Containers | Rootless Podman only. Stock app image/artifact and/or image built with rootless Podman/buildah from the repo `Containerfile` (RUN steps are build containers, never host processes). Network guard replicates Gondolin's transparent network/TLS interception with a CA certificate injected into standard trust stores; no direct network in the container. |
+| Build backend | VM hobs: Gondolin pipeline VM. Container and Wasm hobs: fresh rootless Podman build container(s) on the host using pinned Hobwork builder images for install/typecheck/lint/test/build. Host orchestrates `podman` but never runs build commands itself. Rootless Podman is therefore required for container/Wasm hobs (not for VM hobs). |
+| Build images | Pinned Hobwork OCI builder image(s) built from repo `images/`, sharing the platform package set/toolchains (`jco`/`componentize-js`, Rust + `wasm32-wasip2`, Go/TinyGo/componentize-go, Python, etc.), loaded into rootless Podman storage. Builder image includes base platform deps; extra deps come from registry with lockfile/install protections. |
+| Workspace dev | Workspace stays Gondolin. Canonical build/test for container/Wasm hobs runs in the same builder container via a host-side build service invoked through `hobwork build`/`hobwork test` (checkout bind-mounted, host never reads/executes files). Runtime verification via branch previews. |
 | Wasm runtime | Rust native sidecar program in the repo (like `relay/`, vendored/built per platform) embedding `wasmtime`, `wasmtime-wasi`, `wasmtime-wasi-http` crates. Not pure-JS jco, not the `wasmtime serve` CLI, not Go/wazero. |
 | Wasm guest | Components target the Component Model / WASI Preview 2 (`wasi:http/proxy` world). Build with jco/componentize-js (TS/JS) or native toolchains (Rust `wasm32-wasip2`, TinyGo `-target wasip2`, componentize-go, etc.). WASI Preview 1/core modules are legacy and not a target. |
 | Go | Go is supported as a guest/handler language via TinyGo or componentize-go + `wasihttp`, not as the sidecar runtime. Wazero has no Component Model/WASI P2. |
@@ -129,31 +133,56 @@ Backend specifics:
 
 ## Build and dev workflows
 
-### Pipeline/build
+Build backends follow runtime backends:
 
-- Pipeline still runs in a fresh Gondolin VM. Replace hardcoded pnpm-only steps with template/config-derived or auto-detected `install`/`typecheck`/`lint`/`test`/`build` commands (with `scripts` overrides in `hobwork.json`).
-- Keep existing npm safety rules (frozen lockfile, minimumReleaseAge, install-script allowBuilds, pnpmfile/.npmrc refusals) when package.json/pnpm is present. Add analogous install safety/lockfile enforcement for other ecosystems as they are supported (Rust/Go/Python).
-- Artifact kinds:
+| Hob runtime | Pipeline build | Dev/test |
+|---|---|---|
+| `vm` | Fresh Gondolin pipeline VM (current behavior) | Workspace Gondolin VM as today |
+| `container` | Fresh rootless Podman build container(s) on host | `hobwork build`/`test` via host rootless Podman builder + branch previews |
+| `wasm` | Fresh rootless Podman build container(s) on host | Same builder service with Wasm builder image/toolchains + branch previews |
+
+### Pipeline builds
+
+- Pipeline orchestration (validate `hobwork.json`, install, typecheck/lint/test, build, migration dry run, merge, deploy, cleanup) keeps its structure. Command execution backend is chosen from the candidate's `runtime`.
+- **VM hobs** continue using a fresh Gondolin pipeline VM with the candidate checkout mounted and copied build output, as today. Replace hardcoded pnpm-only steps with config/auto-detected `install`/`typecheck`/`lint`/`test`/`build` commands (`scripts` overrides in `hobwork.json`).
+- **Container and Wasm hobs** run pipeline command steps in a fresh rootless Podman **build container** on the host:
+  - pinned Hobwork builder image contains the platform package set and language toolchains (Node/pnpm/Vite, `jco`/`componentize-js`, Rust + `wasm32-wasip2`, Go/TinyGo/componentize-go, Python/uv, etc.);
+  - candidate checkout is a temporary host-side clone mounted into the build container (same pattern as pipeline VM); host never inspects/executes files with host tools;
+  - output streams line-by-line into pipeline logs/HeadTail output; step statuses/failures look the same as VM pipeline;
+  - builder container gets only restricted build egress needed for package installs (npm/crates.io/Go proxy/PyPI, etc.) through the host network policy; keep existing pnpm protections and add analogous lockfile/frozen-install/minimum-release-age/install-script rules per ecosystem;
+  - container is stopped and removed before the host copies artifacts (`dist/`, `.wasm`) into `data/builds` with the existing no-symlink rules, so build code cannot change outputs during copy;
+  - rootless Podman is required for these builds; without it container/Wasm pipeline/builds report a clear error while VM hobs remain unaffected. macOS needs `podman machine` (documented).
+  - **Container hobs:** with a `Containerfile`, rootless Podman/buildah builds the OCI/docker image from the candidate checkout; `RUN` steps execute in build containers under restricted network, with no host mounts/privileged mode, and only allowed build context. The image is stored in rootless Podman storage keyed by git tree and loaded for preview/deploy; cleanup mirrors build cleanup. Stock-runtime-image-plus-artifact remains supported where no Containerfile is needed.
+  - **Wasm hobs:** the build container produces `dist/*.wasm` component(s); pipeline validates component exports/imports (allowed WASI interfaces only, `wasi:http/proxy` contract). No VM is needed for a Wasm pipeline build.
+  - Migration dry run/DB work stays with the existing migration mechanism (independent of build container).
+- Builder image(s) are built from repo `images/` and shipped/pinned with the host release; updating platform packages/toolchains is an image update. Artifact kinds:
   - VM/handler: existing `dist/` bundle/entrypoint + optional build files;
-  - container: artifact + optional OCI image tar built inside pipeline VM, keyed by git tree;
-  - Wasm: component file(s) in `dist/`, declared/validated entrypoint.
-- Build storage/cleanup/preview/deploy keying by tree stays; restore reuses builds; old builds cleanup keeps newest versions; image cleanup mirrors build cleanup.
-- Migrations dry-run, merge queue, auto-revert, deploy drain/swap work for all runtimes (runtime availability error if backend binary/engine missing).
+  - container: artifact + optional OCI image keyed by git tree;
+  - Wasm: component file(s) in `dist/`.
+- Build storage/cleanup/preview/deploy keying by tree stays; restore reuses builds/images; old-build cleanup keeps newest versions; image cleanup mirrors build cleanup. Merge queue, auto-revert, deploy drain/swap work for all runtimes.
 
 ### Workspace/agent dev loop
 
-- Workspace remains a Gondolin VM with elected toolchains in the guest image/platform set so agents can run language-native typecheck/lint/test/build (Vitest/cargo test/go test/pytest) for fast feedback; tests don't need to run inside Wasm/container.
-- Wasm builds run in workspace via jco/componentize-js or native toolchain; wasmtime/jco CLI available in guest for local component smoke tests.
-- Container builds (`Containerfile`) run in pipeline VMs and can be tested in branch previews; workspace may get nested rootless podman/buildah if spike confirms it works, otherwise container image verification happens through previews/pipeline.
-- Branch previews use the same backend as the branch's config; agents can invoke previews/run routes and inspect logs before merge.
-- Add a small `hobwork` CLI surface if useful (e.g. build/preview/doc lookup) and ensure MCP tools report runtime backend/entrypoint errors clearly.
+- Workspace VMs remain Gondolin per branch with checkout at `/workspace`, git tools and current quick toolchain (Node/pnpm, etc.) for editing and native unit tests.
+- For container and Wasm hobs, canonical build/test commands run in the same pinned builder container as the pipeline through a host-side build service exposed to the workspace as `hobwork build` / `hobwork test` (CLI/broker internal API):
+  - host rootless Podman starts a builder container with the workspace checkout bind-mounted (host never reads/executes files; mount scoped to checkout, outputs/caches in container/tmpfs; removed after command);
+  - uses the same builder image, egress rules, and install protections as pipeline, so uncommitted changes get tested in the canonical environment;
+  - avoids duplicating every language toolchain into the workspace guest image and avoids requiring nested Podman inside Gondolin; if a toolchain exists in the workspace (e.g. Node), fast unit tests can still run natively.
+- Runtime behavior (`wasm` sidecar or `container` Podman) for a branch is verified through branch previews after commit (existing preview flow) plus `invoke`/logs; previews build from the branch commit with the same build backend and run on that branch's runtime backend.
+- MCP tools/`hobwork` CLI report runtime/build backend errors clearly (missing podman, missing builder image, failed step).
 
 ## Documentation and migration for hobs
 
 - Canonical evolving docs live with the host release (not in each hob repo):
   - mount a read-only help/docs directory into workspaces (e.g. `/opt/hobwork/docs`), containing language-agnostic setup, runtime backend guides (VM/container/Wasm), build workflow, secrets/network, limitations, examples;
-  - MCP initialize instructions/tool descriptions point to the mounted docs and add a docs/help lookup (MCP resource/tool or `hobwork docs <topic>` CLI via bash/SSH);
+  - expose `hobwork docs` as an agent-facing skill + offline CLI: ship a host-provided `SKILL.md`-style skill file (installed/mounted for workspace agents) whose description tells agents when to use it, and CLI `hobwork docs search "<query>"` / `hobwork docs retrieve <id>` (plus list/categories) backed by local, offline, token-efficient guides; agents can also run it over bash/SSH;
+  - MCP initialize instructions/tool descriptions point to the mounted docs/skill and `hobwork docs`;
   - template `AGENTS.md` stays short and stable, pointing to `/opt/hobwork/docs` for current platform rules while keeping repo-specific guidance.
+- **Reference for `hobwork docs`: GoogleChrome/modern-web-guidance** (“Modern Web Guidance” skill). The docs agent must read its `SKILL.md`, README and CLI design and borrow the relevant patterns:
+  - a skill file with a clear trigger/non-trigger description (mandatory before relevant tasks), concise workflow (search → retrieve → verify), and a short guide catalog;
+  - offline, zero-network local search (`search` / `retrieve` / list categories) with stable guide IDs and a skill/guide version hash to detect stale docs; guides are token-efficient, task-scoped, and tested against real agent failures;
+  - guides grouped by discipline/category (for us: runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, secrets/network, files/data, UI, MCP tools, migrations), with explicit limitations and examples;
+  - optional adoption: Modern Web Guidance itself is the Google/Chrome/MDN skill for modern web UI APIs (HTML/CSS/client JS, accessibility, performance, security, Wasm); it can be referenced/recommended in hob UI guidance or installed as an additional skill for agents building hob dashboards, but `hobwork docs` remains the Hobwork-specific canonical source.
 - New hobs get the updated template file; existing hobs get current docs immediately via the host mount + MCP/CLI pointers, without silently rewriting their repos. Optionally offer an explicit template-doc update/merge tool later, not required for correctness.
 - Runtime-specific docs cover how to opt into `runtime: "wasm"`/`"container"`, entrypoint auto-detection, build/test commands, app vs handler mode, and migration back to VM.
 
@@ -165,40 +194,43 @@ Run sequentially; each agent starts by reading this plan and relevant architectu
 
 - Design/implement `hobwork.json` fields (`runtime`, `mode`, `entrypoint`, `port`, `health`, `scripts`) + schema + validation + config reading on host.
 - Make VM runtime start arbitrary entrypoints (app mode + handler mode), transport port/UDS, protocol versioning, health/ready, logs, lifecycle/drain/auto-revert, previews.
-- Generalize pipeline/workspace build/test/install steps and artifact handling; detect/auto-detect language manifests; add toolchains/entrypoint docs to guest image/platform set.
-- Refactor TS handler runner into optional entrypoint adapter; implement Go/Rust/Python smoke entrypoints or fixtures if needed to prove language-agnostic VM.
+- Generalize pipeline/workspace build/test/install steps behind a command-execution backend seam; VM implementation keeps using Gondolin pipeline VM. Detect/auto-detect language manifests/scripts; keep existing pnpm protections.
+- Refactor TS handler runner into optional entrypoint adapter; implement Go/Rust/Python smoke entrypoints or fixtures if needed to prove language-agnostic VM; add needed language toolchains to the VM guest/platform image for VM hobs.
 - Tests: unit/integration using host test backend + VM tests for non-Node entrypoint, app mode proxy, handler mode, errors.
-- Deliverable: VM backend can run standard apps and non-Node handlers; existing TS hobs keep working unchanged.
+- Deliverable: VM backend can run standard apps and non-Node handlers and VM hobs build in VMs; existing TS hobs keep working unchanged; build backend seam ready for rootless Podman.
 
 ### Agent 2: Container runtime (rootless Podman)
 
-- Spike rootless Podman on Linux: userns, cgroup v2 limits, pod network namespace with `--network=none`, loopback proxy + local DNS, transparent redirect (netfilter in pod netns) vs proxy-env fallback, UDS ingress/control, CA trust injection, nested pipeline-VM image build/export/load.
+- Spike rootless Podman on Linux: userns, cgroup v2 limits, pod network namespace with `--network=none`, loopback proxy + local DNS, transparent redirect (netfilter in pod netns) vs proxy-env fallback, UDS ingress/control, CA trust injection, builder container with checkout mount, Containerfile image build.
 - Implement container runtime backend (lifecycle, ready, logs, timeouts, limits, cleanup, previews, budget, auto-revert) behind the runtime seam from Agent 1.
 - Implement network guard/ingress bridge and shared host policy wiring (MITM CA injection/secret filling/egress/internal) matching Gondolin behavior.
-- Implement pipeline image build inside Gondolin VM if Containerfile chosen; artifact/image keying/cleanup; workspace dev path.
-- Tests: off-the-shelf sample app (e.g. Node or Go HTTP server with env secret + HTTPS call), egress/secret refusal, blocked direct network, timeout/kill, resource limits, deploy/preview/auto-revert.
-- Deliverable: `runtime: "container"` works for stock apps with no Hobwork SDK.
+- Implement the **rootless Podman build backend**: pinned Hobwork builder OCI image base/platform set loading, fresh builder container per pipeline run with checkout mount, step execution/log streaming/timeouts, restricted build egress + install/lockfile safety, artifact copy after stop, Containerfile image builds with rootless Podman/buildah, artifact/image storage keyed by tree + cleanup + preview/deploy wiring.
+- Implement the host-side workspace build service (`hobwork build`/`hobwork test` via CLI/broker/internal API) using the same builder container and workspace checkout mount.
+- Tests: off-the-shelf sample app (e.g. Node or Go HTTP server with env secret + HTTPS call), egress/secret refusal, blocked direct network, timeout/kill, resource limits, deploy/preview/auto-revert; container pipeline build steps/tests and workspace build service.
+- Deliverable: `runtime: "container"` works for stock apps with no Hobwork SDK; container hobs build/test in rootless Podman build containers, not VMs.
 
 ### Agent 3: Wasm runtime
 
-- Spike Rust Wasmtime sidecar + one componentized handler/entrypoint: startup/memory, concurrent invocations vs fresh instances, log attribution, timeout/kill, StoreLimits/epoch, `wasi:http` outgoing bridge, SDK/ctx compatibility, componentize build inside pipeline VM, platform set/image additions.
+- Spike Rust Wasmtime sidecar + one componentized handler/entrypoint: startup/memory, concurrent invocations vs fresh instances, log attribution, timeout/kill, StoreLimits/epoch, `wasi:http` outgoing bridge, SDK/ctx compatibility, componentize build in the Agent 2 rootless Podman build container with a Wasm builder image, platform set/image additions.
 - Implement sidecar program (Rust crate, vendored/pinned, platform builds) and host runtime backend behind the seam; lifecycle/ready/logs/timeout/limits/previews/auto-revert.
-- Implement build integration: jco/componentize-js in platform set/image, runtime selector in `hobworkViteConfig()`, dist `.wasm` component validation, artifact storage/cleanup.
+- Implement Wasm build integration on Agent 2's container build backend: Wasm builder image/toolchain additions (`jco`/componentize-js in platform set, Rust/Go/Python toolchains), runtime selector in `hobworkViteConfig()` / generic build config, dist `.wasm` component validation, artifact storage/cleanup. No VM build path for Wasm hobs.
 - Implement host policy bridge for `wasi:http` including secrets/egress/interceptor/`hobwork.internal`; component export/import checks.
-- Tests: run without KVM/HVF where host tests don't need VM; end-to-end component invocation, DB/logs/files via internal API, egress/secret substitution, infinite loop/memory limits, concurrent invocations/instance lifetime, previews/auto-revert.
-- Deliverable: `runtime: "wasm"` works with the single template/hobwork.json selector and TS/JS component; other languages producing WASI P2 components can use the same sidecar.
+- Tests: run without KVM/HVF where host tests don't need VM; end-to-end component invocation, DB/logs/files via internal API, egress/secret substitution, infinite loop/memory limits, concurrent invocations/instance lifetime, previews/auto-revert; Wasm pipeline step execution in builder containers and workspace build service.
+- Deliverable: `runtime: "wasm"` works with the single template/hobwork.json selector and TS/JS component; other languages producing WASI P2 components can use the same sidecar; Wasm hobs build/test in rootless Podman build containers, not VMs.
 
 ### Agent 4 (or a few docs agents): Docs/templates/existing hobs
 
 - Update `templates/project/AGENTS.md` to be short/stable + point to mounted host docs; update template files/hobwork.json defaults/examples for runtime selector, app vs handler mode, language examples.
-- Write host-owned help docs (mounted `/opt/hobwork/docs`) and MCP instructions/tools + `hobwork docs` CLI.
+- Look up/study GoogleChrome/modern-web-guidance (`SKILL.md`, CLI `search`/`retrieve`/list, versioning, guide layout, token-efficient format) as the reference for `hobwork docs`; design and implement `hobwork docs` as a host-provided skill + offline CLI (search/retrieve/list) over the mounted `/opt/hobwork/docs`, plus MCP instructions/help tools and `hobwork docs` CLI wiring.
+- Write the host-owned guide corpus (runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, rootless Podman limits, Rust Wasmtime sidecar, secrets/network, files/data, migrations, MCP tools, UI guidance; mention Modern Web Guidance as optional reference for modern web UI).
 - Update `docs/architecture.md`, `docs/` protocol/runtime docs, READMEs, migration notes, and templates for all three backends and build/dev workflows.
 - Ensure existing hobs get current docs via mount/MCP without repo rewrites; document optional template sync.
 
 ## Testing and acceptance criteria
 
-- Existing hobs and TS template continue to work on `runtime: "vm"` with no changes.
+- Existing hobs and TS template continue to work on `runtime: "vm"` with no changes; VM hobs continue to build in Gondolin VMs.
 - A standard non-Node app (e.g. Go/Rust/Python HTTP server in repo) runs as a hob on VM and container without Hobwork SDK code; outside Hobwork it runs with normal env.
+- Container and Wasm hobs run all pipeline build/test steps in rootless Podman build containers (no VM build path); agents can run canonical build/test for uncommitted changes via the workspace build service.
 - Runtime selector is switchable per version (merge a config change between vm/container/wasm) with builds/deploys/previews/auto-revert correctly keyed.
 - Secrets never accessible in any guest; placeholder substitution/refusal works identically across VM, container and Wasm.
 - Egress allowlist/private/port rules, blocked-egress logging, OpenRouter interception work across all backends; container/Wasm cannot bypass.
@@ -208,7 +240,8 @@ Run sequentially; each agent starts by reading this plan and relevant architectu
 ## Open risks / spike items
 
 - Rootless Podman transparent redirect/netfilter + local DNS inside pod netns; reliability across kernels and macOS podman machine.
-- Building container images nested in Gondolin pipeline VM (rootless podman/buildah, registry egress/auth, image export/load).
-- Wasm instance concurrency/lifetime and log attribution without Node `AsyncLocalStorage`; component startup/memory after Wizer; CI packaging of Rust sidecar and jco/componentize in guest image.
+- Rootless Podman build containers: builder image size/parity with guest platform set, shipping/updating/pinned builder images, build egress/registry policy, install safety across ecosystems, Containerfile base-image pulls and build context handling.
+- Workspace build service: mounting workspace checkout into a host-started builder container without host inspection or races, and keeping workspace agent flow fast.
+- Wasm instance concurrency/lifetime and log attribution without Node `AsyncLocalStorage`; component startup/memory after Wizer; CI packaging of Rust sidecar and jco/componentize in builder image.
 - Generic build/test/install safety for non-npm ecosystems; keeping pipeline install protections equally strong.
 - App-mode auth/proxy semantics for arbitrary existing apps (host session vs app's own login) and persistent data directory layout.

@@ -23,6 +23,11 @@ import { createRelayPush } from './devices/push/relay.ts'
 import { listPeople } from './people.ts'
 import { pipelineVmBackend, workspaceVmBackend, type GuestVmOptions } from './guest-vm.ts'
 import { vmPipelineBackend } from './pipeline/vm-backend.ts'
+import { combinePipelineBackends } from './pipeline/backend.ts'
+import { createPodmanBuildBackend } from './pipeline/podman-backend.ts'
+import { createContainerRuntimeBackend } from './container/runtime-backend.ts'
+import { Podman } from './container/podman.ts'
+import { createWorkspaceBuildService } from './workspace-build.ts'
 import { createHomeAssistant } from './homeassistant/client.ts'
 import { backfillHaEvents, backfillHaServices } from './homeassistant/services.ts'
 import { createHomeAssistantSettings } from './homeassistant/settings.ts'
@@ -161,7 +166,22 @@ if (vmOptions) {
   console.warn(`No guest image at ${image}, so bash, merge and handlers are unavailable. Build it with images/build.sh or set HOBWORK_IMAGE_DIR.`)
 }
 const pipelineVms = vmOptions && pipelineVmBackend(vmOptions)
-const pipelineBackend = pipelineVms && vmPipelineBackend(pipelineVms.start)
+const podman = new Podman()
+const podmanBackend = createPodmanBuildBackend({ podman, scheduler: vmScheduler })
+const pipelineBackend = combinePipelineBackends({
+  ...(pipelineVms ? { vm: vmPipelineBackend(pipelineVms.start) } : {}),
+  container: podmanBackend,
+  wasm: podmanBackend,
+})
+const containerBackend = createContainerRuntimeBackend({
+  podman,
+  privateEgress: config.privateEgress,
+  scheduler: vmScheduler,
+})
+void podman
+  .ensureAvailable()
+  .then((info) => console.log(`rootless Podman${info.version ? ` ${info.version}` : ''} is available for container and Wasm hobs`))
+  .catch((err: unknown) => console.warn(`Container and Wasm hobs and builds need rootless Podman: ${(err as Error).message}`))
 data.useMigrationVm(vmOptions && migrationVmBackend(vmOptions))
 
 const workspaces: WorkspaceManager<InteractiveWorkspaceVm> = createWorkspaceManager<InteractiveWorkspaceVm>(host, {
@@ -189,6 +209,8 @@ const runtime = createRuntime(host, {
   createSandbox: vmOptions?.createSandbox,
   image: vmOptions?.image,
   buildBackend: pipelineBackend,
+  runtimeBackends: { container: containerBackend },
+  removeImage: (ref) => containerBackend.removeImage(ref),
   revert: (request) => delivery.restore(request),
   triggers,
   homeAssistant,
@@ -201,10 +223,18 @@ const runtime = createRuntime(host, {
 })
 const delivery = createDelivery(host, {
   workspaces,
-  pipeline: pipelineBackend && { backend: pipelineBackend, migrationDryRun: data.migrationDryRun },
+  pipeline: { backend: pipelineBackend, migrationDryRun: data.migrationDryRun },
   deploy: runtime.deploy,
 })
-const workspaceApi = createWorkspaceApi({ host, workspaces, delivery, runtime, appOrigin: appOrigins.origin })
+const workspaceBuild = createWorkspaceBuildService({ host, workspaces, backend: podmanBackend })
+const workspaceApi = createWorkspaceApi({
+  host,
+  workspaces,
+  delivery,
+  runtime,
+  appOrigin: appOrigins.origin,
+  build: workspaceBuild,
+})
 await backfillHaServices(host)
 await backfillHaEvents(host)
 homeAssistant.start()
@@ -276,7 +306,14 @@ async function shutdown() {
   backups?.stop()
   housekeeping.stop()
   ssh?.close()
-  await Promise.all([workspaces.stopAll(), pipelineVms?.stopAll(), runtime.stop(), browser.close()])
+  await Promise.all([
+    workspaces.stopAll(),
+    pipelineVms?.stopAll(),
+    podmanBackend.stopAll(),
+    containerBackend.stopAll(),
+    runtime.stop(),
+    browser.close(),
+  ])
   await data.stop()
   server.close(() => {
     host.db.close()

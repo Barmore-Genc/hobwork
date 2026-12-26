@@ -50,14 +50,10 @@ test('a share of a core is only valid where the host can hold a VM to one', () =
   }
 })
 
-test('accepts runtime fields and rejects unavailable runtimes and conflicting modes clearly', () => {
+test('accepts runtime fields and rejects conflicting modes clearly', () => {
   expect(validateHobworkJson('{ "runtime": "vm", "mode": "app", "entrypoint": "dist/server.js", "port": 3000, "health": "/healthz", "scripts": { "build": "make" } }')).toEqual([])
-  expect(validateHobworkJson('{ "runtime": "container" }')).toEqual([
-    '/runtime: runtime "container" is not available yet on this host; only "vm" is supported',
-  ])
-  expect(validateHobworkJson('{ "runtime": "wasm" }')).toEqual([
-    '/runtime: runtime "wasm" is not available yet on this host; only "vm" is supported',
-  ])
+  expect(validateHobworkJson('{ "runtime": "container" }')).toEqual([])
+  expect(validateHobworkJson('{ "runtime": "wasm" }')).toEqual([])
   expect(validateHobworkJson('{ "mode": "app", "entrypoint": "dist/server.js", "webhooks": { "a": { "handler": "src/a.ts" } } }')).toEqual([
     '/mode: app mode cannot declare handler entries in routes, crons, webhooks or triggers',
   ])

@@ -13,6 +13,7 @@ import type { Runtime } from './runtime/runtime.ts'
 import type { InternalHandler } from './sandbox/sandbox.ts'
 import { listVersions } from './versions.ts'
 import { createWorkspaceGit, WORKSPACE_GIT_PREFIX } from './workspace-git.ts'
+import type { WorkspaceBuildService } from './workspace-build.ts'
 import { SESSION_HEADER, type ExecWorkspaceVm, type WorkspaceManager } from './workspaces.ts'
 
 const MAX_BODY_CHARS = 64 * 1024
@@ -63,8 +64,9 @@ export function createWorkspaceApi(options: {
   delivery: Delivery
   runtime?: Runtime
   appOrigin?: (target: AppTarget) => string | undefined
+  build?: WorkspaceBuildService
 }): (workspace: { project: string; branch: string }) => InternalHandler {
-  const { host, workspaces, delivery, runtime, appOrigin } = options
+  const { host, workspaces, delivery, runtime, appOrigin, build } = options
 
   async function status({ project, branch, agent }: Context): Promise<CliResult> {
     const [head] = await log(host, project, branch, 1)
@@ -131,6 +133,12 @@ export function createWorkspaceApi(options: {
     }
   }
 
+  async function buildScript({ project, branch }: Context, script: 'build' | 'test'): Promise<CliResult> {
+    if (!build) throw new ApiError(503, 'This Hobwork host has no container build service configured')
+    const result = await build.run(project, branch, script)
+    return { output: result.output, ok: result.ok }
+  }
+
   function invocations({ project, url }: Context): CliResult {
     const limit = intParam(url, 'limit', DEFAULT_INVOCATIONS, 200)
     const found = listInvocations(host, { project, branch: branchFilter(url.searchParams.get('branch')), limit })
@@ -144,6 +152,8 @@ export function createWorkspaceApi(options: {
     'POST /v1/workspace/merge': merge,
     'GET /v1/workspace/logs': logs,
     'GET /v1/workspace/invocations': invocations,
+    'POST /v1/workspace/build': (ctx) => buildScript(ctx, 'build'),
+    'POST /v1/workspace/test': (ctx) => buildScript(ctx, 'test'),
   }
 
   const workspaceGit = createWorkspaceGit({ host, workspaces })

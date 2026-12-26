@@ -48,3 +48,24 @@ export type PipelineBackend = {
   start(options: StartPipelineVmOptions & { runtime: RuntimeName }): Promise<PipelineVm>
   saveArtifact(input: SaveArtifactInput): Promise<string>
 }
+
+// Routes pipeline builds to the backend for the candidate's runtime. VM hobs
+// keep using Gondolin pipeline VMs; container and Wasm hobs use rootless Podman.
+export function combinePipelineBackends(
+  backends: Partial<Record<RuntimeName, PipelineBackend>>,
+  fallback?: PipelineBackend,
+): PipelineBackend {
+  const pick = (runtime: RuntimeName): PipelineBackend => {
+    const backend = backends[runtime] ?? fallback
+    if (!backend) throw new Error(`This Hobwork host has no pipeline build backend for runtime "${runtime}" hobs`)
+    return backend
+  }
+  return {
+    start(options) {
+      return pick(options.runtime).start(options)
+    },
+    saveArtifact(input) {
+      return pick(input.runtime).saveArtifact(input)
+    },
+  }
+}

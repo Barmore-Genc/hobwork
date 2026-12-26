@@ -45,7 +45,6 @@ export function validateHobworkJson(raw: string | undefined): string[] {
 }
 
 type RuntimeConfig = {
-  runtime?: string
   mode?: string
   entrypoint?: unknown
   routes?: Record<string, unknown>
@@ -56,13 +55,10 @@ type RuntimeConfig = {
 
 // Host-dependent and cross-field checks the JSON schema cannot express.
 function configProblems(config: unknown): string[] {
-  const { runtime, mode, entrypoint, routes, crons, webhooks, triggers } = config as RuntimeConfig
+  const { mode, entrypoint, routes, crons, webhooks, triggers } = config as RuntimeConfig
   const problems: string[] = []
-  // Container and Wasm runtimes are in the schema and config, but their backends
-  // are not implemented yet. Reject them clearly instead of starting a VM.
-  if (runtime !== undefined && runtime !== 'vm') {
-    problems.push(`/runtime: runtime "${runtime}" is not available yet on this host; only "vm" is supported`)
-  }
+  // Runtime availability is backend-specific and checked when a hob starts or
+  // builds, so a hob can choose a runtime the host may add later.
   const pathProblem = entrypointProblem(entrypoint)
   if (pathProblem) problems.push(`/entrypoint: ${pathProblem}`)
   if (mode === 'app') {

@@ -17,6 +17,9 @@ const USAGE = `Usage: hobwork <command>
   diff                   uncommitted changes
   commit "<message>"     commit all changes and push them to the branch
   merge "<summary>"      run the pipeline, merge into main and deploy
+  build                  run the build script in the canonical container builder
+  test                   run the test script in the canonical container builder
+                         (container and wasm hobs; uncommitted changes included)
   logs [-f] [-n <lines>] [-b <branch>]
                          hob logs; -f keeps printing new lines
   invocations [-n <count>] [-b <branch>]
@@ -181,6 +184,9 @@ async function main(argv: string[]): Promise<void> {
       return print(await call('POST', '/v1/workspace/commit', { message: text(args, 'commit message') }))
     case 'merge':
       return print(await call('POST', '/v1/workspace/merge', { summary: text(args, 'summary of the change') }))
+    case 'build':
+    case 'test':
+      return print(await call('POST', `/v1/workspace/${command}`))
     case 'logs':
       if (args.includes('-f')) return followLogs(count(args, 20), branch(args))
       return print(await call('GET', `/v1/workspace/logs?limit=${count(args, 50)}${branch(args)}`))

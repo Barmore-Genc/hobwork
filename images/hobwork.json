@@ -71,6 +71,10 @@
         "dest": "/opt/hobwork/sdk/src"
       },
       {
+        "src": "../packages/sdk/wit",
+        "dest": "/opt/hobwork/sdk/wit"
+      },
+      {
         "src": "../packages/theme/package.json",
         "dest": "/opt/hobwork/theme/package.json"
       },

@@ -72,6 +72,7 @@ COPY images/platform/pnpm-lock.yaml /opt/hobwork/platform/pnpm-lock.yaml
 COPY packages/sdk/package.json /opt/hobwork/sdk/package.json
 COPY packages/sdk/hobwork.schema.json /opt/hobwork/sdk/hobwork.schema.json
 COPY packages/sdk/src /opt/hobwork/sdk/src
+COPY packages/sdk/wit /opt/hobwork/sdk/wit
 COPY packages/theme/package.json /opt/hobwork/theme/package.json
 COPY packages/theme/tailwind.css /opt/hobwork/theme/tailwind.css
 COPY packages/theme/theme.css /opt/hobwork/theme/theme.css

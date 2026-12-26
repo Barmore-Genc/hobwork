@@ -31,6 +31,14 @@ test('takes the handlers from a hobwork.json with comments', () => {
   expect(handlerEntries(dir)).toEqual({ 'src/greeting-route': './src/greeting-route.ts', 'src/jobs/tick': 'src/jobs/tick.mts' })
 })
 
+test('a Wasm build uses one work dir however many times Vite loads the config', () => {
+  write({ 'hobwork.json': JSON.stringify({ runtime: 'wasm' }) })
+  const first = hobworkViteConfig(dir)
+  const second = hobworkViteConfig(dir)
+  expect(first.environments?.handlers?.build?.outDir).toBeDefined()
+  expect(first.environments?.handlers?.build?.outDir).toBe(second.environments?.handlers?.build?.outDir)
+})
+
 test('builds the dashboard and each handler', async () => {
   write({
     'hobwork.json': '{\n  // Greets.\n  "routes": { "GET /greeting": { "handler": "src/greeting-route.ts" } },\n}\n',

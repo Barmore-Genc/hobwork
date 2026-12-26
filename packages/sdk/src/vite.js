@@ -1,6 +1,7 @@
 // Plain JavaScript with a .d.ts next to it, because Vite loads vite.config.ts
 // dependencies with Node, which does not strip types under node_modules.
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -47,6 +48,17 @@ function wasmHandlersPlugin(dir, handlers) {
   }
 }
 
+function componentizeEnv() {
+  // ComponentizeJS gives Wizer only the variables it sets itself, so an image
+  // build as root in a read-only container otherwise looks for its cache in
+  // /root/.cache/wasmtime.
+  return Object.fromEntries(
+    ['HOME', 'XDG_CACHE_HOME', 'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'TMPDIR']
+      .filter((name) => process.env[name])
+      .map((name) => [name, process.env[name]]),
+  )
+}
+
 async function componentizeWasm(entryPath, outputPath) {
   let componentize
   try {
@@ -60,6 +72,7 @@ async function componentizeWasm(entryPath, outputPath) {
       sourcePath: entryPath,
       witPath: WASM_WIT,
       worldName: 'wasi:http/proxy@0.2.12',
+      env: componentizeEnv(),
       // No filesystem/terminal imports and no engine fetch-event router; the
       // bundled entry installs wasi:http/incoming-handler itself.
       disableFeatures: ['fetch-event', 'stdio'],
@@ -77,7 +90,9 @@ export function hobworkViteConfig(dir = process.cwd()) {
   const config = readHobworkConfig(dir)
   const isWasm = config.runtime === 'wasm'
   const wasmHandlers = isWasm ? handlerPaths(config) : []
-  const wasmWork = isWasm ? mkdtempSync(join(tmpdir(), 'hobwork-wasm-')) : undefined
+  // Vite loads the config once per environment build, so the handlers output dir and
+  // buildApp must agree on one path rather than each creating its own temp dir.
+  const wasmWork = isWasm ? join(tmpdir(), `hobwork-wasm-${process.pid}-${createHash('sha1').update(dir).digest('hex').slice(0, 12)}`) : undefined
   return {
     base: '/',
     plugins: [react(), tailwindcss(), ...(isWasm ? [wasmHandlersPlugin(dir, wasmHandlers)] : [])],

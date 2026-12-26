@@ -26,6 +26,7 @@ import { vmPipelineBackend } from './pipeline/vm-backend.ts'
 import { combinePipelineBackends } from './pipeline/backend.ts'
 import { createPodmanBuildBackend } from './pipeline/podman-backend.ts'
 import { createContainerRuntimeBackend } from './container/runtime-backend.ts'
+import { createWasmRuntimeBackend } from './runtime/wasm-backend.ts'
 import { Podman } from './container/podman.ts'
 import { createWorkspaceBuildService } from './workspace-build.ts'
 import { createHomeAssistant } from './homeassistant/client.ts'
@@ -178,6 +179,7 @@ const containerBackend = createContainerRuntimeBackend({
   privateEgress: config.privateEgress,
   scheduler: vmScheduler,
 })
+const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress })
 void podman
   .ensureAvailable()
   .then((info) => console.log(`rootless Podman${info.version ? ` ${info.version}` : ''} is available for container and Wasm hobs`))
@@ -209,7 +211,7 @@ const runtime = createRuntime(host, {
   createSandbox: vmOptions?.createSandbox,
   image: vmOptions?.image,
   buildBackend: pipelineBackend,
-  runtimeBackends: { container: containerBackend },
+  runtimeBackends: { container: containerBackend, wasm: wasmBackend },
   removeImage: (ref) => containerBackend.removeImage(ref),
   revert: (request) => delivery.restore(request),
   triggers,
@@ -311,6 +313,7 @@ async function shutdown() {
     pipelineVms?.stopAll(),
     podmanBackend.stopAll(),
     containerBackend.stopAll(),
+    wasmBackend.stopAll(),
     runtime.stop(),
     browser.close(),
   ])

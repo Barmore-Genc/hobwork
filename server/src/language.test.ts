@@ -86,7 +86,16 @@ test('detects Python manifests, scripts and entrypoint', () => {
   })
   expect(plan.language).toBe('python')
   expect(plan.entrypoint).toEqual(['python3', '-m', 'tool.cli'])
-  expect(plan.steps.test).toEqual({ kind: 'run', command: 'python3 -m unittest discover -s tests' })
+  expect(plan.steps.test).toEqual({
+    kind: 'run',
+    command: 'python3 -m unittest discover -s tests || [ $? -eq 5 ]',
+  })
+  expect(
+    planProject({
+      paths: ['pyproject.toml'],
+      files: { 'pyproject.toml': '[project]\nname = "tool"\n' },
+    }).steps.test,
+  ).toEqual({ kind: 'run', command: 'python3 -m unittest discover || [ $? -eq 5 ]' })
   expect(plan.steps.typecheck.kind).toBe('skip')
   expect(plan.steps.build.kind).toBe('skip')
   expect(plan.steps.install.kind).toBe('skip')

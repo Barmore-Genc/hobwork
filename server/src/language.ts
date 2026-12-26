@@ -314,7 +314,12 @@ export function planProject(input: LanguageInput): BuildPlan {
         : skip('No Python dependencies to install')
     plans.typecheck = skip('No Python typecheck command; set "scripts.typecheck" in hobwork.json to run one')
     plans.lint = skip('No Python lint command; set "scripts.lint" in hobwork.json to run one')
-    plans.test = run(input.paths.some((path) => /^tests\/.+\.py$/.test(path)) ? 'python3 -m unittest discover -s tests' : 'python3 -m unittest discover')
+    // Python 3.12+ exits 5 when unittest discovers no tests; a project without
+    // tests should still pass its test step.
+    const unittest = input.paths.some((path) => /^tests\/.+\.py$/.test(path))
+      ? 'python3 -m unittest discover -s tests'
+      : 'python3 -m unittest discover'
+    plans.test = run(`${unittest} || [ $? -eq 5 ]`)
     plans.build = runtime === 'wasm'
       ? skip('No Python Wasm build command; set "scripts.build" in hobwork.json to emit dist/<name>.wasm (for example with componentize-py)')
       : skip('No Python build command; set "scripts.build" in hobwork.json to produce dist/')

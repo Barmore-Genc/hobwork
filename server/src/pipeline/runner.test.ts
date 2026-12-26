@@ -271,8 +271,10 @@ test('runs a Python project without Node steps and skips missing defaults', asyn
   expect(run.steps.find((s) => s.name === 'typecheck')?.status).toBe('skipped')
   expect(run.steps.find((s) => s.name === 'lint')?.status).toBe('skipped')
   expect(run.steps.find((s) => s.name === 'build')?.status).toBe('skipped')
-  expect(commands).toEqual(['python3 -m unittest discover -s tests'])
-  expect(run.steps.find((s) => s.name === 'test')?.output).toContain('$ python3 -m unittest discover -s tests')
+  expect(commands).toEqual(['python3 -m unittest discover -s tests || [ $? -eq 5 ]'])
+  expect(run.steps.find((s) => s.name === 'test')?.output).toContain(
+    '$ python3 -m unittest discover -s tests || [ $? -eq 5 ]',
+  )
 
   commands = []
   const overridden = await runPipeline(
@@ -284,7 +286,11 @@ test('runs a Python project without Node steps and skips missing defaults', asyn
     },
   )
   expect(overridden.status).toBe('passed')
-  expect(commands).toEqual(['echo deps', 'python3 -m unittest discover -s tests', 'echo bundle'])
+  expect(commands).toEqual([
+    'echo deps',
+    'python3 -m unittest discover -s tests || [ $? -eq 5 ]',
+    'echo bundle',
+  ])
 })
 
 test('a custom pipeline backend receives the runtime and stores the detected artifact kind', async () => {

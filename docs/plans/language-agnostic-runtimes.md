@@ -109,7 +109,7 @@ Backend specifics:
   - ingress/control via host Unix socket bridge/mounted UDS instead of publishing TCP ports;
   - CA certificate injected into standard trust stores/env the same way Gondolin's init script does; CA key stays on host; host terminates TLS and applies policy;
   - secrets only as env placeholders.
-- Isolation: `--cap-drop=ALL` except what the guard/userns needs, `--security-opt=no-new-privileges`, default seccomp, read-only rootfs + tmpfs `/tmp`, build/data mounts scoped per hob, `--pids-limit`, memory/CPU via delegated cgroup v2 (probe and fail clearly like CPU quota for VMs).
+- Isolation: `--cap-drop=ALL` except what the guard/userns needs, `--security-opt=no-new-privileges`, default seccomp, read-only rootfs + tmpfs `/tmp`, build/data mounts scoped per hob, `--pids-limit`, memory/CPU via delegated cgroup v2 under the shared guest CPU ceiling (probe and fail clearly like CPU quota for VMs).
 - Lifecycle: 0/1 per hob/preview, idle timeout, max lifetime, drain on deploy, kill via `podman rm -f`; `/ready`/health via app HTTP; logs captured; budget accounting includes app + guard; auto-revert on failed start; previews work like main.
 - App compatibility: no Hobwork SDK or protocol needed; standard HTTP clients that respect proxy env or transparent redirect work.
 
@@ -196,7 +196,7 @@ Build backends follow runtime backends:
 
 ### Container runtime (rootless Podman)
 
-- Container runtime backend behind the runtime seam: lifecycle, ready, logs, timeouts, limits, cleanup, previews, budget and auto-revert.
+- Container runtime backend behind the runtime seam: lifecycle, ready, logs, timeouts, limits, cleanup, previews, budget and auto-revert. Pods and build steps run in weighted Podman cgroups under the shared guest CPU slice, sharing its ceiling with VMs and Wasm guests.
 - Network guard/ingress bridge and shared host policy wiring (MITM CA injection, secret filling/refusal, egress/private rules, internal API) matching Gondolin behavior.
 - Rootless Podman build backend with pinned images from `images/container/` (`hobwork-builder`, `hobwork-runtime`, `hobwork-guard`), a fresh builder pod per pipeline run or workspace build, restricted registry egress, artifact copy after stop, Containerfile image builds, and artifact/image storage keyed by tree with cleanup and preview/deploy wiring.
 - Host-side workspace build service (`hobwork build`/`hobwork test`) using the same builder image and mounting the workspace checkout.

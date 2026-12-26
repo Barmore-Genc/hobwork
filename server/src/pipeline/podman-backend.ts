@@ -7,6 +7,7 @@ import { BuildError, buildDir, saveBuild, treeOf } from '../runtime/builds.ts'
 import { createSandboxPolicy } from '../sandbox/policy.ts'
 import { defaultResources } from '../sandbox/budget.ts'
 import type { VmScheduler } from '../sandbox/scheduler.ts'
+import type { CpuCgroup } from '../sandbox/cpu-quota.ts'
 import { Podman, PodmanUnavailable, envArgs, podCreateArgs, securityArgs, volumeArgs, type PodmanChunk, type PodmanRunner } from '../container/podman.ts'
 import { containerImages, ensureContainerImage } from '../container/images.ts'
 import { startContainerProxy } from '../container/proxy.ts'
@@ -98,47 +99,52 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
   ): Promise<{ close(): Promise<void> }> {
     const policy = createSandboxPolicy({ egress })
     const proxy = await startContainerProxy(netDir, policy, { mitm: false })
-    const pod = await podman.run(podCreateArgs(podName, podCpus))
-    if (pod.exitCode !== 0) {
-      await proxy.close().catch(() => undefined)
-      throw new BuildError(`Could not create the build pod: ${(pod.stderr || pod.stdout).trim()}`)
-    }
-    const transparent = process.env.HOBWORK_CONTAINER_TRANSPARENT === '1'
-    const guard = await podman.run(
-      guardRunArgs({
-        podName,
-        guardName,
-        netDir,
-        guardHostDir,
-        appPort,
-        image: images.guard,
-        transparent,
-        memoryMb: GUARD_MEMORY_MB,
-        cpus: GUARD_CPUS,
-      }),
-    )
-    if (guard.exitCode !== 0) {
+    let podCgroup: CpuCgroup | undefined
+    let closed = false
+    const close = async (): Promise<void> => {
+      if (closed) return
+      closed = true
       await podman.removePod(podName)
+      await podCgroup?.release()
       await proxy.close().catch(() => undefined)
-      throw new BuildError(`Could not start the build network guard: ${(guard.stderr || guard.stdout).trim()}`)
     }
-    const ready = join(netDir, 'ready')
-    const deadline = Date.now() + 15_000
-    for (;;) {
-      if (existsSync(ready)) break
-      if (Date.now() > deadline) {
-        const logs = await podman.containerLogs(guardName, 50)
-        await podman.removePod(podName)
-        await proxy.close().catch(() => undefined)
-        throw new BuildError(`The build network guard did not become ready: ${logs}`)
+    try {
+      podCgroup = await podman.openCgroup('container pod', podName, podCpus)
+      const pod = await podman.run(podCreateArgs(podName, podCpus, podCgroup ? { cgroupParent: podCgroup.parent } : {}))
+      if (pod.exitCode !== 0) {
+        throw new BuildError(`Could not create the build pod: ${(pod.stderr || pod.stdout).trim()}`)
       }
-      await new Promise((r) => setTimeout(r, 50))
-    }
-    return {
-      async close() {
-        await podman.removePod(podName)
-        await proxy.close().catch(() => undefined)
-      },
+      const transparent = process.env.HOBWORK_CONTAINER_TRANSPARENT === '1'
+      const guard = await podman.run(
+        guardRunArgs({
+          podName,
+          guardName,
+          netDir,
+          guardHostDir,
+          appPort,
+          image: images.guard,
+          transparent,
+          memoryMb: GUARD_MEMORY_MB,
+          cpus: GUARD_CPUS,
+        }),
+      )
+      if (guard.exitCode !== 0) {
+        throw new BuildError(`Could not start the build network guard: ${(guard.stderr || guard.stdout).trim()}`)
+      }
+      const ready = join(netDir, 'ready')
+      const deadline = Date.now() + 15_000
+      for (;;) {
+        if (existsSync(ready)) break
+        if (Date.now() > deadline) {
+          const logs = await podman.containerLogs(guardName, 50)
+          throw new BuildError(`The build network guard did not become ready: ${logs}`)
+        }
+        await new Promise((r) => setTimeout(r, 50))
+      }
+      return { close }
+    } catch (err) {
+      await close()
+      throw err
     }
   }
 
@@ -323,9 +329,11 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
     const podName = `hobwork-cimage-${safeName(input.project)}-${randomBytes(4).toString('hex')}`
     const guardName = `${podName}-guard`
     let network: { close(): Promise<void> } | undefined
+    let buildCgroup: CpuCgroup | undefined
     try {
       const egress = [...new Set([...(options.containerfileEgress ?? CONTAINERFILE_EGRESS), ...buildEgress()])]
       network = await installGuard(podName, guardName, netDir, guardDir, egress, 8080, GUARD_CPUS)
+      buildCgroup = await podman.openCgroup('container build', `${podName}-build`, defaultResources().pipeline.cpus)
       const proxy = 'http://127.0.0.1:3128'
       const proxyEnv = {
         HTTP_PROXY: proxy,
@@ -339,6 +347,7 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
       }
       const buildArgs = [
         'build',
+        ...(buildCgroup ? [`--cgroup-parent=${buildCgroup.parent}/step`] : []),
         '--network',
         `container:${guardName}`,
         '--file',
@@ -380,6 +389,7 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
       throw err
     } finally {
       await network?.close().catch(() => undefined)
+      await buildCgroup?.release()
       rmSync(work, { recursive: true, force: true })
     }
   }

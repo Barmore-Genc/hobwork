@@ -10,6 +10,7 @@ import { lstatExists, requireExecutable, rewriteBuildArg } from '../runtime/vm-b
 import { createSandboxPolicy } from '../sandbox/policy.ts'
 import type { PrivateEgressRule } from '../sandbox/egress.ts'
 import type { VmScheduler } from '../sandbox/scheduler.ts'
+import type { CpuCgroup } from '../sandbox/cpu-quota.ts'
 import { caBundle } from './ca.ts'
 import { containerImages, ensureContainerImage } from './images.ts'
 import { Podman, PodmanUnavailable, envArgs, podCreateArgs, securityArgs, volumeArgs, type PodmanRunner } from './podman.ts'
@@ -198,6 +199,7 @@ export function createContainerRuntimeBackend(options: ContainerRuntimeBackendOp
     const appName = `${podName}-app`
     const guardName = `${podName}-guard`
     let proxy: Awaited<ReturnType<typeof startContainerProxy>> | undefined
+    let podCgroup: CpuCgroup | undefined
     let logsProcess: { kill(): Promise<void> } | undefined
     let appWait: Promise<{ exitCode: number; signal?: number }> | undefined
     let guardWait: { result: Promise<{ exitCode: number }>; kill(): Promise<void> } | undefined
@@ -218,6 +220,7 @@ export function createContainerRuntimeBackend(options: ContainerRuntimeBackendOp
       await logsProcess?.kill().catch(() => undefined)
       await guardWait?.kill().catch(() => undefined)
       await podman.removePod(podName)
+      await podCgroup?.release()
       await proxy?.close().catch((err: unknown) => console.error('Closing container proxy failed', err))
       rmSync(work, { recursive: true, force: true })
       releaseLease()
@@ -248,7 +251,11 @@ export function createContainerRuntimeBackend(options: ContainerRuntimeBackendOp
       })
       proxy = await startContainerProxy(netDir, policy, spec.streamInternal ? { streamInternal: spec.streamInternal } : {})
 
-      const podResult = await podman.run(podCreateArgs(podName, spec.resources.cpus + guardCpus))
+      const podCpus = spec.resources.cpus + guardCpus
+      podCgroup = await podman.openCgroup('container pod', podName, podCpus)
+      const podResult = await podman.run(
+        podCreateArgs(podName, podCpus, podCgroup ? { cgroupParent: podCgroup.parent } : {}),
+      )
       if (podResult.exitCode !== 0) {
         throw new Error(`Could not create the container pod: ${(podResult.stderr || podResult.stdout).trim()}`)
       }

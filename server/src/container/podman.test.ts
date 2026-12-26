@@ -1,7 +1,9 @@
 import { expect, test } from 'vitest'
-import { Podman, PodmanUnavailable, assertRootlessPodman, parsePodmanInfo, podCreateArgs, securityArgs, volumeArgs } from './podman.ts'
+import { Podman, PodmanUnavailable, assertRootlessPodman, cpuShares, parsePodmanInfo, podCreateArgs, securityArgs, volumeArgs } from './podman.ts'
 import { fakePodmanRunner } from './test-podman.ts'
 import { imageArchives } from './images.ts'
+import { cpuWeight } from '../sandbox/cpu-quota.ts'
+import { fakeCgroupIo } from '../sandbox/test-cgroup.ts'
 
 test('podman info parsing and rootless/cgroup checks refuse rootful and missing controllers', () => {
   expect(
@@ -42,6 +44,7 @@ test('images are checked and loaded from archives or explain how to build them',
 
 test('container arguments use no network, dropped caps, no-new-privileges and limits', () => {
   expect(podCreateArgs('pod-1')).toEqual(['pod', 'create', '--name', 'pod-1', '--network', 'none', '--share', 'net', '--label', 'hobwork=true'])
+  expect(podCreateArgs('pod-1', 2, { cgroupParent: 'guests/pod-1' })).toContain('--cgroup-parent=guests/pod-1')
   const args = securityArgs({
     readOnlyRootfs: true,
     capAdd: ['NET_BIND_SERVICE'],
@@ -56,7 +59,7 @@ test('container arguments use no network, dropped caps, no-new-privileges and li
   expect(args).toContain('--read-only')
   expect(args).toContain('--pids-limit=256')
   expect(args).toContain('--memory=1536M')
-  expect(args).toContain('--cpu-shares=512')
+  expect(args).toContain('--cpu-shares=1287')
   expect(args).toContain('--tmpfs=/tmp:rw,size=64m')
   expect(volumeArgs('/host/app', '/app', true, { relabel: false })).toEqual(['--volume', '/host/app:/app:ro'])
 })
@@ -64,4 +67,34 @@ test('container arguments use no network, dropped caps, no-new-privileges and li
 test('OCI archive lookup maps Node x64 to the build script amd64 directory', () => {
   expect(imageArchives('builder', 'x64')[0]).toMatch(/images\/build\/container\/amd64\/builder\.oci$/)
   expect(imageArchives('runtime', 'arm64')[0]).toMatch(/images\/build\/container\/arm64\/runtime\.oci$/)
+})
+
+test('cpu shares give containers the same cgroup weight as VMs asking for the same vCPUs', () => {
+  for (const cpus of [0.1, 0.25, 0.5, 1, 2, 8]) {
+    const shares = cpuShares(cpus)
+    const weight = 1 + Math.floor(((shares - 2) * 9999) / 262142)
+    expect(weight).toBe(cpuWeight(cpus))
+  }
+  expect(cpuShares(0.5)).toBe(1287)
+  expect(cpuShares(2)).toBe(5220)
+})
+
+test('a cgroup-aware Podman uses the cgroupfs manager and opens weighted guest cgroups', async () => {
+  const fake = fakePodmanRunner()
+  const io = fakeCgroupIo({ files: { '/sys/fs/cgroup/guests/pod-1/cgroup.controllers': 'cpu memory' } })
+  const guest = { quota: { mode: 'cgroup', base: '/sys/fs/cgroup', mount: '/sys/fs/cgroup' } as const, maxCpus: 4 }
+  const podman = new Podman(fake.runner, { cgroup: { guest, io } })
+  await podman.run(['--version'])
+  await podman.run(['pod', 'create', '--name', 'pod-1', '--cgroup-parent=guests/pod-1'])
+  expect(fake.calls.map((call) => call.args[0])).toEqual(['--cgroup-manager=cgroupfs', '--cgroup-manager=cgroupfs'])
+  const cgroup = await podman.openCgroup('container pod', 'pod-1', 0.5)
+  expect(cgroup?.parent).toBe('guests/pod-1')
+  expect(io.read('/sys/fs/cgroup/guests/pod-1/cpu.weight')).toBe('50')
+  await cgroup!.release()
+  expect(io.dirs).not.toContain('/sys/fs/cgroup/guests/pod-1')
+
+  const plain = new Podman(fake.runner)
+  await plain.run(['--version'])
+  expect(await plain.openCgroup('container pod', 'pod-2', 0.5)).toBeUndefined()
+  expect(fake.calls.at(-1)?.args).toEqual(['--version'])
 })

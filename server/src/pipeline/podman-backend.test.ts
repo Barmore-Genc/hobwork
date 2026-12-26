@@ -8,6 +8,8 @@ import { seedMain } from '../test-project.ts'
 import { git } from '../git.ts'
 import { repoPath } from '../host.ts'
 import { fakePodmanRunner } from '../container/test-podman.ts'
+import { Podman, cpuShares } from '../container/podman.ts'
+import { fakeCgroupIo } from '../sandbox/test-cgroup.ts'
 import { createPodmanBuildBackend, workspaceBuildCommands } from './podman-backend.ts'
 import { combinePipelineBackends } from './backend.ts'
 
@@ -64,7 +66,7 @@ test('starts a fresh builder pod with guard, checkout mount, egress isolation an
   expect(builder!.args).toContain('--cap-drop=ALL')
   expect(builder!.args).toContain('--security-opt=no-new-privileges')
   expect(builder!.args).toContain('--memory=1536M')
-  expect(builder!.args).toContain('--cpu-shares=2048')
+  expect(builder!.args).toContain('--cpu-shares=5220')
   expect(builder!.args.some((arg) => arg.includes(`${checkout}:/workspace:rw`))).toBe(true)
   expect(builder!.args.some((arg) => arg.includes(':/opt/hobwork/icons:ro'))).toBe(true)
   expect(builder!.args.some((arg) => arg.includes(':/etc/resolv.conf:ro'))).toBe(true)
@@ -278,3 +280,49 @@ test('combinePipelineBackends routes by runtime and workspace build commands inc
   ).toEqual({ fail: 'lockfile missing' })
 })
 
+
+test('builder pods and image builds run under the shared guest slice and clean up their cgroups', async () => {
+  const fake = fakePodmanRunner({ images: IMAGES })
+  const io = fakeCgroupIo()
+  const guest = { quota: { mode: 'cgroup', base: '/sys/fs/cgroup/hobwork.service', mount: '/sys/fs/cgroup' } as const, maxCpus: 8 }
+  const podman = new Podman(fake.runner, { cgroup: { guest, io } })
+  const backend = createPodmanBuildBackend({ podman, tmpBase: tempDir() })
+  const vm = await backend.start({ dir: tempDir(), project: 'filament', runtime: 'container', language: 'node' })
+
+  const podCreate = fake.calls.find((call) => call.args[1] === 'pod' && call.args[2] === 'create')!
+  const podName = podCreate.args[podCreate.args.indexOf('--name') + 1]!
+  expect(podCreate.args[0]).toBe('--cgroup-manager=cgroupfs')
+  expect(podCreate.args).toContain('--cpu-shares=' + cpuShares(2.25))
+  expect(podCreate.args).toContain(`--cgroup-parent=hobwork.service/guests/${podName}`)
+  expect(io.read(`/sys/fs/cgroup/hobwork.service/guests/${podName}/cpu.weight`)).toBe('225')
+  expect(io.read(`/sys/fs/cgroup/hobwork.service/guests/${podName}/cgroup.subtree_control`)).toBe('+cpu')
+  expect(fake.calls.filter((call) => call.args[0] === '--cgroup-manager=cgroupfs').length).toBe(fake.calls.length)
+
+  await vm.stop()
+  expect(io.dirs).not.toContain(`/sys/fs/cgroup/hobwork.service/guests/${podName}`)
+
+  const containerfile = 'FROM scratch\nCOPY index.txt /index.txt\n'
+  await seedMain(host, 'filament', {
+    'package.json': JSON.stringify({ name: 'fake', private: true, scripts: { test: 'true', build: 'true', typecheck: 'true', lint: 'true' } }),
+    'hobwork.json': JSON.stringify({ runtime: 'container', mode: 'app', entrypoint: ['node', 'server.js'] }),
+    Containerfile: containerfile,
+    'dist/index.txt': 'hello\n',
+  })
+  const gitDir = repoPath(host, 'filament')
+  const commit = (await git(['--git-dir', gitDir, 'rev-parse', DEFAULT_BRANCH])).trim()
+  await backend.saveArtifact({
+    host,
+    project: 'filament',
+    gitDir,
+    commit,
+    dir: tempDir(),
+    kind: 'container-image',
+    runtime: 'container',
+  })
+  const build = fake.calls.find((call) => call.args[0] === 'build' || call.args[1] === 'build')!
+  const buildParent = build.args.find((arg) => arg.startsWith('--cgroup-parent='))!.slice('--cgroup-parent='.length)
+  expect(buildParent).toMatch(/^hobwork\.service\/guests\/hobwork-cimage-filament-[0-9a-f]+-build\/step$/)
+  const parentDir = '/sys/fs/cgroup/' + buildParent.replace(/\/step$/, '')
+  expect(io.read(`${parentDir}/cpu.weight`)).toBe('200')
+  expect(io.dirs).not.toContain(parentDir)
+})

@@ -6,51 +6,13 @@ import {
   cpuShareProblem,
   cpuWeight,
   detectCpuQuota,
+  openGuestCgroup,
   probeCpuQuota,
   shareGuestCpu,
-  type CgroupIo,
   type CpuQuota,
 } from './cpu-quota.ts'
 import { createGondolinSandbox } from './gondolin.ts'
-
-type Fake = CgroupIo & { readonly writes: [string, string][], readonly dirs: string[] }
-
-const notFound = (path: string) => new Error(`ENOENT: no such file or directory, open '${path}'`)
-
-function fakeIo(options: {
-  files?: Record<string, string>
-  tree?: number[]
-  failWrite?: (path: string, value: string) => string | undefined
-} = {}): Fake {
-  const files = new Map(Object.entries(options.files ?? {}))
-  const procs = new Map<string, number[]>()
-  const writes: [string, string][] = []
-  const dirs: string[] = []
-  return {
-    writes,
-    dirs,
-    read(path) {
-      if (path.endsWith('/cgroup.procs')) return (procs.get(path) ?? []).join('\n')
-      const value = files.get(path)
-      if (value === undefined) throw notFound(path)
-      return value
-    },
-    write(path, value) {
-      const failure = options.failWrite?.(path, value)
-      if (failure) throw new Error(failure)
-      writes.push([path, value])
-      if (path.endsWith('/cgroup.procs')) procs.set(path, [...(procs.get(path) ?? []), Number(value)])
-      else files.set(path, value)
-    },
-    mkdir(path) {
-      dirs.push(path)
-    },
-    remove(path) {
-      dirs.splice(dirs.indexOf(path), 1)
-    },
-    tree: () => options.tree ?? [4242],
-  }
-}
+import { fakeCgroupIo as fakeIo } from './test-cgroup.ts'
 
 const MOUNTINFO = '36 25 0:32 / /sys/fs/cgroup rw,nosuid,nodev,noexec,relatime shared:4 - cgroup2 cgroup2 rw,nsdelegate\n'
 const SELF = '0::/user.slice/user-1000.slice/app.slice/hobwork.service\n'
@@ -85,7 +47,7 @@ test('parks the host in a child cgroup when it has to', () => {
       ? 'ENOENT: no such file or directory'
       : undefined,
   })
-  expect(probeCpuQuota('linux', io)).toEqual({ mode: 'cgroup', base: DELEGATED })
+  expect(probeCpuQuota('linux', io)).toEqual({ mode: 'cgroup', base: DELEGATED, mount: '/sys/fs/cgroup' })
   expect(io.writes).toContainEqual([`${DELEGATED}/host/cgroup.procs`, String(process.pid)])
   expect(io.writes).toContainEqual([`${DELEGATED}/cgroup.subtree_control`, '+cpu +memory'])
 })
@@ -101,7 +63,7 @@ test('a quota that stays unwritable leaves no quota at all', () => {
 })
 
 test('a share is only allowed where the host can share CPU with a VM', () => {
-  const cgroup: CpuQuota = { mode: 'cgroup', base: '/sys/fs/cgroup' }
+  const cgroup: CpuQuota = { mode: 'cgroup', base: '/sys/fs/cgroup', mount: '/sys/fs/cgroup' }
   const none: CpuQuota = { mode: 'none', reason: 'it does not run Linux' }
   expect(cpuShareProblem(1, none)).toBeUndefined()
   expect(cpuShareProblem(0.5, cgroup)).toBeUndefined()
@@ -123,7 +85,7 @@ test('a guest weighs what it asks for', () => {
 
 test('holds every guest under one shared ceiling, weighted by its share', async () => {
   const io = fakeIo({ tree: [42, 43] })
-  const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 12 }
+  const guest = { quota: { mode: 'cgroup', base: '/cg', mount: '/cg' } as const, maxCpus: 12 }
   const share = await shareGuestCpu(guest, 'vm', 42, 0.5, io)
   expect(share.dir).toBe('/cg/guests/vm-42')
   expect(io.read('/cg/guests/cpu.max')).toBe('1200000 100000')
@@ -138,7 +100,7 @@ test('holds every guest under one shared ceiling, weighted by its share', async 
 
 test('a ceiling of 0 leaves guests uncapped, still sharing by weight', async () => {
   const io = fakeIo({ tree: [42] })
-  const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 0 }
+  const guest = { quota: { mode: 'cgroup', base: '/cg', mount: '/cg' } as const, maxCpus: 0 }
   await shareGuestCpu(guest, 'vm', 42, 0.5, io)
   expect(io.read('/cg/guests/cpu.max')).toBe('max')
   expect(io.read('/cg/guests/vm-42/cpu.weight')).toBe('50')
@@ -146,7 +108,7 @@ test('a ceiling of 0 leaves guests uncapped, still sharing by weight', async () 
 
 test('a guest it cannot move in full fails instead of running unweighted', async () => {
   const io = fakeIo({ tree: [42, 43], failWrite: (_path, value) => (value === '43' ? 'ESRCH: no such process' : undefined) })
-  const guest = { quota: { mode: 'cgroup', base: '/cg' } as const, maxCpus: 4 }
+  const guest = { quota: { mode: 'cgroup', base: '/cg', mount: '/cg' } as const, maxCpus: 4 }
   await expect(shareGuestCpu(guest, 'vm', 42, 0.5, io)).rejects.toThrow('1 of its processes stayed outside its cgroup (43)')
   expect(io.dirs).not.toContain('/cg/guests/vm-42')
 })
@@ -179,6 +141,37 @@ test('switches the cpu controller on below a mount that has not enabled it', () 
       return path.endsWith('cpu.max') && !enabled ? 'ENOENT: no such file or directory' : undefined
     },
   })
-  expect(detectCpuQuota([['/sys/fs/cgroup', false]], io)).toEqual({ mode: 'cgroup', base: '/sys/fs/cgroup' })
+  expect(detectCpuQuota([['/sys/fs/cgroup', false]], io)).toEqual({ mode: 'cgroup', base: '/sys/fs/cgroup', mount: '/sys/fs/cgroup' })
   expect(io.writes).toContainEqual(['/sys/fs/cgroup/cgroup.subtree_control', '+cpu'])
+})
+
+test('passes controllers on to guest and container cgroups when memory is available', async () => {
+  const base = '/sys/fs/cgroup/hobwork.service'
+  const io = fakeIo({
+    files: {
+      [`${base}/guests/cgroup.controllers`]: 'cpu memory pids',
+      [`${base}/guests/pod-1/cgroup.controllers`]: 'cpu memory pids',
+    },
+  })
+  const guest = { quota: { mode: 'cgroup', base, mount: '/sys/fs/cgroup' } as const, maxCpus: 4 }
+  const cgroup = await openGuestCgroup(guest, 'container pod', 'pod-1', 0.75, io)
+  expect(io.read(`${base}/guests/cpu.max`)).toBe('400000 100000')
+  expect(io.read(`${base}/guests/cgroup.subtree_control`)).toBe('+cpu +memory')
+  expect(io.read(`${base}/guests/pod-1/cpu.weight`)).toBe('75')
+  expect(io.read(`${base}/guests/pod-1/cgroup.subtree_control`)).toBe('+cpu +memory')
+  expect(cgroup).toEqual({
+    dir: `${base}/guests/pod-1`,
+    parent: 'hobwork.service/guests/pod-1',
+    release: expect.any(Function),
+  })
+  await cgroup!.release()
+  expect(io.dirs).not.toContain(`${base}/guests/pod-1`)
+})
+
+test('a host without guest cgroups leaves containers outside the slice', async () => {
+  const io = fakeIo()
+  const none: CpuQuota = { mode: 'none', reason: 'it does not run Linux' }
+  expect(await openGuestCgroup({ quota: none, maxCpus: 4 }, 'container pod', 'pod-1', 0.75, io)).toBeUndefined()
+  expect(io.writes).toEqual([])
+  expect(io.dirs).toEqual([])
 })

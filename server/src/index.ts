@@ -43,7 +43,7 @@ import { callRoute, jsonBody } from './runtime/http.ts'
 import { runUploadTriggers } from './runtime/uploads.ts'
 import { createRuntime } from './runtime/runtime.ts'
 import { budgetedSandboxFactory, loadMemoryOvercommit } from './sandbox/budget.ts'
-import { configureGuestCpu } from './sandbox/cpu-quota.ts'
+import { configureGuestCpu, guestCpu } from './sandbox/cpu-quota.ts'
 import { createGondolinSandbox } from './sandbox/gondolin.ts'
 import { createVmScheduler } from './sandbox/scheduler.ts'
 import { imageDir, imageExists } from './sandbox/image.ts'
@@ -169,7 +169,7 @@ if (vmOptions) {
   console.warn(`No guest image at ${image}, so bash, merge and handlers are unavailable. Build it with images/build.sh or set HOBWORK_IMAGE_DIR.`)
 }
 const pipelineVms = vmOptions && pipelineVmBackend(vmOptions)
-const podman = new Podman()
+const podman = new Podman(undefined, { cgroup: { guest: guestCpu() } })
 const podmanBackend = createPodmanBuildBackend({ podman, scheduler: vmScheduler })
 const pipelineBackend = combinePipelineBackends({
   ...(pipelineVms ? { vm: vmPipelineBackend(pipelineVms.start) } : {}),

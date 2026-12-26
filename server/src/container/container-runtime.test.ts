@@ -6,6 +6,8 @@ import { afterEach, expect, test, vi } from 'vitest'
 import { parseProjectConfig } from '../runtime/config.ts'
 import { RuntimeUnavailable, type RuntimeStartSpec } from '../runtime/backend.ts'
 import { createContainerRuntimeBackend } from './runtime-backend.ts'
+import { Podman, cpuShares } from './podman.ts'
+import { fakeCgroupIo } from '../sandbox/test-cgroup.ts'
 import { fakePodmanRunner } from './test-podman.ts'
 import { createRuntime } from '../runtime/runtime.ts'
 import { createProject } from '../projects.ts'
@@ -91,7 +93,7 @@ test('starts an app in a rootless pod with a guard, CA trust, proxies and secret
   expect(app!.args).toContain('--security-opt=no-new-privileges')
   expect(app!.args).toContain('--pids-limit=256')
   expect(app!.args).toContain('--memory=384M')
-  expect(app!.args).toContain('--cpu-shares=512')
+  expect(app!.args).toContain('--cpu-shares=1287')
   expect(app!.args).toContain(`--volume`)
   expect(app!.args.some((arg) => arg.includes(':/app:ro'))).toBe(true)
   expect(app!.args.some((arg) => arg.includes(`${dataDir}:/data:rw`))).toBe(true)
@@ -280,4 +282,36 @@ test('runtime deploys a container app and auto-reverts a failed deploy', async (
     for (const server of ingressServers) server.close()
     host.dispose()
   }
+})
+
+test('a pod runs under the shared guest slice at its weight and leaves no cgroup behind', async () => {
+  const fake = fakePodmanRunner(IMAGES)
+  const io = fakeCgroupIo({
+    files: {
+      '/sys/fs/cgroup/hobwork.service/guests/cgroup.controllers': 'cpu memory',
+    },
+  })
+  const guest = { quota: { mode: 'cgroup', base: '/sys/fs/cgroup/hobwork.service', mount: '/sys/fs/cgroup' } as const, maxCpus: 8 }
+  const podman = new Podman(fake.runner, { cgroup: { guest, io } })
+  const backend = createContainerRuntimeBackend({ podman, tmpBase: tempDir() })
+  const handle = await backend.start(spec())
+  stops.push(() => backend.stopAll())
+
+  const podCreate = fake.calls.find((call) => call.args[1] === 'pod' && call.args[2] === 'create')!
+  const podName = podCreate.args[podCreate.args.indexOf('--name') + 1]!
+  expect(podCreate.args[0]).toBe('--cgroup-manager=cgroupfs')
+  expect(podCreate.args).toContain('--cpu-shares=' + cpuShares(0.75))
+  expect(podCreate.args).toContain(`--cgroup-parent=hobwork.service/guests/${podName}`)
+  expect(io.read('/sys/fs/cgroup/hobwork.service/guests/cpu.max')).toBe('800000 100000')
+  expect(io.read('/sys/fs/cgroup/hobwork.service/guests/cgroup.subtree_control')).toBe('+cpu +memory')
+  expect(io.read(`/sys/fs/cgroup/hobwork.service/guests/${podName}/cpu.weight`)).toBe('75')
+  expect(io.read(`/sys/fs/cgroup/hobwork.service/guests/${podName}/cgroup.subtree_control`)).toBe('+cpu')
+  const guard = fake.findRun((args) => args.includes('/opt/hobwork/guard/main.ts'))!
+  expect(guard.args).toContain('--cpu-shares=632')
+  const app = fake.findRun((args) => args.includes('hobwork-runtime:latest'))!
+  expect(app.args).toContain('--cpu-shares=1287')
+  expect(fake.calls.filter((call) => call.args[0] === '--cgroup-manager=cgroupfs').length).toBe(fake.calls.length)
+
+  await handle.stop()
+  expect(io.dirs).not.toContain(`/sys/fs/cgroup/hobwork.service/guests/${podName}`)
 })

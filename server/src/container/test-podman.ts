@@ -22,6 +22,11 @@ export type FakePodmanOptions = {
   onGuardReady?: (netDir: string) => void
 }
 
+// Global flags come before the command and are not part of it.
+function commandArgs(args: string[]): string[] {
+  return args[0]?.startsWith('--cgroup-manager=') ? args.slice(1) : args
+}
+
 function argValue(args: string[], flag: string): string | undefined {
   const index = args.indexOf(flag)
   return index === -1 ? undefined : args[index + 1]
@@ -79,7 +84,8 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       result: Promise.resolve(result),
       kill: async () => {},
     })
-    const [cmd, sub] = args
+    const cmdArgs = commandArgs(args)
+    const [cmd, sub] = cmdArgs
     if (cmd === '--version') {
       if (options.versionFail) return immediate(makeResult({ exitCode: 127, stderr: options.versionFail }))
       return immediate(makeResult({ stdout: 'podman version 5.0.0\n' }))
@@ -102,36 +108,36 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       )
     }
     if (cmd === 'image' && sub === 'exists') {
-      const ref = args[2] ?? ''
+      const ref = cmdArgs[2] ?? ''
       return immediate(makeResult({ exitCode: images.has(ref) ? 0 : 1 }))
     }
     if (cmd === 'load') {
-      const path = argValue(args, '-i')
+      const path = argValue(cmdArgs, '-i')
       if (path) images.add(path)
       return immediate(makeResult({}))
     }
     if (cmd === 'rmi') {
-      images.delete(args.at(-1) ?? '')
+      images.delete(cmdArgs.at(-1) ?? '')
       return immediate(makeResult({}))
     }
     if (cmd === 'pod' && sub === 'create') {
       return immediate(makeResult({}))
     }
     if (cmd === 'pod' && sub === 'rm') {
-      const name = args.at(-1)
+      const name = cmdArgs.at(-1)
       stopNamed(name)
       return immediate(makeResult({}))
     }
     if (cmd === 'rm') {
-      const name = args[args.length - 1]?.replace(/^-f$/, '') ?? args.at(-1)
+      const name = cmdArgs[cmdArgs.length - 1]?.replace(/^-f$/, '') ?? cmdArgs.at(-1)
       // args are ['rm', '-f', name] or ['rm','-f',a,b]
-      for (const value of args.slice(2)) stopNamed(value)
+      for (const value of cmdArgs.slice(2)) stopNamed(value)
       stopNamed(name)
       return immediate(makeResult({}))
     }
     if (cmd === 'run') {
       if (options.onRun) {
-        const custom = options.onRun(args, runOptions)
+        const custom = options.onRun(cmdArgs, runOptions)
         if (custom) {
           return {
             result: custom,
@@ -139,7 +145,7 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
           }
         }
       }
-      const name = argValue(args, '--name') ?? ''
+      const name = argValue(cmdArgs, '--name') ?? ''
       const container: FakeContainer = {
         name,
         args: [...args],
@@ -149,9 +155,9 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       }
       containers.set(name, container)
       pending.add(container)
-      const isGuard = args.includes('/opt/hobwork/guard/main.ts')
+      const isGuard = cmdArgs.includes('/opt/hobwork/guard/main.ts')
       if (isGuard) {
-        const netDir = volumeHost(args, '/run/hobwork/net')
+        const netDir = volumeHost(cmdArgs, '/run/hobwork/net')
         if (netDir) {
           mkdirSync(netDir, { recursive: true })
           writeFileSync(`${netDir}/ready`, JSON.stringify({ proxyPort: 3128, pid: 1 }))
@@ -165,9 +171,9 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       }
     }
     if (cmd === 'logs') {
-      const name = args.at(-1) ?? ''
+      const name = cmdArgs.at(-1) ?? ''
       const container = containers.get(name)
-      const follow = args.includes('-f') || args.includes('--follow')
+      const follow = cmdArgs.includes('-f') || cmdArgs.includes('--follow')
       return {
         result: follow && container
           ? container.exit.promise.then(() => makeResult({}))
@@ -176,7 +182,7 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       }
     }
     if (cmd === 'wait') {
-      const name = args.at(-1) ?? ''
+      const name = cmdArgs.at(-1) ?? ''
       const container = containers.get(name)
       return {
         result: container
@@ -191,7 +197,7 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       }
     }
     if (cmd === 'exec') {
-      const container = [...containers.values()].find((c) => args.includes(c.name))
+      const container = [...containers.values()].find((c) => cmdArgs.includes(c.name))
       if (options.onExec) {
         const killed = Promise.withResolvers<PodmanResult>()
         const abort = () => {
@@ -200,7 +206,7 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
           killed.resolve(result)
         }
         runOptions.signal?.addEventListener('abort', abort, { once: true })
-        const custom = options.onExec(args, runOptions, {
+        const custom = options.onExec(cmdArgs, runOptions, {
           result: killed.promise,
           kill: async () => abort(),
         })
@@ -214,9 +220,9 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
       return immediate(makeResult({}))
     }
     if (cmd === 'build') {
-      const tag = argValue(args, '--tag')
+      const tag = argValue(cmdArgs, '--tag')
       if (options.onBuild) {
-        const custom = options.onBuild(args, runOptions)
+        const custom = options.onBuild(cmdArgs, runOptions)
         if (custom) {
           return {
             result: custom.then((result) => {
@@ -249,7 +255,7 @@ export function fakePodmanRunner(options: FakePodmanOptions = {}) {
     ready,
     crashApp,
     commandLines: () => calls.map((call) => call.args.join(' ')),
-    findRun: (match: (args: string[]) => boolean) => calls.find((call) => call.args[0] === 'run' && match(call.args)),
+    findRun: (match: (args: string[]) => boolean) => calls.find((call) => commandArgs(call.args)[0] === 'run' && match(commandArgs(call.args))),
     exists: existsSync,
     mkdir: (path: string) => mkdirSync(dirname(path), { recursive: true }),
   }

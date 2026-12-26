@@ -21,7 +21,7 @@ const MOVE_RETRY_MS = 10
 const RELEASE_ATTEMPTS = 20
 const RELEASE_RETRY_MS = 50
 
-export type CpuQuota = { mode: 'cgroup', base: string } | { mode: 'none', reason: string }
+export type CpuQuota = { mode: 'cgroup', base: string, mount: string } | { mode: 'none', reason: string }
 
 // The shared CPU ceiling (HOBWORK_GUEST_CPUS) and where guest cgroups live.
 export type GuestCpu = { quota: CpuQuota; maxCpus: number }
@@ -90,7 +90,7 @@ export function probeCpuQuota(platform: NodeJS.Platform, io: CgroupIo): CpuQuota
   // This host's own cgroup first, where a delegated slice may create children.
   if (mount.self !== undefined) candidates.push([mount.self, true])
   if (mount.self !== mount.mount) candidates.push([mount.mount, false])
-  return detectCpuQuota(candidates, io)
+  return detectCpuQuota(candidates, io, mount.mount)
 }
 
 // Where cgroup v2 is mounted and this process's own cgroup below it. The mount
@@ -116,11 +116,11 @@ function unescape(value: string): string {
 
 // The first base whose children can be given a quota wins. `delegate` is false
 // for a mount this process has no cgroup of its own in.
-export function detectCpuQuota(candidates: [string, boolean][], io: CgroupIo): CpuQuota {
+export function detectCpuQuota(candidates: [string, boolean][], io: CgroupIo, mount = '/sys/fs/cgroup'): CpuQuota {
   let reason: string | undefined
   for (const [base, delegate] of candidates) {
     const problem = baseProblem(base, delegate, io)
-    if (problem === undefined) return { mode: 'cgroup', base }
+    if (problem === undefined) return { mode: 'cgroup', base, mount }
     // This process's own cgroup says more about why than the mount above it.
     reason ??= problem
   }
@@ -219,8 +219,50 @@ export function openGuestSlice(quota: CpuQuota, maxCpus: number, io: CgroupIo = 
   io.mkdir(dir)
   const max = maxCpus > 0 ? `${Math.max(1000, Math.round(maxCpus * PERIOD_US))} ${PERIOD_US}` : 'max'
   io.write(join(dir, 'cpu.max'), max)
-  io.write(join(dir, 'cgroup.subtree_control'), '+cpu')
+  enableGuestControllers(dir, io)
   return dir
+}
+
+// Passes on the controllers guests need: cpu for their weights and memory so
+// containers under a guest can set their own memory limits.
+function enableGuestControllers(dir: string, io: CgroupIo): void {
+  const available = tryRead(join(dir, 'cgroup.controllers'), io)?.split(/\s+/)
+  const controllers = ['cpu', 'memory'].filter((controller) => controller === 'cpu' || available?.includes(controller))
+  io.write(join(dir, 'cgroup.subtree_control'), controllers.map((controller) => `+${controller}`).join(' '))
+}
+
+export type CpuCgroup = {
+  readonly dir: string
+  // The cgroup's path below the cgroup v2 mount, as Podman takes it.
+  readonly parent: string
+  release(): Promise<void>
+}
+
+// Precreates the cgroup a container pod or build runs under, weighted like any
+// other guest and passing its controllers on to the containers inside it. The
+// caller removes it once Podman has removed the cgroups it creates below it.
+export async function openGuestCgroup(
+  guest: GuestCpu,
+  kind: string,
+  name: string,
+  cpus: number,
+  io: CgroupIo = realIo,
+): Promise<CpuCgroup | undefined> {
+  if (guest.quota.mode !== 'cgroup') return undefined
+  const quota = guest.quota
+  const slice = openGuestSlice(quota, guest.maxCpus, io)
+  const dir = join(slice, name)
+  try {
+    io.mkdir(dir)
+    io.write(join(dir, 'cpu.weight'), String(cpuWeight(cpus)))
+    enableGuestControllers(dir, io)
+  } catch (err) {
+    await releaseCgroup(dir, io)
+    throw new Error(`this host cannot set the ${kind}'s CPU share at ${cpus} vCPUs (${messageOf(err)})`)
+  }
+  const mount = quota.mount.replace(/\/+$/, '')
+  const parent = dir.startsWith(`${mount}/`) ? dir.slice(mount.length + 1) : dir
+  return { dir, parent, release: () => releaseCgroup(dir, io) }
 }
 
 // Puts a guest under the shared ceiling with a weight for `cpus`, and resolves
@@ -290,7 +332,7 @@ async function releaseCgroup(dir: string, io: CgroupIo): Promise<void> {
     }
     await sleep(RELEASE_RETRY_MS)
   }
-  console.warn(`The cgroup of a VM stayed behind at ${dir}.`)
+  console.warn(`The cgroup at ${dir} stayed behind.`)
 }
 
 // QEMU's threads are not processes, and they go wherever the process that owns

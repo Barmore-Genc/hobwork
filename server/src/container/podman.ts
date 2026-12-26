@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import { StringDecoder } from 'node:string_decoder'
 import { memorySize } from '../sandbox/budget.ts'
+import { cpuWeight, openGuestCgroup, type CgroupIo, type CpuCgroup, type GuestCpu } from '../sandbox/cpu-quota.ts'
 
 // Raised when rootless Podman cannot run on this host. Runtime callers turn
 // this into RuntimeUnavailable so it does not count against a hob's health.
@@ -167,20 +168,41 @@ function machineHint(stderr: string): string | undefined {
   return undefined
 }
 
+export type PodmanOptions = {
+  // Lets Podman put pods and build steps under the shared guest slice, so their
+  // containers share its CPU ceiling and weights instead of living outside it.
+  cgroup?: { guest: GuestCpu; io?: CgroupIo }
+}
+
 export class Podman {
   readonly runner: PodmanRunner
   #available: Promise<PodmanInfo> | undefined
+  #cgroup: PodmanOptions['cgroup']
+  #cgroupfs: boolean
 
-  constructor(runner: PodmanRunner = spawnPodman) {
+  constructor(runner: PodmanRunner = spawnPodman, options: PodmanOptions = {}) {
     this.runner = runner
+    this.#cgroup = options.cgroup
+    this.#cgroupfs = options.cgroup?.guest.quota.mode === 'cgroup'
+  }
+
+  #args(args: string[]): string[] {
+    // Podman's systemd manager only accepts slice names as --cgroup-parent;
+    // the cgroupfs manager takes the cgroup path we create under guests.
+    return this.#cgroupfs ? ['--cgroup-manager=cgroupfs', ...args] : args
   }
 
   run(args: string[], options?: PodmanRunOptions): Promise<PodmanResult> {
-    return this.runner(args, options).result
+    return this.runner(this.#args(args), options).result
   }
 
   spawn(args: string[], options?: PodmanRunOptions): PodmanProcess {
-    return this.runner(args, options)
+    return this.runner(this.#args(args), options)
+  }
+
+  openCgroup(kind: string, name: string, cpus: number): Promise<CpuCgroup | undefined> {
+    if (!this.#cgroup) return Promise.resolve(undefined)
+    return openGuestCgroup(this.#cgroup.guest, kind, name, cpus, this.#cgroup.io)
   }
 
   async #version(): Promise<void> {
@@ -274,7 +296,7 @@ export class Podman {
   }
 }
 
-export function podCreateArgs(name: string, cpus?: number): string[] {
+export function podCreateArgs(name: string, cpus?: number, options: { cgroupParent?: string } = {}): string[] {
   // `--network=none` leaves only loopback inside the pod network namespace;
   // the guard container is the pod's sole path to the host policy proxy.
   return [
@@ -289,14 +311,17 @@ export function podCreateArgs(name: string, cpus?: number): string[] {
     '--label',
     'hobwork=true',
     ...(cpus === undefined ? [] : [`--cpu-shares=${cpuShares(cpus)}`]),
+    ...(options.cgroupParent === undefined ? [] : [`--cgroup-parent=${options.cgroupParent}`]),
   ]
 }
 
-// Podman's CPU shares are the cgroup v2 weight in its own units, where 1024 is
-// the default weight of 100. Weighting a container by its vCPUs the same way as
-// a VM lets it use idle cores and share contended ones by what it asked for.
+// Podman's CPU shares are converted to cgroup v2 weights by crun: weight = 1 +
+// floor((shares - 2) * 9999 / 262142). Inverting that gives a container the
+// same weight as a VM asking for the same vCPUs.
 export function cpuShares(cpus: number): number {
-  return Math.min(262_144, Math.max(2, Math.round(cpus * 1024)))
+  const weight = cpuWeight(cpus)
+  if (weight <= 1) return 2
+  return Math.min(262_144, 2 + Math.ceil(((weight - 1) * 262_142) / 9_999))
 }
 
 export type ContainerSecurityOptions = {

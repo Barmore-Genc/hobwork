@@ -12,5 +12,4 @@ debug a hob end to end. Host-owned guides for agents and people live in
 `/opt/hobwork/docs` for offline `hobwork docs` search/retrieval; new hobs get a
 short `AGENTS.md` pointing there.
 
-Early work in progress, not ready for anyone else to run yet. See
-[`docs/architecture.md`](docs/architecture.md) for how it works.
+See [`docs/architecture.md`](docs/architecture.md) for how it works.

@@ -2,7 +2,7 @@
 
 Hobs drive a real Chrome to log into a site, fill a form, click through a flow and read a page that needs JavaScript. The browser runs on the host, outside every VM, and hob code talks to it over the [internal endpoint](architecture.md#internal-endpoint) like it talks to Home Assistant. Nothing from Playwright or Chromium is mounted into a guest.
 
-Implemented. Where it lives:
+Where it lives:
 
 - `server/src/browser/service.ts`: one browser, tabs per hob, idle stop, crash recovery, command queue.
 - `server/src/browser/engine.ts`: patchright, the profile, and the navigation rules.
@@ -107,17 +107,17 @@ Access follows Home Assistant: the deployed version browses, a branch preview do
 
 - Unit: `allowlist.test.ts`, `commands.test.ts`, `internal.test.ts`, `redact.test.ts` (the filter itself), `service.test.ts` (a fake engine for lifecycle, ownership, caps, queue, timeouts, crash, idle stop, secret hosts, screenshot masking), `server/src/mcp/browser.test.ts` (the agent tools: sites from the committed config, branch approval, request shapes, redaction, image results) and a route test for the hob page's tab list and picture.
 - `runtime.test.ts` covers the wiring end to end on the host side: `/v1/browser` bound to the VM's hob, the committed `browser.sites`, secret values from the store, and a preview refused until its branch is approved. `engine.integration.test.ts` also takes a real screenshot and checks the bytes are a JPEG.
-- `engine.integration.test.ts` boots a real browser against a local http server: launch, navigation rules, fill and click, text, `evaluate` in both worlds, profile persistence, uBlock Origin Lite loading, `navigator.webdriver`. Skipped unless asked:
+- `engine.integration.test.ts` boots a real browser against a local http server: launch, navigation rules, fill and click, text, `evaluate` in both worlds, profile persistence, uBlock Origin Lite loading, `navigator.webdriver`. It runs when `HOBWORK_BROWSER_TESTS=1` is set:
 
   ```sh
   pnpm -C server browser:install
   HOBWORK_BROWSER_TESTS=1 pnpm -C server exec vitest run src/browser
   ```
 
-- Fingerprint check, manual, after every patchright bump: `bot-detector.rebrowser.net`, `brotector`, `creepjs` and `browserleaks`, on a host with Xvfb.
+- Fingerprint check after every patchright bump (run on a host with Xvfb): `bot-detector.rebrowser.net`, `brotector`, `creepjs` and `browserleaks`.
 
-## Later
+## Current limits
 
-- PDFs of a page, and downloads, if a hob ever needs them.
-- A form of interaction from the hob page, rather than watching only.
-- Choosing another Chrome channel from the web UI, instead of `HOBWORK_BROWSER_CHANNEL`.
+- No PDF generation and no download capture from a page.
+- The hob page only watches a tab; it does not interact with the page. Hobs and MCP tools perform actions.
+- The Chrome channel is chosen with `HOBWORK_BROWSER_CHANNEL`; the web UI does not select a channel.

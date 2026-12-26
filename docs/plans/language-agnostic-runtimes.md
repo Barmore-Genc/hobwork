@@ -181,8 +181,8 @@ Build backends follow runtime backends:
 - **Reference for `hobwork docs`: GoogleChrome/modern-web-guidance** (“Modern Web Guidance” skill). The docs agent must read its `SKILL.md`, README and CLI design and borrow the relevant patterns:
   - a skill file with a clear trigger/non-trigger description (mandatory before relevant tasks), concise workflow (search → retrieve → verify), and a short guide catalog;
   - offline, zero-network local search (`search` / `retrieve` / list categories) with stable guide IDs and a skill/guide version hash to detect stale docs; guides are token-efficient, task-scoped, and tested against real agent failures;
-  - guides grouped by discipline/category (for us: runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, secrets/network, files/data, UI, MCP tools, migrations), with explicit limitations and examples;
-  - optional adoption: Modern Web Guidance itself is the Google/Chrome/MDN skill for modern web UI APIs (HTML/CSS/client JS, accessibility, performance, security, Wasm); it can be referenced/recommended in hob UI guidance or installed as an additional skill for agents building hob dashboards, but `hobwork docs` remains the Hobwork-specific canonical source.
+  - guides grouped by discipline/category (for us: runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, secrets/network, files/data, UI, MCP tools, migrations), with explicit limitations and examples.
+  - This is an internal design reference only; Hobwork does not recommend or install Modern Web Guidance for users.
 - New hobs get the updated template file; existing hobs get current docs immediately via the host mount + MCP/CLI pointers, without silently rewriting their repos. Optionally offer an explicit template-doc update/merge tool later, not required for correctness.
 - Runtime-specific docs cover how to opt into `runtime: "wasm"`/`"container"`, entrypoint auto-detection, build/test commands, app vs handler mode, and migration back to VM.
 
@@ -222,7 +222,7 @@ Run sequentially; each agent starts by reading this plan and relevant architectu
 
 - Update `templates/project/AGENTS.md` to be short/stable + point to mounted host docs; update template files/hobwork.json defaults/examples for runtime selector, app vs handler mode, language examples.
 - Look up/study GoogleChrome/modern-web-guidance (`SKILL.md`, CLI `search`/`retrieve`/list, versioning, guide layout, token-efficient format) as the reference for `hobwork docs`; design and implement `hobwork docs` as a host-provided skill + offline CLI (search/retrieve/list) over the mounted `/opt/hobwork/docs`, plus MCP instructions/help tools and `hobwork docs` CLI wiring.
-- Write the host-owned guide corpus (runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, rootless Podman limits, Rust Wasmtime sidecar, secrets/network, files/data, migrations, MCP tools, UI guidance; mention Modern Web Guidance as optional reference for modern web UI).
+- Write the host-owned guide corpus (runtime selection, VM/container/Wasm setup, app vs handler mode, build/dev workflow, rootless Podman limits, Rust Wasmtime sidecar, secrets/network, files/data, migrations, MCP tools, UI guidance). Do not recommend or install Modern Web Guidance; use it only as the internal design reference above.
 - Update `docs/architecture.md`, `docs/` protocol/runtime docs, READMEs, migration notes, and templates for all three backends and build/dev workflows.
 - Ensure existing hobs get current docs via mount/MCP without repo rewrites; document optional template sync.
 

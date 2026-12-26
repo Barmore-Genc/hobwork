@@ -792,10 +792,7 @@ mod tests {
         )
         .unwrap();
 
-        for bad in [
-            "local:custom/host@1.0.0",
-            "wasi:threads/thread@0.2.12",
-        ] {
+        for bad in ["local:custom/host@1.0.0", "wasi:threads/thread@0.2.12"] {
             let err = validate_component_interfaces(
                 &names(&[bad]),
                 &names(&["wasi:http/incoming-handler@0.2.12"]),

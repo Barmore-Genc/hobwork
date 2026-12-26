@@ -165,7 +165,9 @@ async function sendResponse(responseOut: ResponseOutparam, response: Response): 
   const stream = body.write()
   ResponseOutparam.set(responseOut, { tag: 'ok', val: outgoing })
   try {
-    const chunkSize = 64 * 1024
+    // WASI specifies blocking-write-and-flush writes up to 4096 bytes; larger
+    // calls hang in the component runtime instead of flushing.
+    const chunkSize = 4096
     for (let offset = 0; offset < bytes.byteLength; offset += chunkSize) {
       stream.blockingWriteAndFlush(bytes.subarray(offset, offset + chunkSize))
     }

@@ -88,6 +88,9 @@ export default async (ctx) => {
       real: ctx.secrets.API_KEY === 'real-secret-value',
     }
   }
+  if (kind === 'big') {
+    return { text: 'x'.repeat(Number(ctx.params.size ?? 10_000)) }
+  }
   if (kind === 'echo') {
     return new Response('echo ' + await ctx.request.text(), {
       status: 201,
@@ -266,6 +269,10 @@ test('deploys and invokes componentized handlers with ctx, logs, secrets, egress
   expect(echo.ok && echo.response.status).toBe(201)
   expect(echo.ok && echo.response.headers).toContainEqual(['x-test', 'yes'])
   expect(echo.ok && Buffer.from(echo.response.body, 'base64').toString()).toBe('echo body')
+
+  const big = await invoke({ kind: 'big' })
+  expect(big.ok).toBe(true)
+  expect(responseBody(big).text).toHaveLength(10_000)
 
   const logged = await invoke({ kind: 'log' })
   expect(logged.ok).toBe(true)

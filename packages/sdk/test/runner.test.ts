@@ -58,6 +58,18 @@ const HANDLERS: Record<string, string> = {
     try { await ctx.device('nope').notifications.send({ title: 'Hi' }) } catch (err) { error = [err.name, err.code, err.message] }
     return { sent, devices: await ctx.devices(), error }
   }`,
+  // A VM's DNS answers with an IPv4 address that works and an IPv6 one that does not.
+  // The stall starts right after the first connection attempt.
+  'handlers/src/stall.js': `import dns from 'node:dns'
+  export default async (ctx) => {
+    dns.lookup = (host, options, callback) => setImmediate(() => {
+      callback(null, [{ address: '127.0.0.1', family: 4 }, { address: '::1', family: 6 }])
+      const start = Date.now()
+      while (Date.now() - start < 1000);
+    })
+    const res = await fetch(ctx.payload.target)
+    return { answered: res.status > 0 }
+  }`,
   'handlers/src/people.js': `export default async (ctx) => {
     const people = await ctx.people()
     const last = await ctx.person(people[0].id).lastActiveDevice()
@@ -226,9 +238,10 @@ test('fails to start when its port is taken, instead of never settling', async (
   }
 })
 
-// Test sandboxes run the runner on port 0 and read the port from this line,
+// Runs the entry point in a process of its own, as a runtime VM does.
+// Test sandboxes run the runner on port 0 and read the port from the ready line,
 // so they never pick a port that another test can take first.
-test('the runner entry point listens on a port the system picks and prints it', async () => {
+async function withRunnerProcess(run: (port: string) => Promise<void>) {
   const tokenFile = join(app, 'token')
   writeFileSync(tokenFile, TOKEN)
   const child = spawn(process.execPath, [join(import.meta.dirname, '../src/runner/main.ts')], {
@@ -236,22 +249,37 @@ test('the runner entry point listens on a port the system picks and prints it', 
     stdio: ['ignore', 'pipe', 'inherit'],
   })
   try {
-    const port = await new Promise<string>((resolve, reject) => {
-      let stdout = ''
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString()
-        const ready = /^Runner ready on port (\d+)$/m.exec(stdout)
-        if (ready) resolve(ready[1]!)
-      })
-      child.on('close', (code) => reject(new Error(`The runner ended with ${code} before it was ready: ${stdout}`)))
-    })
-    expect(Number(port)).toBeGreaterThan(0)
-    const res = await fetch(`http://127.0.0.1:${port}/ready`, { headers: { authorization: `Bearer ${TOKEN}` } })
-    expect(res.status).toBe(200)
+    await run(
+      await new Promise<string>((resolve, reject) => {
+        let stdout = ''
+        child.stdout.on('data', (chunk: Buffer) => {
+          stdout += chunk.toString()
+          const ready = /^Runner ready on port (\d+)$/m.exec(stdout)
+          if (ready) resolve(ready[1]!)
+        })
+        child.on('close', (code) => reject(new Error(`The runner ended with ${code} before it was ready: ${stdout}`)))
+      }),
+    )
   } finally {
     child.kill('SIGKILL')
   }
-})
+}
+
+test('the runner entry point listens on a port the system picks and prints it', () =>
+  withRunnerProcess(async (port) => {
+    expect(Number(port)).toBeGreaterThan(0)
+    const res = await fetch(`http://127.0.0.1:${port}/ready`, { headers: { authorization: `Bearer ${TOKEN}` } })
+    expect(res.status).toBe(200)
+  }))
+
+test('a fetch survives a stall while it connects to a host name with an address that does not answer', () =>
+  withRunnerProcess(async (port) => {
+    url = `http://127.0.0.1:${port}`
+    const target = `http://stalled.test:${new URL(internalUrl).port}/`
+    const result = await invoke('src/stall.ts', { payload: { target } })
+    expect(result).toMatchObject({ ok: true })
+    expect(JSON.parse(body(result))).toEqual({ answered: true })
+  }))
 
 test('reports a missing handler module as an invocation error', async () => {
   await start()

@@ -163,6 +163,33 @@ test('the notify hob reaches the icon of the hob it sends for', async () => {
   expect(inHobwork()).toHaveLength(2)
 })
 
+test('a notification with buttons keeps them in the icon of the hob it is sent for', async () => {
+  pair('phone')
+  await turnOn(icon('a'))
+  const actions = [
+    { id: 'pause', title: 'Pause', route: '/pause' },
+    { id: 'log', title: 'Log', open: '/log' },
+  ]
+  await devices.notifyPerson('notify', userId, { title: 'Printing', icon: '/api/projects/filament/icon', open: '/status', actions })
+  const url = String(shown[1]!.notification.navigate)
+  expect(url).toMatch(/^http:\/\/filament\.apps\.hobwork\.test\/_hobwork\/alert\/[0-9a-f-]{36}$/)
+  const page = await sendTo(app.base, url, { headers: { accept: 'text/html', cookie } })
+  expect(page.status).toBe(200)
+  // Paths of the sender stay on the sender; without one, this icon's start page.
+  expect(page.body).toContain(`data-hobwork-action="pause" data-then="${FILAMENT}/"`)
+  expect(page.body).toContain('href="http://notify.apps.hobwork.test/log"')
+  expect(page.body).not.toContain('/status')
+  const tap = await sendTo(app.base, url, { method: 'POST', headers: writeHeaders(cookie, FILAMENT), body: JSON.stringify({ action: 'pause' }) })
+  expect(tap.status).toBe(200)
+  expect(routed).toEqual([{ project: 'notify', path: '/pause' }])
+
+  // One that was not sent for this hob stays closed to it.
+  await devices.notifyPerson('notify', userId, { id: 'own', title: 'Own', actions })
+  const own = String(host.db.prepare('SELECT id FROM notifications WHERE key = ?').get('own')!.id)
+  const refused = await sendTo(app.base, `${FILAMENT}/_hobwork/alert/${own}`, { headers: { accept: 'text/html', cookie } })
+  expect([refused.status, refused.headers.location]).toEqual([302, '/'])
+})
+
 test('the Hobwork app shows it when the icon cannot', async () => {
   pair('phone')
   await turnOn(icon('a'))

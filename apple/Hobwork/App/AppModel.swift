@@ -88,7 +88,11 @@ final class AppModel {
         @ObservationIgnored private(set) lazy var liveActivityTokens = LiveActivityTokens(
             relay: RelayClient(asserter: SystemAppAttest()),
             host: { [weak self] in self?.pairing?.host },
-            send: { [weak self] event in await self?.send(event) }
+            // `send` queues what it can't deliver.
+            send: { [weak self] event in
+                await self?.send(event)
+                return self != nil
+            }
         )
         @ObservationIgnored let healthStore = HKHealthStore()
         @ObservationIgnored private(set) lazy var health = HealthDelivery(store: healthStore) { [weak self] event in
@@ -270,6 +274,7 @@ final class AppModel {
         guard pairing != nil else { return }
         #if os(iOS)
             homeKitCommands.sceneBecameActive()
+            Task { await liveActivitySystem.refresh() }
             if scanWhenActive {
                 scanWhenActive = false
                 Task { await scanTag() }
@@ -333,6 +338,7 @@ final class AppModel {
         // After the grant: a host that gets a new grant forgets the tokens of the old one.
         #if os(iOS)
             await liveActivityTokens.reportStartToken()
+            await liveActivitySystem.refresh()
         #endif
     }
 

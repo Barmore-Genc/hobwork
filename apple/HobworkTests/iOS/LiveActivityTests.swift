@@ -220,6 +220,25 @@ struct LiveActivityTokenTests {
     @MainActor
     final class EventLog {
         var events: [DeviceEvent] = []
+        /// How many sends fail before the host is reached again.
+        var failures = 0
+        /// Run by each wait between retries.
+        var onWait: () -> Void = {}
+        var waits: [Duration] = []
+
+        func take(_ event: DeviceEvent) -> Bool {
+            if failures > 0 {
+                failures -= 1
+                return false
+            }
+            events.append(event)
+            return true
+        }
+
+        func wait(_ delay: Duration) {
+            waits.append(delay)
+            onWait()
+        }
     }
 
     init() throws {
@@ -231,12 +250,17 @@ struct LiveActivityTokenTests {
         transport.answer = json(#"{"id":"tok-1","expiresAt":null}"#)
     }
 
-    func tokens() -> LiveActivityTokens {
+    func tokens(retryDelays: [Duration] = [.seconds(2), .seconds(10)]) -> LiveActivityTokens {
         let events = events
         return LiveActivityTokens(
             relay: RelayClient(transport: transport), store: store, memory: memory,
-            host: { [host] in host }, send: { events.events.append($0) }
+            host: { [host] in host }, retryDelays: retryDelays,
+            sleep: { await events.wait($0) }, send: { events.take($0) }
         )
+    }
+
+    var delivered: JSONValue {
+        json(#"{"id":"0b7c","activity":"ak-1","state":"active","token":"tok-1"}"#)
     }
 
     func body(_ request: URLRequest) throws -> JSONValue {
@@ -308,6 +332,69 @@ struct LiveActivityTokenTests {
         await tokens.activityChanged(activity: "ak-1", id: "0b7c", phase: .dismissed)
         #expect(events.events.last?.data == json(#"{"id":"0b7c","activity":"ak-1","state":"dismissed"}"#))
         #expect(transport.requests.count == 2)
+    }
+
+    @Test func triesTheRelayAgainWhenRegisteringFails() async {
+        transport.status = 503
+        events.onWait = { [transport, events] in if events.waits.count == 2 { transport.status = 201 } }
+        let tokens = tokens()
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        await tokens.settle()
+        #expect(events.waits == [.seconds(2), .seconds(10)])
+        #expect(transport.requests.count == 3)
+        #expect(events.events.map(\.data) == [delivered])
+    }
+
+    @Test func triesTheHostAgainWithoutRegisteringTwice() async {
+        events.failures = 1
+        let tokens = tokens()
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        await tokens.settle()
+        #expect(transport.requests.count == 1)
+        #expect(events.events.map(\.data) == [delivered])
+    }
+
+    @Test func sendsTheTokenAndAsksForTheContentWhenTheAppComesToTheFront() async {
+        transport.status = 503
+        let tokens = tokens(retryDelays: [])
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        await tokens.settle()
+        #expect(events.events.isEmpty)
+        transport.status = 201
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]), refresh: true)
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]), refresh: true)
+        let refreshed = json(#"{"id":"0b7c","activity":"ak-1","state":"active","token":"tok-1","refresh":true}"#)
+        #expect(events.events.map(\.data) == [refreshed, refreshed])
+        #expect(transport.requests.count == 2)
+    }
+
+    @Test func registersTheSameTokenOnce() async {
+        let tokens = tokens()
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        #expect(transport.requests.count == 1)
+        #expect(events.events.map(\.data) == [delivered, delivered])
+    }
+
+    @Test func registersTheTokenAgainForANewGrant() async throws {
+        let tokens = tokens()
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        var pairing = try #require(store.pairing(for: host))
+        pairing.grant?.id = "grant-2"
+        try store.save(pairing)
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]), refresh: true)
+        #expect(transport.requests.last?.url?.path == "/v1/registrations/reg-1/grants/grant-2/activity-tokens")
+    }
+
+    @Test func stopsTryingOnceTheActivityEnded() async {
+        transport.status = 503
+        let tokens = tokens(retryDelays: [.seconds(2)])
+        await tokens.activityTokenArrived(activity: "ak-1", id: "0b7c", token: Data([0x01]))
+        await tokens.activityChanged(activity: "ak-1", id: "0b7c", phase: .ended)
+        transport.status = 201
+        await tokens.settle()
+        #expect(transport.requests.count == 1)
+        #expect(events.events.map(\.data) == [json(#"{"id":"0b7c","activity":"ak-1","state":"ended"}"#)])
     }
 }
 

@@ -9,7 +9,7 @@ import { signedIn, startTestApp } from '../test-web.ts'
 import { createDevices, type Devices } from './devices.ts'
 import type { Declarations, RouteAnswer } from './hob-surfaces.ts'
 import { devicesResponse } from './internal.ts'
-import { PUSH_INTERVAL_MS, RESTART_AFTER_MS } from './live-activities.ts'
+import { PUSH_INTERVAL_MS, REFRESH_INTERVAL_MS, RESTART_AFTER_MS } from './live-activities.ts'
 import { createRelayPush, liveActivitySize } from './push/relay.ts'
 import type { HostMessage } from './registry.ts'
 import { createPairingCode, exchangePairingCode, getDevice, appPush, markDeviceActive, recordHello, type Device, setAppPush, setPush } from './store.ts'
@@ -258,6 +258,30 @@ test('a device whose app has not reported its token yet gets the latest content 
   const sent = pushes('kaan-iphone')
   expect(sent).toHaveLength(2)
   expect(sent[1]!.body).toMatchObject({ event: 'update', activity: 'update-1' })
+})
+
+test('the same token reported twice sends nothing more', async () => {
+  const { device, id } = await startedByPush()
+  await devices.liveActivities.update('filament', 'dryer', { subtitle: 'later' }, 'all')
+  clock += 60_000
+  await report(device, { id, activity: 'ak-1', state: 'active', token: 'update-kaan-iphone' })
+  await report(device, { id, activity: 'ak-1', state: 'active', token: 'update-kaan-iphone' })
+  expect(pushes('kaan-iphone')).toHaveLength(2)
+})
+
+test('an app coming to the front gets the content again, at most every few seconds', async () => {
+  const { device, id } = await startedByPush()
+  await devices.liveActivities.update('filament', 'dryer', { subtitle: 'later' }, 'all')
+  const refresh = () => report(device, { id, activity: 'ak-1', state: 'active', token: 'update-kaan-iphone', refresh: true })
+  await refresh()
+  expect(pushes('kaan-iphone')).toHaveLength(2)
+  clock += REFRESH_INTERVAL_MS
+  await refresh()
+  await refresh()
+  const all = pushes('kaan-iphone')
+  expect(all).toHaveLength(3)
+  expect(all[2]!.body).toMatchObject({ event: 'update', activity: 'update-kaan-iphone', priority: 10 })
+  expect(all[2]!.plaintext.hobwork.liveActivity).toEqual(all[1]!.plaintext.hobwork.liveActivity)
 })
 
 test('ending pushes the end with a dismissal date, and the activity is gone after', async () => {

@@ -112,6 +112,15 @@ struct SourceRulesTests {
         #expect(model[send.upperBound ..< after.lowerBound].contains("reportStartToken(again: true)"))
     }
 
+    /// Coming to the front sends the running cards' tokens again, in both apps.
+    @Test(arguments: ["HobApp/HobAppModel.swift", "Hobwork/App/AppModel.swift"])
+    func comingToTheFrontRefreshesLiveActivities(_ path: String) throws {
+        let model = try String(contentsOf: Self.root.appending(path: path), encoding: .utf8)
+        let active = try #require(model.range(of: "func sceneBecameActive()"))
+        let end = try #require(model.range(of: "\n    }\n", range: active.upperBound ..< model.endIndex))
+        #expect(model[active.upperBound ..< end.lowerBound].contains("liveActivitySystem.refresh()"))
+    }
+
     /// Shown and spoken text is American English. A lowercase single word such as
     /// "cancelled" is a code value hobs read, and stays.
     static func britishWords(in source: String) -> [String] {

@@ -19,6 +19,8 @@ export const RESTART_AFTER_MS = LIMIT_MS - 15 * 60 * 1000
 export const PUSH_INTERVAL_MS = 5 * 60 * 1000
 export const PROGRESS_STEP = 0.02
 export const SOCKET_WAIT_MS = 10_000
+// An app coming to the front asks for its cards' content again, at most this often.
+export const REFRESH_INTERVAL_MS = 10_000
 const ENDED_RETENTION_MS = 24 * 60 * 60 * 1000
 const MAX_DATA_BYTES = 4096
 // Base64 characters, about 1.8 KB of picture: a push holds 4 KB in all.
@@ -696,8 +698,9 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
   }
 
   // The latest content to a device that shows the activity. force skips the
-  // wait for progress-only changes. A hob app has no socket.
-  async function updateOn(device: Device, row: ActivityRow, current: DeviceRow, force = false): Promise<Sent> {
+  // wait for progress-only changes. again resends what was sent before, which
+  // goes at once. A hob app has no socket.
+  async function updateOn(device: Device, row: ActivityRow, current: DeviceRow, force = false, again = false): Promise<Sent> {
     const state = deviceState(row.content, current.stillRunning)
     const app = current.app ?? undefined
     if (current.app === null) {
@@ -712,7 +715,7 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
       }
     }
     if (!current.token) return { delivery: 'queued', app }
-    const minor = current.sentState !== null && onlyProgressChanged(current.sentState, state)
+    const minor = !again && current.sentState !== null && onlyProgressChanged(current.sentState, state)
     if (minor && !force && current.sentAt !== null && now() - current.sentAt < PUSH_INTERVAL_MS) {
       if (Math.abs((state.progress ?? 0) - (current.sentState?.progress ?? 0)) < PROGRESS_STEP) return { delivery: 'queued', app }
     }
@@ -921,8 +924,10 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
         return
       }
       if (current.state === 'starting') setDeviceState(db, id, device.id, 'active')
-      if (row.revision > next.sentRevision && next.token) {
-        await updateOn(device, row, { ...next, state: 'active' }, true).catch((err: unknown) =>
+      // The app came to the front: iOS may have dropped an update Apple accepted.
+      const again = data.refresh === true && current.state === 'active' && (next.sentAt === null || now() - next.sentAt >= REFRESH_INTERVAL_MS)
+      if ((row.revision > next.sentRevision || again) && next.token) {
+        await updateOn(device, row, { ...next, state: 'active' }, true, again).catch((err: unknown) =>
           deps.projectLog(row.project, 'warn', `Updating Live Activity ${JSON.stringify(row.key)} on ${device.name} failed: ${(err as Error).message}`),
         )
       }

@@ -136,23 +136,33 @@ final class LiveActivityTokens {
     private let store: PushStore
     private let memory: SharedFile<StartTokenRecord?>
     private let host: () -> URL?
-    private let send: (DeviceEvent) async -> Void
+    /// Returns whether the host got the event, or will: false is tried again.
+    private let send: (DeviceEvent) async -> Bool
+    private let retryDelays: [Duration]
+    private let sleep: @Sendable (Duration) async throws -> Void
     private var startToken: String?
     private var registeredStartToken = false
-    /// By ActivityKit's ID.
-    private var activityTokens: [String: (grant: String, id: String)] = [:]
+    /// The latest update token ActivityKit gave for each running activity, by ActivityKit's ID.
+    private var updateTokens: [String: (id: String, token: String)] = [:]
+    /// The ones registered with the relay, by ActivityKit's ID.
+    private var activityTokens: [String: (grant: String, id: String, token: String)] = [:]
+    private var retries: [String: Task<Void, Never>] = [:]
 
     init(
         relay: RelayClient,
         store: PushStore = PushStore(),
         memory: SharedFile<StartTokenRecord?> = LiveActivityTokens.memoryFile(),
         host: @escaping () -> URL?,
-        send: @escaping (DeviceEvent) async -> Void
+        retryDelays: [Duration] = [.seconds(2), .seconds(10), .seconds(30), .seconds(120), .seconds(300)],
+        sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
+        send: @escaping (DeviceEvent) async -> Bool
     ) {
         self.relay = relay
         self.store = store
         self.memory = memory
         self.host = host
+        self.retryDelays = retryDelays
+        self.sleep = sleep
         self.send = send
     }
 
@@ -184,7 +194,7 @@ final class LiveActivityTokens {
         guard let context else {
             if let record = memory.read(), record.host == host() {
                 memory.update { $0 = nil }
-                await send(event("startToken", ["token": .null]))
+                _ = await send(event("startToken", ["token": .null]))
             }
             return
         }
@@ -192,30 +202,80 @@ final class LiveActivityTokens {
             if !again { return }
             // The first time in a launch registers afresh, in case the relay dropped it.
             if registeredStartToken {
-                await send(event("startToken", ["token": .string(last.id)]))
+                _ = await send(event("startToken", ["token": .string(last.id)]))
                 return
             }
         }
         guard let id = try? await relay.createActivityToken(context.auth, grant: context.grant, kind: .start, token: token) else { return }
         registeredStartToken = true
         memory.update { $0 = StartTokenRecord(host: context.host, grant: context.grant, token: token, id: id) }
-        await send(event("startToken", ["token": .string(id)]))
+        _ = await send(event("startToken", ["token": .string(id)]))
     }
 
-    func activityTokenArrived(activity: String, id: String, token: Data) async {
-        guard let context,
-              let tokenId = try? await relay.createActivityToken(context.auth, grant: context.grant, kind: .update, token: token.hex)
-        else { return }
-        activityTokens[activity] = (context.grant, tokenId)
-        await activityChanged(activity: activity, id: id, phase: .active)
+    /// A running activity's update token. Until the host has it, every change to the card
+    /// waits on the host, so a failure is tried again, and the app coming to the front sends
+    /// it again. `refresh` asks the host to send the card's content once more: iOS can drop
+    /// an update without anyone hearing of it.
+    func activityTokenArrived(activity: String, id: String, token: Data, refresh: Bool = false) async {
+        updateTokens[activity] = (id, token.hex)
+        if await !deliver(activity: activity, refresh: refresh) { retry(activity) }
+    }
+
+    /// Waits for the retries under way.
+    func settle() async {
+        for task in retries.values {
+            await task.value
+        }
+    }
+
+    /// Registers the activity's latest token with the relay, unless it is, and tells the
+    /// host. False when either failed. The relay answers the same ID for the same token.
+    private func deliver(activity: String, refresh: Bool = false) async -> Bool {
+        guard let latest = updateTokens[activity] else { return true }
+        guard let context else { return false }
+        let known = activityTokens[activity]
+        let tokenId: String
+        if let known, known.token == latest.token, known.grant == context.grant {
+            tokenId = known.id
+        } else {
+            guard let created = try? await relay.createActivityToken(context.auth, grant: context.grant, kind: .update, token: latest.token)
+            else { return false }
+            // It ended, or got a newer token, while the relay answered.
+            guard updateTokens[activity]?.token == latest.token else { return true }
+            activityTokens[activity] = (context.grant, created, latest.token)
+            tokenId = created
+        }
+        var data = state(activity: activity, id: latest.id, phase: .active)
+        data["token"] = .string(tokenId)
+        if refresh { data["refresh"] = .bool(true) }
+        return await send(event("state", data))
+    }
+
+    private func retry(_ activity: String) {
+        guard retries[activity] == nil else { return }
+        retries[activity] = Task { [weak self, retryDelays, sleep] in
+            for delay in retryDelays {
+                guard (try? await sleep(delay)) != nil, let self else { return }
+                if await self.deliver(activity: activity) { break }
+            }
+            self?.retries[activity] = nil
+        }
     }
 
     func activityChanged(activity: String, id: String, phase: LiveActivityPhase) async {
-        var data: [String: JSONValue] = ["id": .string(id), "activity": .string(activity), "state": .string(phase.rawValue)]
+        if phase != .active {
+            updateTokens[activity] = nil
+            retries.removeValue(forKey: activity)?.cancel()
+        }
+        var data = state(activity: activity, id: id, phase: phase)
         if let token = activityTokens[activity] { data["token"] = .string(token.id) }
-        await send(event("state", data))
+        _ = await send(event("state", data))
         guard phase != .active, let token = activityTokens.removeValue(forKey: activity), let auth = store.registration()?.auth else { return }
         try? await relay.deleteActivityToken(auth, grant: token.grant, id: token.id)
+    }
+
+    private func state(activity: String, id: String, phase: LiveActivityPhase) -> [String: JSONValue] {
+        ["id": .string(id), "activity": .string(activity), "state": .string(phase.rawValue)]
     }
 
     private func event(_ name: String, _ data: [String: JSONValue]) -> DeviceEvent {
@@ -279,6 +339,18 @@ final class ActivityKitSystem: LiveActivitySystem {
         }
         for activity in HobActivity.activities {
             observe(activity)
+        }
+    }
+
+    /// Sends the token of every running card again and asks for its content once more. For
+    /// when the app comes to the front: a token or an update may not have arrived.
+    func refresh() async {
+        guard let tokens else { return }
+        for activity in HobActivity.activities where activity.activityState == .active || activity.activityState == .stale {
+            observe(activity)
+            let id = activity.attributes.id
+            guard !id.isEmpty, let token = activity.pushToken else { continue }
+            await tokens.activityTokenArrived(activity: activity.id, id: id, token: token, refresh: true)
         }
     }
 

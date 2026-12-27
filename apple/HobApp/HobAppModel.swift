@@ -46,7 +46,10 @@ final class HobAppModel {
     @ObservationIgnored private lazy var liveActivityTokens = LiveActivityTokens(
         relay: RelayClient(asserter: SystemAppAttest()),
         host: { [weak self] in self?.pairing?.host },
-        send: { [weak self] event in try? await self?.api?.send(event) }
+        send: { [weak self] event in
+            guard let api = await self?.api else { return false }
+            return (try? await api.send(event)) != nil
+        }
     )
     @ObservationIgnored private var themeObservation: NSKeyValueObservation?
 
@@ -163,6 +166,8 @@ final class HobAppModel {
             log.notice("Sent the host this app's grant")
             // The host drops the token with a grant it replaces, so it is told again.
             await liveActivityTokens.reportStartToken(again: true)
+            // The running cards' tokens belong to a grant too.
+            await liveActivitySystem.refresh()
         } catch HostError.unauthorized {
             unauthorized()
         } catch {
@@ -193,6 +198,7 @@ final class HobAppModel {
         if pairing != nil {
             push.refresh()
             Task { await liveActivityTokens.reportStartToken(again: true) }
+            Task { await liveActivitySystem.refresh() }
         }
         if let path = HobShortcutHandoff.pending {
             HobShortcutHandoff.pending = nil

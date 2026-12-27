@@ -95,7 +95,8 @@ export function createWebNotifications(deps: {
       if (mode === 'update') return true
       const { title, body, open, actions, interruptionLevel, sound } = row.content
       // iOS shows no buttons on these, so a tap opens a page that has them.
-      const path = hob !== row.project ? '/' : actions.length ? `${ALERT_PREFIX}${row.id}` : (open ?? '/')
+      // Another hob's `open` is not a path of this one.
+      const path = actions.length ? `${ALERT_PREFIX}${row.id}` : hob !== row.project ? '/' : (open ?? '/')
       const unread = subscription.unread + 1
       const notification = {
         title,
@@ -153,26 +154,26 @@ export function createWebNotifications(deps: {
       return { device: device.name }
     },
 
-    // A notification one of the person's devices got, with the device.
-    alert(project: string, userId: number, id: string): { deviceId: number; content: Content; done: boolean } | undefined {
+    // A notification one of the person's devices got, for the icon of `project`
+    // there: its own, or one another hob (`sender`) sent for it.
+    alert(project: string, userId: number, id: string): { deviceId: number; sender: string; content: Content; done: boolean } | undefined {
       const row = db
         .prepare(
-          `SELECT n.content, n.withdrawn_at, nd.device_id, nd.answered_at FROM notifications n
-           JOIN projects p ON p.id = n.project_id
+          `SELECT s.name AS sender, n.content, n.withdrawn_at, nd.device_id, nd.answered_at FROM notifications n
+           JOIN projects s ON s.id = n.project_id
            JOIN notification_deliveries nd ON nd.notification_id = n.id
            JOIN devices d ON d.id = nd.device_id
-           JOIN web_push_subscriptions w ON w.device_id = d.id AND w.project_id = p.id
+           JOIN web_push_subscriptions w ON w.device_id = d.id
+           JOIN projects p ON p.id = w.project_id
            WHERE n.id = ? AND p.name = ? AND d.user_id = ? AND d.revoked_at IS NULL
            ORDER BY nd.delivered_at DESC LIMIT 1`,
         )
         .get(id, project, userId)
-      return (
-        row && {
-          deviceId: Number(row.device_id),
-          content: JSON.parse(String(row.content)) as Content,
-          done: row.withdrawn_at !== null || row.answered_at !== null,
-        }
-      )
+      if (!row) return undefined
+      const sender = String(row.sender)
+      const content = JSON.parse(String(row.content)) as Content
+      if (sender !== project && hobOf(host, sender, content) !== project) return undefined
+      return { deviceId: Number(row.device_id), sender, content, done: row.withdrawn_at !== null || row.answered_at !== null }
     },
   }
 }

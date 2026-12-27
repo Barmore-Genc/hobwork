@@ -351,7 +351,13 @@ export function createAppHttp(options: {
     const alert = devices.icons!.alert(app.target.project, session.user.id, id)
     if (!alert) return redirect(res, '/', frameHeaders)
     if (req.method !== 'POST') {
-      return sendBody(req, res, 'text/html', alertPage({ hob: app.target.project, origin: app.origin, content: alert.content, done: alert.done }))
+      return sendBody(req, res, 'text/html', alertPage({
+        hob: app.target.project,
+        origin: app.origin,
+        senderOrigin: alert.sender === app.target.project ? undefined : origins.origin({ project: alert.sender }),
+        content: alert.content,
+        done: alert.done,
+      }))
     }
     const error = csrfError(req, app)
     if (error) return sendJson(res, 403, { error }, frameHeaders)

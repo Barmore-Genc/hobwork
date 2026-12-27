@@ -100,16 +100,17 @@ export const PUSH_SCRIPT_TAG = `<script src="${PUSH_SCRIPT_PATH}" defer></script
 const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
 
 // A notification with its buttons, for a tap on one that iOS showed without them.
-export function alertPage(options: { hob: string; origin: string; content: Content; done: boolean }): string {
-  const { hob, origin, content, done } = options
-  const href = (path: string) => escapeHtml(`${origin}${path}`)
-  const home = content.open ?? '/'
+// `senderOrigin` is set when another hob sent it: the paths in it are that hob's.
+export function alertPage(options: { hob: string; origin: string; senderOrigin?: string | undefined; content: Content; done: boolean }): string {
+  const { hob, origin, senderOrigin, content, done } = options
+  const href = (path: string) => escapeHtml(`${senderOrigin ?? origin}${path}`)
+  const home = senderOrigin === undefined ? href(content.open ?? '/') : escapeHtml(`${origin}/`)
   const buttons = done
     ? []
     : content.actions.map((action) =>
         action.route === undefined && action.open !== undefined
           ? `<a class="button" href="${href(action.open)}">${escapeHtml(action.title)}</a>`
-          : `<button class="button${action.destructive ? ' danger' : ''}" data-hobwork-action="${escapeHtml(action.id)}" data-then="${href(action.open ?? home)}">${escapeHtml(action.title)}</button>`,
+          : `<button class="button${action.destructive ? ' danger' : ''}" data-hobwork-action="${escapeHtml(action.id)}" data-then="${action.open === undefined ? home : href(action.open)}">${escapeHtml(action.title)}</button>`,
       )
   return `<!doctype html>
 <html lang="en">
@@ -131,7 +132,7 @@ p { margin: 0 0 16px; white-space: pre-line }
 <h1>${escapeHtml(content.title)}</h1>
 ${content.body === undefined ? '' : `<p>${escapeHtml(content.body)}</p>`}
 ${done ? '<p>This is already taken care of.</p>' : buttons.join('\n')}
-<a class="button home" href="${href(home)}">Open ${escapeHtml(hob)}</a>
+<a class="button home" href="${home}">Open ${escapeHtml(hob)}</a>
 <p id="status" role="status"></p>
 ${PUSH_SCRIPT_TAG}
 </body>

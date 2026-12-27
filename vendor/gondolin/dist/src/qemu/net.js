@@ -558,6 +558,16 @@ export class QemuNetworkBackend extends EventEmitter {
         this.flush();
         return { allowRawTcp: Boolean(mappedTcp) };
     }
+    /**
+     * Whether the guest has since used the port of `session` for a new connection.
+     * What still runs for the old one must then leave the flow alone.
+     *
+     * @internal
+     */
+    isReplaced(key, session) {
+        const current = this.tcpSessions.get(key);
+        return current !== undefined && current !== session;
+    }
     /** @internal */
     abortTcpSession(key, session, reason) {
         if (this.options.debug) {
@@ -573,6 +583,8 @@ export class QemuNetworkBackend extends EventEmitter {
         session.pendingWrites = [];
         session.pendingWriteBytes = 0;
         session.flowControlPaused = false;
+        if (this.isReplaced(key, session))
+            return;
         this.settleFlowResume(key);
         this.stack?.handleTcpError({ key });
         this.tcpSessions.delete(key);
@@ -733,23 +745,31 @@ export class QemuNetworkBackend extends EventEmitter {
             session.pendingWriteBytes = 0;
         });
         socket.on("data", (data) => {
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpData({ key, data: Buffer.from(data) });
             this.flush();
         });
         socket.on("end", () => {
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpEnd({ key });
             this.flush();
         });
         socket.on("close", () => {
+            cleanupSshTcpSession(this, session);
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpClosed({ key });
             this.settleFlowResume(key);
-            cleanupSshTcpSession(this, session);
             this.tcpSessions.delete(key);
         });
         socket.on("error", () => {
+            cleanupSshTcpSession(this, session);
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpError({ key });
             this.settleFlowResume(key);
-            cleanupSshTcpSession(this, session);
             this.tcpSessions.delete(key);
         });
     }
@@ -757,6 +777,8 @@ export class QemuNetworkBackend extends EventEmitter {
         if (session.tls)
             return session.tls;
         const stream = new GuestTlsStream(async (chunk) => {
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpData({ key, data: chunk });
             this.flush();
             await this.waitForFlowResume(key);
@@ -783,9 +805,13 @@ export class QemuNetworkBackend extends EventEmitter {
         });
         tlsSocket.on("error", (err) => {
             this.emit("error", err);
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpError({ key });
         });
         tlsSocket.on("close", () => {
+            if (this.isReplaced(key, session))
+                return;
             this.stack?.handleTcpClosed({ key });
             this.settleFlowResume(key);
             this.tcpSessions.delete(key);

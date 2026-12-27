@@ -493,16 +493,31 @@ export class NetworkStack extends EventEmitter {
             }
             return;
         }
+        if (SYN && session) {
+            if (seq === session.guestIsn) {
+                // The guest did not see our SYN-ACK yet, so send it again.
+                this.sendTCP(session.srcIP, session.srcPort, session.dstIP, session.dstPort, session.hostIsn, (seq + 1) >>> 0, 0x12);
+                return;
+            }
+            // The guest uses the port for a new connection, so the old one is
+            // over. It stays here when the guest closed first, and without a
+            // reply the new one would time out.
+            this.destroyTcpSession(key);
+            session = undefined;
+        }
         if (SYN && !session) {
+            const hostIsn = Math.floor(Math.random() * 0x0fffffff);
             session = {
                 state: "SYN_SENT",
+                guestIsn: seq,
+                hostIsn,
                 srcIP: Buffer.from(srcIP),
                 srcPort,
                 dstIP: Buffer.from(dstIP),
                 dstPort,
                 vmSeq: seq,
                 vmAck: ack,
-                mySeq: Math.floor(Math.random() * 0x0fffffff),
+                mySeq: hostIsn,
                 myAck: seq + 1,
                 peerWindow: window,
                 pendingOutbound: Buffer.alloc(0),

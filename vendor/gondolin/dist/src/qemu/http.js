@@ -153,9 +153,13 @@ export async function handlePlainHttpData(backend, key, session, data) {
     await handleHttpDataWithWriter(backend, key, session, data, {
         scheme: "http",
         write: (chunk) => {
+            if (backend.isReplaced(key, session))
+                return;
             backend.stack?.handleTcpData({ key, data: chunk });
         },
         finish: () => {
+            if (backend.isReplaced(key, session))
+                return;
             backend.stack?.handleTcpEnd({ key });
             backend.flush();
         },
@@ -177,6 +181,8 @@ export async function handleTlsHttpData(backend, key, session, data) {
         },
         finish: () => {
             tlsSession.socket.end(() => {
+                if (backend.isReplaced(key, session))
+                    return;
                 backend.stack?.handleTcpEnd({ key });
                 backend.flush();
             });

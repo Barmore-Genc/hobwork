@@ -9,10 +9,10 @@ struct WidgetLinesTests {
     static let long = "A forty character long spool name here"
 
     /// The layout on screen for a list in a box of this size.
-    func shown(rows: Int, width: CGFloat, height: CGFloat, text: String = long, size: DynamicTypeSize = .large) async throws -> WrapPlan? {
+    func shown(rows: Int, width: CGFloat, height: CGFloat, text: String = long, size: DynamicTypeSize = .large, subtitle: String? = nil, wrapRows: Bool = false) async throws -> WrapPlan? {
         final class Box { var plan: WrapPlan? }
         let box = Box()
-        let list = WidgetList(title: "Spools", rows: (0 ..< rows).map { _ in WidgetRow(text: text, detail: "120 g") })
+        let list = WidgetList(title: "Spools", subtitle: subtitle, rows: (0 ..< rows).map { _ in WidgetRow(text: text, detail: "120 g") }, wrapRows: wrapRows)
             .frame(width: width, height: height)
             .environment(\.dynamicTypeSize, size)
             .onPreferenceChange(ShownWrapPlan.self) { plan in MainActor.assumeIsolated { box.plan = plan } }
@@ -39,6 +39,37 @@ struct WidgetLinesTests {
         let plan = try #require(try await shown(rows: 9, width: 150, height: 80))
         #expect(plan.lines < 9)
         #expect(plan.wrapped == 0)
+    }
+
+    /// A small widget with a two-line subtitle, as Notify's has, leaves a row out before it
+    /// cuts a long one off.
+    @Test func aSmallWidgetWrapsLongRowsAndShowsFewer() async throws {
+        let subtitle = "Last delivered 2 hours ago"
+        let plan = try #require(try await shown(rows: 3, width: 138, height: 138, subtitle: subtitle, wrapRows: true))
+        #expect(plan.lines >= 1)
+        #expect(plan.lines < 3)
+        #expect(plan.wrapped == plan.lines)
+        // Without `wrapRows` every row stays and some are cut to one line.
+        let before = try #require(try await shown(rows: 3, width: 138, height: 138, subtitle: subtitle))
+        #expect(before.lines == 3)
+        #expect(before.wrapped < 3)
+    }
+
+    @Test func aSmallWidgetKeepsEveryShortRow() async throws {
+        let plan = try #require(try await shown(rows: 3, width: 138, height: 138, text: "Dryer", subtitle: "Last delivered 2 hours ago", wrapRows: true))
+        #expect(plan.lines == 3)
+    }
+
+    @Test func wrappingRowsLeavesLinesOutFirst() {
+        let plans = WrapPlan.all(lines: 3, wrapRows: true)
+        #expect(plans.prefix(3) == [
+            WrapPlan(lines: 3, wrapped: 3, header: 2),
+            WrapPlan(lines: 2, wrapped: 2, header: 2),
+            WrapPlan(lines: 1, wrapped: 1, header: 2),
+        ])
+        // The one-line layouts are still there for text too large to wrap.
+        #expect(Set(plans).isSuperset(of: WrapPlan.all(lines: 3)))
+        #expect(plans.count == Set(plans).count)
     }
 
     /// A small widget at the largest text size still lists something under its title.

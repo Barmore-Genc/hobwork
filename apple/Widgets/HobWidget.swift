@@ -141,7 +141,8 @@ struct HobWidgetView: View {
                 subtitle: content.subtitle,
                 rows: lines.prefix(HobWidgetView.lineCount(family)).map {
                     WidgetRow(text: $0.text, detail: $0.detail, swatches: $0.swatches ?? [])
-                }
+                },
+                wrapRows: family == .systemSmall
             )
         }
     }

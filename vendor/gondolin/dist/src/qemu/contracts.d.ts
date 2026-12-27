@@ -123,6 +123,8 @@ export type QemuNetworkBackend<TSession extends TcpSession = TcpSession, TSsh = 
     flush(): void;
     waitForFlowResume(key: string): Promise<void>;
     settleFlowResume(key: string, err?: Error): void;
+    /** Whether the guest has since used the port of `session` for a new connection */
+    isReplaced(key: string, session: TSession): boolean;
     abortTcpSession(key: string, session: TSession, reason: string): void;
 };
 //# sourceMappingURL=contracts.d.ts.map

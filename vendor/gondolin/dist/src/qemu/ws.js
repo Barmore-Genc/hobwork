@@ -152,7 +152,7 @@ export async function bridgeWebSocketUpgrade(backend, key, session, info, option
         // For TLS flows, closing the guest TLS socket triggers stack.handleTcpClosed.
         if (options.scheme === "http") {
             // If the session was already aborted/removed, do not emit a second close.
-            if (!backend.tcpSessions.has(key))
+            if (backend.tcpSessions.get(key) !== session)
                 return;
             backend.stack?.handleTcpClosed({ key });
             backend.settleFlowResume(key);

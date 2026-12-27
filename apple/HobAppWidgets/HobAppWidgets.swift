@@ -84,7 +84,8 @@ struct HobAppWidgetView: View {
             default:
                 WidgetList(
                     title: data.title,
-                    rows: data.lines.prefix(family == .systemSmall ? 3 : 4).map { WidgetRow(text: $0.label, detail: $0.value) }
+                    rows: data.lines.prefix(family == .systemSmall ? 3 : 4).map { WidgetRow(text: $0.label, detail: $0.value) },
+                    wrapRows: family == .systemSmall
                 )
             }
         } else {

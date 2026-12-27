@@ -13,13 +13,18 @@
 
         /// First every line wraps, then fewer do, from the bottom up, then less of the header
         /// does, and only when nothing wraps any more are whole lines left out.
-        static func all(lines: Int) -> [WrapPlan] {
+        /// With `wrapRows`, lines are left out before any line shown is kept to one.
+        static func all(lines: Int, wrapRows: Bool = false) -> [WrapPlan] {
             let lines = max(lines, 0)
             var plans = [2, 1, 0].flatMap { header in
                 (0 ... lines).reversed().map { WrapPlan(lines: lines, wrapped: $0, header: header) }
             }
             plans += (0 ..< lines).reversed().map { WrapPlan(lines: $0, wrapped: 0, header: 0) }
-            return plans
+            guard wrapRows, lines > 0 else { return plans }
+            let whole = [2, 1, 0].flatMap { header in
+                (1 ... lines).reversed().map { WrapPlan(lines: $0, wrapped: $0, header: header) }
+            }
+            return whole + plans.filter { !whole.contains($0) }
         }
 
         func lineLimit(at index: Int) -> Int {
@@ -45,8 +50,8 @@
         /// Text keeps the person's size as long as the title and one line of the list fit.
         /// Only when they do not is it drawn smaller, so a widget never shows a title alone
         /// while it has something to list.
-        static func all(lines: Int) -> [WidgetFit] {
-            let plans = WrapPlan.all(lines: lines)
+        static func all(lines: Int, wrapRows: Bool = false) -> [WidgetFit] {
+            let plans = WrapPlan.all(lines: lines, wrapRows: wrapRows)
             let withContent = plans.filter { $0.lines >= min(1, lines) }
             var fits = sizes.flatMap { size in withContent.map { WidgetFit(plan: $0, largest: size) } }
             fits += plans.filter { $0.lines < min(1, lines) }.map { WidgetFit(plan: $0, largest: .large) }
@@ -58,11 +63,12 @@
     /// room, and is shortened only when there is none.
     struct FittingText<Content: View>: View {
         let lines: Int
+        var wrapRows = false
         @ViewBuilder let content: (WrapPlan) -> Content
 
         var body: some View {
             ViewThatFits(in: .vertical) {
-                ForEach(WidgetFit.all(lines: lines), id: \.self) { fit in
+                ForEach(WidgetFit.all(lines: lines, wrapRows: wrapRows), id: \.self) { fit in
                     content(fit.plan)
                         .dynamicTypeSize(...fit.largest)
                         .preference(key: ShownWrapPlan.self, value: fit.plan)
@@ -146,9 +152,11 @@
         let title: String
         var subtitle: String?
         let rows: [WidgetRow]
+        /// For a narrow widget, where a title rarely fits on one line.
+        var wrapRows = false
 
         var body: some View {
-            FittingText(lines: rows.count) { plan in
+            FittingText(lines: rows.count, wrapRows: wrapRows) { plan in
                 VStack(alignment: .leading, spacing: 4) {
                     if !swatches.isEmpty { SwatchDots(colors: swatches, size: 12) }
                     Text(title)

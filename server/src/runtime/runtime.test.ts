@@ -1230,20 +1230,49 @@ const slow = (delay: number) => ({
   request: { method: 'GET', url: 'http://x/slow', headers: [['x-delay', String(delay)]] as [string, string][] },
 })
 
-test('replaces a runtime VM once it reaches its maximum lifetime, letting running invocations finish', async () => {
+const lifetimeStops = () =>
+  queryLogs(host, { project: 'filament', source: 'runtime', limit: 50 }).filter((l) => l.event === 'stop' && l.message.includes('maximum lifetime'))
+
+test('replaces a runtime VM in use at its maximum lifetime before stopping it, letting running invocations finish', async () => {
   start({ maxLifetimeMs: 600 })
   await deploy(lifetimeFiles())
   const first = [...sandboxes.running][0]!
   const running = runtime.invoke('filament', slow(1200))
-  await until(() => !runtime.status('filament').running)
-  expect(sandboxes.running.has(first)).toBe(true)
-  const next = await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })
-  expect(next.ok).toBe(true)
-  expect(sandboxes.created).toHaveLength(2)
+  // A hob that calls this one must never meet a cold start in between.
+  let gaps = 0
+  await until(() => {
+    if (!runtime.status('filament').running) gaps++
+    return sandboxes.created.length === 2 && sandboxes.running.size === 2
+  })
   expect((await running).ok).toBe(true)
-  const stops = () => queryLogs(host, { project: 'filament', source: 'runtime', limit: 50 }).filter((l) => l.event === 'stop')
-  await until(() => stops().some((l) => l.message.includes('maximum lifetime')))
+  await until(() => {
+    if (!runtime.status('filament').running) gaps++
+    return lifetimeStops().length > 0
+  })
+  expect(gaps).toBe(0)
   expect(sandboxes.running.has(first)).toBe(false)
+  expect((await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })).ok).toBe(true)
+})
+
+test('a runtime VM nothing used just stops at its maximum lifetime', async () => {
+  start({ maxLifetimeMs: 300 })
+  await deploy(lifetimeFiles())
+  await until(() => lifetimeStops().length > 0)
+  expect(sandboxes.created).toHaveLength(1)
+  expect(runtime.status('filament').running).toBe(false)
+})
+
+test('a runtime VM still ends at its maximum lifetime when the next one cannot start', async () => {
+  let starts = 0
+  start({
+    maxLifetimeMs: 600,
+    createSandbox: (options) => (++starts === 2 ? Promise.reject(new Error('no room')) : sandboxes.factory(options)),
+  })
+  await deploy(lifetimeFiles())
+  expect((await runtime.invoke('filament', slow(0))).ok).toBe(true)
+  await until(() => lifetimeStops().length > 0)
+  expect(runtime.status('filament').running).toBe(false)
+  expect((await runtime.invoke('filament', slow(0))).ok).toBe(true)
 })
 
 test('a VM whose invocation timed out serves no further invocations', async () => {

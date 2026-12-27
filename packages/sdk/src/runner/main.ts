@@ -1,8 +1,14 @@
 // Entry point of the runner in a project runtime VM: node main.ts
 import { readFileSync, unlinkSync } from 'node:fs'
-import type { AddressInfo } from 'node:net'
+import { setDefaultAutoSelectFamilyAttemptTimeout, type AddressInfo } from 'node:net'
 import { RUNNER_PORT, RUNNER_TOKEN_FILE } from './protocol.ts'
 import { startRunner } from './runner.ts'
+
+// Every host name has an IPv4 and an IPv6 address in the VM, and only IPv4 works.
+// By default Node gives up on IPv4 after 250ms to try the other one, so any
+// short stall of the host or the VM failed the call with ETIMEDOUT. fetch has a
+// connect timeout of 10s of its own.
+setDefaultAutoSelectFamilyAttemptTimeout(10_000)
 
 // A handler's stray promise or timer must not take down the other invocations.
 process.on('unhandledRejection', (reason) => console.error('Unhandled rejection outside an invocation:', reason))

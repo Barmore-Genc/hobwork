@@ -82,8 +82,12 @@ const DEFAULT_READY_TIMEOUT_MS = 60 * 1000
 const DEFAULT_PENDING_TRIGGER_GRACE_MS = 60 * 1000
 // Code that gets into a VM through one invocation must not see invocations
 // hours later, so a VM is replaced this long after it started however busy it
-// is. A cold start costs about a second.
+// is. One in use is replaced before it stops, since a cold start on a busy host
+// takes longer than the few seconds other hobs wait for an answer. The old VM
+// serves calls until the new one is ready.
 const DEFAULT_MAX_LIFETIME_MS = 60 * 60 * 1000
+// A VM that served nothing for this long just stops at the end of its lifetime.
+const RENEW_IF_USED_WITHIN_MS = 10 * 60 * 1000
 const MAX_LINES_PER_INVOCATION = 1000
 const MAX_INTERNAL_BODY_BYTES = 5 * 1024 * 1024
 const PRUNE_INTERVAL_MS = 60 * 60 * 1000
@@ -179,6 +183,8 @@ type Instance = {
   // Invocations the VM took. A VM that served only the cron that started it has
   // nothing to stay up for.
   served: number
+  // When it last got a call. 0 until the first one.
+  lastUsedAt: number
   lines: Map<number, number>
   idleLog: LogLimiter
   stopping: boolean
@@ -715,6 +721,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         inflight: new Set(),
         appInflight: new Set(),
         served: 0,
+        lastUsedAt: 0,
         lines: new Map(),
         idleLog: createLogLimiter(),
         stopping: false,
@@ -722,7 +729,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       }
       const started = inst
       started.lifetimeTimer = setTimeout(() => {
-        void retire(project, started, `reached its maximum lifetime of ${Math.round(maxLifetimeMs / 1000)}s`)
+        void renew(project, started, `reached its maximum lifetime of ${Math.round(maxLifetimeMs / 1000)}s`)
       }, maxLifetimeMs)
       started.lifetimeTimer.unref()
       void handle.exited.then(
@@ -751,6 +758,12 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       return Promise.resolve(current)
     }
     if (s.starting?.deployed === deployed && s.starting.secretsFingerprint === fingerprint) return s.starting.promise
+    return launch(project, deployed, fingerprint)
+  }
+
+  // Starts a VM and, once it is ready, puts it in the place of the current one.
+  function launch(project: string, deployed: Deployed, fingerprint: string, renewing?: string): Promise<Instance> {
+    const s = state(project, deployed.branch)
     const promise = (async () => {
       const started = performance.now()
       const inst = await startInstance(project, deployed, fingerprint)
@@ -769,7 +782,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
         deployed.branch,
       )
       if (old) {
-        const reason = old.deployed === deployed ? 'secrets changed' : `replaced by ${describe(deployed)}`
+        const reason = old.deployed !== deployed ? `replaced by ${describe(deployed)}` : (renewing ?? 'secrets changed')
         void retire(project, old, reason)
       }
       armIdle(project, inst)
@@ -782,6 +795,19 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       })
       .catch(() => {})
     return promise
+  }
+
+  // Ends a VM's lifetime. A deployed version still in use gets its next VM first.
+  async function renew(project: string, inst: Instance, reason: string) {
+    const { deployed } = inst
+    const s = state(project, deployed.branch)
+    const inUse = inst.inflight.size > 0 || inst.appInflight.size > 0 || Date.now() - inst.lastUsedAt < RENEW_IF_USED_WITHIN_MS
+    if (deployed.branch === undefined && inUse && s.instance === inst && s.deployed === deployed && !s.starting) {
+      await launch(project, deployed, secretsFingerprint(project), reason).catch((err: unknown) =>
+        event(project, 'warn', 'start', `The next runtime of ${describe(deployed)} did not start: ${errorMessage(err)}`),
+      )
+    }
+    await retire(project, inst, reason)
   }
 
   // Waits for running invocations (up to the invocation timeout), then stops the VM.
@@ -904,6 +930,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     }
     const requestId = ++proxySeq
     inst.appInflight.add(requestId)
+    inst.lastUsedAt = Date.now()
     clearTimeout(inst.idleTimer)
     let cleaned = false
     const cleanup = () => {
@@ -1044,6 +1071,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     try {
       inst = await ensureInstance(project, deployed)
       inst.served++
+      inst.lastUsedAt = Date.now()
       inst.inflight.add(invocationId)
       clearTimeout(inst.idleTimer)
       result = await callRunner(inst, {

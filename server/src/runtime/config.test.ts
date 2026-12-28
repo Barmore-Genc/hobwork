@@ -54,6 +54,26 @@ test('reads requested resources', () => {
   })
 })
 
+test('reads host devices for container hobs and drops entries the host must not pass', () => {
+  expect(parseProjectConfig('{}').devices).toEqual([])
+  expect(
+    parseProjectConfig(
+      JSON.stringify({
+        runtime: 'container',
+        devices: [
+          { host: '/dev/dri/renderD128' },
+          { host: '/dev/models-render', container: '/dev/dri/renderD128' },
+          { host: '/srv/data/disk.img' },
+          { host: '/dev/sda' },
+          { host: '/dev/dri/../mem' },
+          { host: '/dev/null', container: 'render' },
+          '/dev/null',
+        ],
+      }),
+    ).devices,
+  ).toEqual([{ host: '/dev/dri/renderD128' }, { host: '/dev/models-render', container: '/dev/dri/renderD128' }])
+})
+
 test('no other app may send requests to an app unless crossAppRequests lists it', () => {
   expect(parseProjectConfig('{}').crossAppRequests).toEqual([])
   expect(parseProjectConfig('{ "crossAppRequests": ["sleep"] }').crossAppRequests).toEqual(['sleep'])

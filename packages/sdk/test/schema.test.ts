@@ -31,6 +31,35 @@ test('accepts resources within the schema limits', () => {
   expect(validate({ resources: { runtime: { cpus: 16 } } })).toBe(false)
 })
 
+test('accepts device requests for container hobs and rejects malformed entries', () => {
+  expect(
+    validate({ runtime: 'container', devices: [{ host: '/dev/dri/renderD128' }, { host: '/dev/models-render', container: '/dev/dri/renderD128' }, { host: '/dev/kfd' }] }),
+  ).toBe(true)
+  expect(validate({ runtime: 'container', devices: [] })).toBe(true)
+  for (const bad of [
+    ['/dev/dri/renderD128'],
+    [{}],
+    [{ container: '/dev/dri/renderD128' }],
+    [{ host: 'dri/renderD128' }],
+    [{ host: '/etc/passwd' }],
+    [{ host: '/dev' }],
+    [{ host: '/dev/' }],
+    [{ host: '/dev/dri/' }],
+    [{ host: '/dev/dri/../mem' }],
+    [{ host: '/dev/dri/./card0' }],
+    [{ host: '/dev/dri/by-path/pci-0000:12:00.0-render' }],
+    [{ host: '/dev/dri/render D128' }],
+    [{ host: '/dev/dri/renderD128', extra: true }],
+    [{ host: '/dev/models-render', container: 'renderD128' }],
+    [42],
+  ]) {
+    expect(validate({ runtime: 'container', devices: bad }), JSON.stringify(bad)).toBe(false)
+  }
+  // Devices are a top-level manifest field, not a resource or runtime field.
+  expect(validate({ resources: { runtime: { devices: [{ host: '/dev/dri/renderD128' }] } } })).toBe(false)
+  expect(validate({ runtime: { devices: [{ host: '/dev/dri/renderD128' }] } })).toBe(false)
+})
+
 test('accepts static mounts', () => {
   const config = { static: { '/photos': { dir: 'photos' }, '/files/shared': { dir: 'uploads/shared', public: true } } }
   expect(validate(config), JSON.stringify(validate.errors)).toBe(true)

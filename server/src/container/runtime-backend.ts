@@ -12,8 +12,9 @@ import type { PrivateEgressRule } from '../sandbox/egress.ts'
 import type { VmScheduler } from '../sandbox/scheduler.ts'
 import type { CpuCgroup } from '../sandbox/cpu-quota.ts'
 import { caBundle } from './ca.ts'
+import { DeviceUnavailable, resolveDevices } from './devices.ts'
 import { containerImages, ensureContainerImage } from './images.ts'
-import { Podman, PodmanUnavailable, envArgs, podCreateArgs, securityArgs, volumeArgs, type PodmanRunner } from './podman.ts'
+import { Podman, PodmanUnavailable, deviceArgs, envArgs, podCreateArgs, securityArgs, volumeArgs, type PodmanRunner } from './podman.ts'
 import { guardRunArgs, GUARD_HOST_DIR } from './guard-cmd.ts'
 import { startContainerProxy } from './proxy.ts'
 
@@ -137,13 +138,14 @@ export function createContainerRuntimeBackend(options: ContainerRuntimeBackendOp
     try {
       return await startInstance(spec)
     } catch (err) {
-      if (err instanceof PodmanUnavailable) throw new RuntimeUnavailable(err.message)
+      if (err instanceof PodmanUnavailable || err instanceof DeviceUnavailable) throw new RuntimeUnavailable(err.message)
       throw err
     }
   }
 
   async function startInstance(spec: RuntimeStartSpec): Promise<RuntimeHandle> {
     await podman.ensureAvailable()
+    const devices = resolveDevices(spec.config.devices)
     await ensureContainerImage(podman, 'guard', images.guard)
     const imageRefPath = join(spec.buildDir, 'image-ref')
     let imageRef: string | undefined
@@ -337,6 +339,7 @@ export function createContainerRuntimeBackend(options: ContainerRuntimeBackendOp
           tmpfs: ['/tmp:rw,nosuid,nodev,size=64m,mode=1777'],
           stopTimeout: 2,
         }),
+        ...deviceArgs(devices),
         ...mountArgs,
         ...envArgs(env),
         imageRef ?? images.runtime,

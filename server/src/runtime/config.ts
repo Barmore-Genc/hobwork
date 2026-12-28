@@ -6,6 +6,7 @@ import { repoPath, type Host } from '../host.ts'
 import type { TriggerEntry } from '../homeassistant/triggers.ts'
 import { ProjectError } from '../projects.ts'
 import type { ResourceRequest } from '../sandbox/budget.ts'
+import { parseDevices, type HostDevice } from '../container/devices.ts'
 import type { CspSources } from './csp.ts'
 import type { CronEntry } from './scheduler.ts'
 import type { StaticMount } from './files.ts'
@@ -80,6 +81,8 @@ export type ProjectConfig = {
   uploads: Record<string, UploadEntry>
   idleTimeoutMs: number
   resources: ResourceRequest
+  // Host device nodes the container runtime passes to the app container.
+  devices: HostDevice[]
   // The GET route of the hob's widget.
   widget?: string
   intents: IntentEntry[]
@@ -263,6 +266,7 @@ export function parseProjectConfig(raw: string): ProjectConfig {
     browser: browserConfig(json.browser),
     csp: json.csp ?? {},
     resources: json.resources ?? {},
+    devices: parseDevices(json.devices),
     crossAppRequests: json.crossAppRequests ?? [],
     ...(typeof json.description === 'string' && json.description.trim() ? { description: json.description.trim() } : {}),
     static: staticMounts(json.static),

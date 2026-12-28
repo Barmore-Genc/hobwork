@@ -63,6 +63,7 @@ function spec(buildDir: string) {
       uploads: {},
       idleTimeoutMs: 60_000,
       resources: {},
+      devices: [],
       intents: [],
       share: [],
       appLinks: { exclude: [] },

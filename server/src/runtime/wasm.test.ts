@@ -504,6 +504,7 @@ export const incomingHandler = {
         uploads: {},
         idleTimeoutMs: 60_000,
         resources: {},
+        devices: [],
         intents: [],
         share: [],
         appLinks: { exclude: [] },

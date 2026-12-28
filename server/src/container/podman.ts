@@ -339,6 +339,15 @@ export type ContainerSecurityOptions = {
   user?: string
 }
 
+// Rootless Podman bind-mounts host device nodes and opens them as the host
+// user. Without keep-groups the container drops the user's supplementary
+// groups, so a node owned by group render or video (all /dev/dri nodes) fails
+// with EACCES even though the host user can use it.
+export function deviceArgs(devices: readonly { host: string; container: string }[]): string[] {
+  if (!devices.length) return []
+  return [...devices.flatMap((device) => ['--device', `${device.host}:${device.container}`]), '--group-add=keep-groups']
+}
+
 export function securityArgs(options: ContainerSecurityOptions = {}): string[] {
   const args: string[] = []
   if (options.capDropAll !== false) args.push('--cap-drop=ALL')

@@ -68,7 +68,6 @@ struct OnboardingView: View {
                         PasteControl { text in
                             hostInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         }
-                        .frame(width: 112, height: Family.minTap)
                         .frame(minHeight: 44)
                     } header: {
                         Text("Host address")

@@ -24,7 +24,9 @@
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, uiView: UIPasteControl, context: Context) -> CGSize? {
-            proposal.replacingUnspecifiedDimensions(by: CGSize(width: 112, height: Family.minTap))
+            // The control's own size, which grows with the text size. Smaller than that, it is blank.
+            let fitting = uiView.intrinsicContentSize
+            return CGSize(width: max(fitting.width, 112), height: max(fitting.height, Family.minTap))
         }
 
         final class Target: UIResponder {

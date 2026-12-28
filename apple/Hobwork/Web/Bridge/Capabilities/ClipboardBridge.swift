@@ -62,28 +62,74 @@ struct SystemClipboard: Clipboard {
     }
 
     struct SystemPasteSheet: PasteSheet {
+        var board: UIPasteboard = .general
+
         func paste(title: String?, message: String?, presenter: any BridgePresenter) async throws -> (text: String?, url: URL?)? {
             guard let parent = presenter.bridgeViewController else { throw BridgeError.unavailable("Nothing to show the paste sheet on") }
-            return await withCheckedContinuation { continuation in
-                let sheet = PasteViewController(title: title, message: message) { continuation.resume(returning: $0) }
-                parent.present(sheet, animated: true)
+            // One sheet at a time: a second call answers cancelled instead of stacking another.
+            let chain = sequence(first: parent, next: \.presentingViewController)
+            if parent.presentedViewController is PasteViewController || chain.contains(where: { $0 is PasteViewController }) {
+                return nil
             }
+            var shown = true
+            let pasted = await withCheckedContinuation { continuation in
+                let sheet = PasteViewController(title: title, message: message, board: board) { continuation.resume(returning: $0) }
+                parent.present(sheet, animated: true)
+                // UIKit only logs a warning when it cannot present, so nothing would ever answer.
+                if sheet.presentingViewController == nil {
+                    shown = false
+                    sheet.done(nil)
+                }
+            }
+            guard shown else { throw BridgeError.failed("The paste sheet could not be shown") }
+            return pasted
         }
     }
 
-    private final class PasteViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
+    final class PasteViewController: UIViewController, UIAdaptivePresentationControllerDelegate {
+        static let emptyMessage = "The clipboard is empty. Copy a link or some text first."
+        static let unusableMessage = "The clipboard has no text or link to paste."
+        private static let richTypes: [(type: UTType, document: NSAttributedString.DocumentType)] = [
+            (.flatRTFD, .rtfd), (.rtfd, .rtfd), (.rtf, .rtf), (.html, .html),
+        ]
+        static let acceptedTypes = ([UTType.url, .plainText] + richTypes.map(\.type) + [.text]).map(\.identifier)
+
         private let heading: String?
         private let message: String?
-        private var finish: ((text: String?, url: URL?)?) -> Void
+        private let board: UIPasteboard
+        private let announce: (String) -> Void
+        private var finish: (((text: String?, url: URL?)?) -> Void)?
+        private let scroll = UIScrollView()
+        private let stack = UIStackView()
+        private let emptyLabel = UILabel()
+        private let control: UIPasteControl = {
+            let configuration = UIPasteControl.Configuration()
+            configuration.displayMode = .iconAndLabel
+            configuration.cornerStyle = .capsule
+            return UIPasteControl(configuration: configuration)
+        }()
+        /// The sheet's height without the bottom safe area, from what it holds.
+        private(set) var contentHeight: CGFloat = 210
+        private static let insets = (top: CGFloat(24), bottom: CGFloat(16))
 
-        init(title: String?, message: String?, finish: @escaping ((text: String?, url: URL?)?) -> Void) {
+        init(
+            title: String?,
+            message: String?,
+            board: UIPasteboard = .general,
+            announce: @escaping (String) -> Void = { UIAccessibility.post(notification: .announcement, argument: $0) },
+            finish: @escaping ((text: String?, url: URL?)?) -> Void
+        ) {
             heading = title
             self.message = message
+            self.board = board
+            self.announce = announce
             self.finish = finish
             super.init(nibName: nil, bundle: nil)
-            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: [UTType.url.identifier, UTType.plainText.identifier])
+            pasteConfiguration = UIPasteConfiguration(acceptableTypeIdentifiers: Self.acceptedTypes)
             if let sheet = sheetPresentationController {
-                sheet.detents = [.custom { _ in 210 }]
+                sheet.detents = [.custom { [weak self] context in
+                    min(self?.contentHeight ?? 210, context.maximumDetentValue)
+                }]
                 sheet.prefersGrabberVisible = true
             }
             presentationController?.delegate = self
@@ -95,37 +141,99 @@ struct SystemClipboard: Clipboard {
         override func viewDidLoad() {
             super.viewDidLoad()
             view.backgroundColor = .systemBackground
-            let titleLabel = UILabel()
-            titleLabel.text = heading ?? "Paste"
-            titleLabel.font = .preferredFont(forTextStyle: .headline)
-            titleLabel.textAlignment = .center
-            let messageLabel = UILabel()
-            messageLabel.text = message
-            messageLabel.font = .preferredFont(forTextStyle: .subheadline)
+            let titleLabel = Self.label(heading ?? "Paste", style: .headline)
+            let messageLabel = Self.label(message, style: .subheadline)
             messageLabel.textColor = .secondaryLabel
-            messageLabel.numberOfLines = 0
-            messageLabel.textAlignment = .center
             messageLabel.isHidden = message == nil
-            let configuration = UIPasteControl.Configuration()
-            configuration.displayMode = .iconAndLabel
-            configuration.cornerStyle = .capsule
-            let control = UIPasteControl(configuration: configuration)
+            emptyLabel.font = .preferredFont(forTextStyle: .body)
+            emptyLabel.adjustsFontForContentSizeCategory = true
+            emptyLabel.numberOfLines = 0
+            emptyLabel.textAlignment = .center
             control.target = self
+            // The system draws nothing usable in a button smaller than it wants to be.
+            control.setContentHuggingPriority(.required, for: .vertical)
+            control.setContentCompressionResistancePriority(.required, for: .vertical)
             let cancel = UIButton(configuration: .plain(), primaryAction: UIAction(title: "Cancel") { [weak self] _ in
                 self?.done(nil)
             })
-            let stack = UIStackView(arrangedSubviews: [titleLabel, messageLabel, control, cancel])
+            for subview in [titleLabel, messageLabel, emptyLabel, control, cancel] {
+                stack.addArrangedSubview(subview)
+            }
             stack.axis = .vertical
             stack.alignment = .center
             stack.spacing = 14
             stack.translatesAutoresizingMaskIntoConstraints = false
-            view.addSubview(stack)
+            scroll.translatesAutoresizingMaskIntoConstraints = false
+            view.addSubview(scroll)
+            scroll.addSubview(stack)
             NSLayoutConstraint.activate([
-                stack.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 24),
-                stack.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
-                stack.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
-                control.heightAnchor.constraint(equalToConstant: 44),
+                scroll.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+                scroll.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor),
+                scroll.leadingAnchor.constraint(equalTo: view.layoutMarginsGuide.leadingAnchor),
+                scroll.trailingAnchor.constraint(equalTo: view.layoutMarginsGuide.trailingAnchor),
+                stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: Self.insets.top),
+                stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -Self.insets.bottom),
+                stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+                stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+                stack.widthAnchor.constraint(equalTo: scroll.frameLayoutGuide.widthAnchor),
+                titleLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+                messageLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+                emptyLabel.widthAnchor.constraint(equalTo: stack.widthAnchor),
+                control.heightAnchor.constraint(greaterThanOrEqualToConstant: Family.minTap),
+                control.widthAnchor.constraint(greaterThanOrEqualToConstant: 200),
             ])
+            let center = NotificationCenter.default
+            center.addObserver(self, selector: #selector(refresh), name: UIPasteboard.changedNotification, object: board)
+            center.addObserver(self, selector: #selector(refresh), name: UIApplication.didBecomeActiveNotification, object: nil)
+            registerForTraitChanges([UITraitPreferredContentSizeCategory.self]) { (sheet: PasteViewController, _) in
+                sheet.view.setNeedsLayout()
+            }
+            refresh()
+        }
+
+        override func viewDidLayoutSubviews() {
+            super.viewDidLayoutSubviews()
+            stack.layoutIfNeeded()
+            let height = (stack.bounds.height + Self.insets.top + Self.insets.bottom).rounded(.up)
+            guard stack.bounds.height > 0, height != contentHeight else { return }
+            contentHeight = height
+            preferredContentSize = CGSize(width: 0, height: height)
+            sheetPresentationController?.animateChanges { sheetPresentationController?.invalidateDetents() }
+        }
+
+        override func viewDidAppear(_ animated: Bool) {
+            super.viewDidAppear(animated)
+            if !emptyLabel.isHidden { announce(emptyLabel.text ?? "") }
+        }
+
+        /// Covers a sheet that something else dismissed, which tells no delegate.
+        override func viewDidDisappear(_ animated: Bool) {
+            super.viewDidDisappear(animated)
+            if isBeingDismissed || presentingViewController == nil || presentingViewController?.isBeingDismissed == true {
+                done(nil, dismiss: false)
+            }
+        }
+
+        /// Looks only at what kinds of thing the clipboard holds. Reading it would ask the person.
+        @objc private func refresh() {
+            let pasteable = board.hasStrings || board.hasURLs || board.contains(pasteboardTypes: Self.acceptedTypes)
+            let text = pasteable ? nil : board.types.isEmpty ? Self.emptyMessage : Self.unusableMessage
+            let changed = text != emptyLabel.text
+            emptyLabel.text = text
+            emptyLabel.isHidden = pasteable
+            control.isHidden = !pasteable
+            view.setNeedsLayout()
+            if changed, let text, view.window != nil { announce(text) }
+        }
+
+        private static func label(_ text: String?, style: UIFont.TextStyle) -> UILabel {
+            let label = UILabel()
+            label.text = text
+            label.font = .preferredFont(forTextStyle: style)
+            label.adjustsFontForContentSizeCategory = true
+            label.numberOfLines = 0
+            label.textAlignment = .center
+            return label
         }
 
         override func paste(itemProviders: [NSItemProvider]) {
@@ -138,14 +246,19 @@ struct SystemClipboard: Clipboard {
             done(nil, dismiss: false)
         }
 
-        private func done(_ contents: (text: String?, url: URL?)?, dismiss: Bool = true) {
-            let finish = finish
-            self.finish = { _ in }
-            if dismiss { self.dismiss(animated: true) }
-            finish(contents)
+        /// Answers once; later calls do nothing. The answer waits for the sheet to be gone, so
+        /// that the page can open another one right away.
+        func done(_ contents: (text: String?, url: URL?)?, dismiss: Bool = true) {
+            guard let finish else { return }
+            self.finish = nil
+            if dismiss, presentingViewController != nil {
+                self.dismiss(animated: true) { finish(contents) }
+            } else {
+                finish(contents)
+            }
         }
 
-        private static func contents(of providers: [NSItemProvider]) async -> (text: String?, url: URL?) {
+        static func contents(of providers: [NSItemProvider]) async -> (text: String?, url: URL?) {
             var text: String?
             var url: URL?
             for provider in providers {
@@ -159,8 +272,49 @@ struct SystemClipboard: Clipboard {
                         _ = provider.loadObject(ofClass: NSString.self) { value, _ in continuation.resume(returning: value as? String) }
                     }
                 }
+                if text == nil {
+                    text = await richText(of: provider)
+                }
             }
             return (text ?? url?.absoluteString, url)
+        }
+
+        /// The words of formatted text, or of an item that only says it is text.
+        private static func richText(of provider: NSItemProvider) async -> String? {
+            for (type, document) in richTypes where provider.hasItemConformingToTypeIdentifier(type.identifier) {
+                guard var data = await data(of: provider, type: type) else { continue }
+                if document == .html { data = Data(inert(html: String(decoding: data, as: UTF8.self)).utf8) }
+                var options: [NSAttributedString.DocumentReadingOptionKey: Any] = [.documentType: document]
+                if document == .html { options[.characterEncoding] = String.Encoding.utf8.rawValue }
+                guard let string = try? NSAttributedString(data: data, options: options, documentAttributes: nil).string
+                else { continue }
+                // Pictures leave a placeholder character behind, and HTML blocks a last line break.
+                let words = string.replacingOccurrences(of: "\u{FFFC}", with: "").trimmingCharacters(in: .whitespacesAndNewlines)
+                if !words.isEmpty { return words }
+            }
+            guard provider.registeredTypeIdentifiers.contains(UTType.text.identifier),
+                  let data = await data(of: provider, type: .text) else { return nil }
+            return String(data: data, encoding: .utf8)
+        }
+
+        /// The HTML importer fetches whatever the markup points at, and pasted markup can point
+        /// anywhere. Only the words are wanted, so no tag keeps its attributes, and styles and
+        /// scripts go with what is in them.
+        static func inert(html: String) -> String {
+            html
+                .replacingOccurrences(of: "<([a-zA-Z][a-zA-Z0-9]*)[^>]*>", with: "<$1>", options: .regularExpression)
+                // A space, so that taking a block out cannot join its neighbours into a new tag.
+                .replacingOccurrences(
+                    of: "(?is)<(style|script)>.*?(</\\1[^>]*>|\\z)", with: " ", options: .regularExpression
+                )
+        }
+
+        private static func data(of provider: NSItemProvider, type: UTType) async -> Data? {
+            await withCheckedContinuation { continuation in
+                _ = provider.loadDataRepresentation(forTypeIdentifier: type.identifier) { data, _ in
+                    continuation.resume(returning: data)
+                }
+            }
         }
     }
 #endif

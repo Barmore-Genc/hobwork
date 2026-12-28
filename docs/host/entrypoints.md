@@ -30,6 +30,7 @@ All Hobwork orchestration config lives in `hobwork.json` (JSONC: comments and tr
 - A string entrypoint must be an executable file in the built output. The VM/container filesystem does not apply a guest `chmod` to an existing file, so commit the executable bit (and preserve modes when copying) or create the file with an execute mode; otherwise use argv such as `["node", "server.js"]` or `["python3", "server.py"]`. Argv's first element is looked up on `PATH` unless it is a relative path in the build; `dist/...` args are rewritten to build-root paths when present.
 - `port` defaults to 8080; the host also sets `HOBWORK_PORT` (and `PORT` in app mode). `health` is an app-mode path; 2xx means ready; without it, any HTTP answer from `/` means ready.
 - `scripts` overrides automatic install/typecheck/lint/test/build commands; explicit scripts always win. Scripts run in a shell inside the build sandbox.
+- `devices` asks the `container` runtime for host device nodes, such as a GPU under `/dev/dri`; it is refused on `vm` and `wasm` hobs. See [runtime-container](runtime-container.md#host-devices-gpu-and-other-device-nodes).
 
 ## Auto-detection
 

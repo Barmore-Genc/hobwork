@@ -46,6 +46,44 @@ test('validates resources', () => {
   ])
 })
 
+test('validates host devices', () => {
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "/dev/dri/renderD128" }] }')).toEqual([])
+  expect(
+    validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "/dev/models-render", "container": "/dev/dri/renderD128" }] }'),
+  ).toEqual([])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [] }')).toEqual([])
+  expect(validateHobworkJson('{ "runtime": "vm", "devices": [] }')).toEqual([])
+  const needsContainer = (name: string) =>
+    `/devices: only container hobs can request host devices, and this hob uses the "${name}" runtime. Set "runtime": "container" or remove devices`
+  expect(validateHobworkJson('{ "devices": [{ "host": "/dev/dri/renderD128" }] }')).toEqual([needsContainer('vm')])
+  expect(validateHobworkJson('{ "runtime": "vm", "devices": [{ "host": "/dev/dri/renderD128" }] }')).toEqual([needsContainer('vm')])
+  expect(validateHobworkJson('{ "runtime": "wasm", "devices": [{ "host": "/dev/dri/renderD128" }] }')).toEqual([needsContainer('wasm')])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "/dev/sda" }] }')).toEqual([
+    '/devices/0: "/dev/sda" is a disk or block device, which a container hob cannot request',
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "/dev/kvm" }] }')).toEqual([
+    '/devices/0: "/dev/kvm" is a host kernel interface, which a container hob cannot request',
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "/dev/null", "container": "/dev/mem" }] }')).toEqual([
+    '/devices/0/container: "/dev/mem" is a host memory or kernel device, which a container hob cannot request',
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "resources": { "runtime": { "devices": [{ "host": "/dev/null" }] } } }')).toEqual([
+    '/resources/runtime: must NOT have additional properties ("devices")',
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "/dev/dri/by-path/pci-0000:12:00.0-render" }] }')).toEqual([
+    expect.stringContaining('/devices/0/host: must match pattern'),
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{ "host": "renderD128" }] }')).toEqual([
+    expect.stringContaining('/devices/0/host: must match pattern'),
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": [{}] }')).toEqual([
+    expect.stringContaining("/devices/0: must have required property 'host'"),
+  ])
+  expect(validateHobworkJson('{ "runtime": "container", "devices": ["/dev/dri/renderD128"] }')).toEqual([
+    expect.stringContaining('/devices/0: must be object'),
+  ])
+})
+
 test('the schema resource limits match the host limits', () => {
   const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../packages/sdk/hobwork.schema.json'), 'utf8'))
   expect(schema.definitions.vmResources.properties).toEqual({

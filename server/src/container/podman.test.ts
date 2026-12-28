@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { Podman, PodmanUnavailable, assertRootlessPodman, cpuShares, parsePodmanInfo, podCreateArgs, securityArgs, volumeArgs } from './podman.ts'
+import { Podman, PodmanUnavailable, assertRootlessPodman, cpuShares, deviceArgs, parsePodmanInfo, podCreateArgs, securityArgs, volumeArgs } from './podman.ts'
 import { fakePodmanRunner } from './test-podman.ts'
 import { imageArchives } from './images.ts'
 import { cpuWeight } from '../sandbox/cpu-quota.ts'
@@ -62,6 +62,21 @@ test('container arguments use no network, dropped caps, no-new-privileges and li
   expect(args).toContain('--cpu-shares=1287')
   expect(args).toContain('--tmpfs=/tmp:rw,size=64m')
   expect(volumeArgs('/host/app', '/app', true, { relabel: false })).toEqual(['--volume', '/host/app:/app:ro'])
+})
+
+test('device arguments pass host nodes by path and keep host groups for render nodes', () => {
+  expect(deviceArgs([])).toEqual([])
+  expect(deviceArgs([{ host: '/dev/dri/renderD128', container: '/dev/dri/renderD128' }])).toEqual([
+    '--device',
+    '/dev/dri/renderD128:/dev/dri/renderD128',
+    '--group-add=keep-groups',
+  ])
+  expect(
+    deviceArgs([
+      { host: '/dev/dri/renderD128', container: '/dev/dri/renderD128' },
+      { host: '/dev/kfd', container: '/dev/kfd' },
+    ]),
+  ).toEqual(['--device', '/dev/dri/renderD128:/dev/dri/renderD128', '--device', '/dev/kfd:/dev/kfd', '--group-add=keep-groups'])
 })
 
 test('OCI archive lookup maps Node x64 to the build script amd64 directory', () => {

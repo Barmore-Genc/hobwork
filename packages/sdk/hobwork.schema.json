@@ -22,6 +22,22 @@
         "cpus": { "type": "number", "minimum": 0.1, "maximum": 8 }
       }
     },
+    "devicePath": {
+      "description": "An absolute device node path under /dev, without spaces, backslashes, colons or \".\"/\"..\" segments.",
+      "type": "string",
+      "maxLength": 256,
+      "pattern": "^/dev/(?!(?:.*/)?(?:\\.|\\.\\.)(?:/|$))[^\\s\\\\:/]+(?:/[^\\s\\\\:/]+)*$"
+    },
+    "deviceEntry": {
+      "description": "A host device node for a container hob: \"host\" is the node's path under /dev (a udev symlink such as /dev/models-render resolves to the node it names), and \"container\" is an optional path to place it at inside the app container (default: the resolved host path, e.g. /dev/dri/renderD128).",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["host"],
+      "properties": {
+        "host": { "$ref": "#/definitions/devicePath" },
+        "container": { "$ref": "#/definitions/devicePath" }
+      }
+    },
     "cspHost": { "type": "string", "pattern": "^(https?|wss?)://(\\*\\.)?[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*(:\\d{1,5})?(/[^\\s;,'\"\\\\]*)?$" },
     "cspSources": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/definitions/cspHost" } },
     "cspSourcesWithSchemes": {
@@ -283,6 +299,13 @@
         "workspace": { "$ref": "#/definitions/vmResources" },
         "pipeline": { "$ref": "#/definitions/vmResources" }
       }
+    },
+    "devices": {
+      "description": "Host device nodes the hob's container may use, for example a GPU's DRM render node: [{ \"host\": \"/dev/dri/renderD128\" }] or [{ \"host\": \"/dev/models-render\", \"container\": \"/dev/dri/renderD128\" }] to put a stable udev symlink at the path the program opens. Only for the \"container\" runtime; a hob on \"vm\" or \"wasm\" cannot request them. Paths are absolute under /dev with no spaces, backslashes or colons; host memory, block, input, camera, sound, console and kernel devices are refused. A device missing on the host or not readable by the Hobwork user fails the start with an error naming it. Devices go to the app container of the deployed runtime and its branch previews, not to workspaces or builds, and hobs that name the same node share it.",
+      "type": "array",
+      "maxItems": 32,
+      "uniqueItems": true,
+      "items": { "$ref": "#/definitions/deviceEntry" }
     },
     "description": {
       "description": "One line about what the hob does, shown under its name in Hobwork's hob lists. Plain text, no Markdown: a sentence a person can read at a glance.",

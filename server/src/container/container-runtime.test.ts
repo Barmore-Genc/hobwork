@@ -94,6 +94,8 @@ test('starts an app in a rootless pod with a guard, CA trust, proxies and secret
   expect(app!.args).toContain('--pids-limit=256')
   expect(app!.args).toContain('--memory=384M')
   expect(app!.args).toContain('--cpu-shares=1287')
+  expect(app!.args).not.toContain('--device')
+  expect(app!.args).not.toContain('--group-add=keep-groups')
   expect(app!.args).toContain(`--volume`)
   expect(app!.args.some((arg) => arg.includes(':/app:ro'))).toBe(true)
   expect(app!.args.some((arg) => arg.includes(`${dataDir}:/data:rw`))).toBe(true)
@@ -125,6 +127,65 @@ test('starts an app in a rootless pod with a guard, CA trust, proxies and secret
   await handle.stop()
   expect(fake.calls.some((call) => call.args[0] === 'pod' && call.args[1] === 'rm')).toBe(true)
   await expect(handle.exited).resolves.toBeDefined()
+})
+
+test('passes the device nodes a hob lists to its app container, not to the guard', async () => {
+  const fake = fakePodmanRunner(IMAGES)
+  const backend = createContainerRuntimeBackend({ runner: fake.runner, tmpBase: tempDir() })
+  const config = parseProjectConfig(
+    JSON.stringify({
+      runtime: 'container',
+      mode: 'app',
+      entrypoint: ['node', 'server.js'],
+      devices: [{ host: '/dev/null' }, { host: '/dev/zero', container: '/dev/dri/renderD128' }],
+    }),
+  )
+  const handle = await backend.start(spec({ config }))
+  stops.push(() => backend.stopAll())
+
+  const app = fake.findRun((args) => args.includes('hobwork-runtime:latest'))!
+  expect(app.args).toEqual(expect.arrayContaining(['--device', '/dev/null:/dev/null']))
+  expect(app.args).toEqual(expect.arrayContaining(['--device', '/dev/zero:/dev/dri/renderD128']))
+  expect(app.args).toContain('--group-add=keep-groups')
+  expect(app.args).toContain('--cap-drop=ALL')
+  expect(app.args).toContain('--read-only')
+  expect(app.args).toContain('--security-opt=no-new-privileges')
+  expect(app.args).toContain('--pids-limit=256')
+
+  const guard = fake.findRun((args) => args.includes('/opt/hobwork/guard/main.ts'))!
+  expect(guard.args).not.toContain('--device')
+  expect(guard.args).not.toContain('--group-add=keep-groups')
+  await handle.stop()
+})
+
+test('a device missing on the host fails the start before a pod or budget is taken', async () => {
+  const fake = fakePodmanRunner(IMAGES)
+  const acquired: unknown[] = []
+  const backend = createContainerRuntimeBackend({
+    runner: fake.runner,
+    tmpBase: tempDir(),
+    scheduler: {
+      acquire: async (request) => {
+        acquired.push(request)
+        return { ...request, release: () => {} }
+      },
+    },
+  })
+  const config = parseProjectConfig(
+    JSON.stringify({
+      runtime: 'container',
+      mode: 'app',
+      entrypoint: ['node', 'server.js'],
+      devices: [{ host: '/dev/hobwork-no-such-device' }],
+    }),
+  )
+  await expect(backend.start(spec({ config }))).rejects.toBeInstanceOf(RuntimeUnavailable)
+  await expect(backend.start(spec({ config }))).rejects.toThrow(
+    /\/dev\/hobwork-no-such-device that this hob asks for in hobwork\.json does not exist on this host/,
+  )
+  expect(acquired).toEqual([])
+  expect(fake.calls.some((call) => call.args[0] === 'pod' && call.args[1] === 'create')).toBe(false)
+  expect(fake.calls.some((call) => call.args[0] === 'run')).toBe(false)
 })
 
 test('handler mode mounts the runner, writes a token file and runs the runner entrypoint', async () => {
@@ -257,7 +318,12 @@ test('runtime deploys a container app and auto-reverts a failed deploy', async (
     await createProject(host, 'filament')
     const files = {
       'package.json': fakePackageJson({ build: 'mkdir -p dist && echo ok > dist/server.js' }),
-      'hobwork.json': JSON.stringify({ runtime: 'container', mode: 'app', entrypoint: ['node', 'server.js'] }),
+      'hobwork.json': JSON.stringify({
+        runtime: 'container',
+        mode: 'app',
+        entrypoint: ['node', 'server.js'],
+        devices: [{ host: '/dev/null' }],
+      }),
     }
     const commit1 = await seedMain(host, 'filament', files)
     const project = host.db.prepare('SELECT id FROM projects WHERE name = ?').get('filament') as { id: number }
@@ -265,6 +331,8 @@ test('runtime deploys a container app and auto-reverts a failed deploy', async (
     await runtime.deploy({ project: 'filament', version: v1.number, commit: commit1, reason: 'merge' })
     expect(runtime.status('filament')).toMatchObject({ version: v1.number, running: true })
     expect(fake.calls.some((call) => call.args.includes('hobwork-runtime:latest'))).toBe(true)
+    const deployedApp = fake.findRun((args) => args.includes('hobwork-runtime:latest'))!
+    expect(deployedApp.args).toEqual(expect.arrayContaining(['--device', '/dev/null:/dev/null']))
 
     // A second version whose app container refuses to start is reverted.
     const commit2 = await seedMain(host, 'filament', { ...files, 'src/b.ts': 'export const b = 1\n' })

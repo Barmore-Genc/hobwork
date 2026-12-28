@@ -5,6 +5,7 @@ import { parseHobworkJson } from '../../../packages/sdk/src/hobwork-json.js'
 import { isTimeZone } from '../../../packages/sdk/src/time.ts'
 import { cpuShareProblem } from '../sandbox/cpu-quota.ts'
 import { wasmCpuProblem } from '../sandbox/budget.ts'
+import { devicePathProblem } from '../container/devices.ts'
 import { matchRoute, parseRoutes } from '../runtime/routes.ts'
 import { entrypointProblem } from '../runtime/config.ts'
 
@@ -39,7 +40,13 @@ export function validateHobworkJson(raw: string | undefined): string[] {
   }
   const validate = validator()
   if (validate(config)) {
-    return [...resourceProblems(config), ...timeZoneProblems(config), ...surfaceProblems(config), ...configProblems(config)]
+    return [
+      ...resourceProblems(config),
+      ...deviceProblems(config),
+      ...timeZoneProblems(config),
+      ...surfaceProblems(config),
+      ...configProblems(config),
+    ]
   }
   // An "if" error only repeats the error inside its "then".
   return (validate.errors ?? []).filter((e) => e.keyword !== 'if').map(describe)
@@ -82,6 +89,32 @@ function resourceProblems(config: unknown): string[] {
     const problem =
       runtime === 'wasm' && kind === 'runtime' ? wasmCpuProblem(cpus) : cpuShareProblem(cpus)
     return problem === undefined ? [] : [`/resources/${kind}/cpus: ${problem}`]
+  })
+}
+
+// Host devices belong to the container runtime, and a request for a node that
+// could expose host memory, disks, input or kernel interfaces is refused.
+function deviceProblems(config: unknown): string[] {
+  const { devices, runtime } = config as { devices?: unknown; runtime?: string }
+  if (devices === undefined) return []
+  if (!Array.isArray(devices)) return []
+  if (devices.length === 0) return []
+  if (runtime !== 'container') {
+    const name = runtime ?? 'vm'
+    return [
+      `/devices: only container hobs can request host devices, and this hob uses the "${name}" runtime. Set "runtime": "container" or remove devices`,
+    ]
+  }
+  return devices.flatMap((entry, i) => {
+    const raw = (typeof entry === 'object' && entry !== null ? entry : {}) as { host?: unknown; container?: unknown }
+    const problems: string[] = []
+    const hostProblem = devicePathProblem(raw.host)
+    if (hostProblem) problems.push(`/devices/${i}: ${hostProblem}`)
+    if (raw.container !== undefined) {
+      const containerProblem = devicePathProblem(raw.container)
+      if (containerProblem) problems.push(`/devices/${i}/container: ${containerProblem}`)
+    }
+    return problems
   })
 }
 

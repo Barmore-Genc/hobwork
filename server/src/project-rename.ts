@@ -7,6 +7,7 @@ import type { Delivery } from './delivery.ts'
 import { repoPath, type Host } from './host.ts'
 import { claimName, getProject, ProjectError, requireProject, validateProjectName, type Project } from './projects.ts'
 import { projectBuildsDir } from './runtime/builds.ts'
+import { forgetProjectLogs, projectLogsDir } from './runtime/log-files.ts'
 import { appendLog } from './runtime/logs.ts'
 import type { Runtime } from './runtime/runtime.ts'
 import type { StorageUsage } from './storage.ts'
@@ -28,6 +29,7 @@ export function projectPaths(host: Host, name: string): string[] {
     join(host.dataDir, 'projects', name),
     projectBuildsDir(host, name),
     join(host.dataDir, 'workspaces', name),
+    projectLogsDir(host, name),
   ]
 }
 
@@ -35,7 +37,11 @@ export function projectPaths(host: Host, name: string): string[] {
 export function assertNameFree(host: Host, name: string): void {
   validateProjectName(name)
   if (getProject(host, name)) throw new ProjectError(`There is already a hob called "${name}"`)
-  if (existsSync(repoPath(host, name)) || existsSync(join(host.dataDir, 'projects', name))) {
+  if (
+    existsSync(repoPath(host, name)) ||
+    existsSync(join(host.dataDir, 'projects', name)) ||
+    existsSync(projectLogsDir(host, name))
+  ) {
     throw new ProjectError(`Hobwork still has files of a hob called "${name}". Pick another name`)
   }
 }
@@ -109,6 +115,8 @@ async function renameNow(deps: ProjectRenameDeps, from: string, to: string, by: 
     }
     throw err
   } finally {
+    forgetProjectLogs(host, from)
+    forgetProjectLogs(host, to)
     runtime?.forget(from)
     const current = renamed ? to : from
     await runtime?.load(current).catch((err: unknown) => console.error(`Loading ${current} after a rename failed`, err))

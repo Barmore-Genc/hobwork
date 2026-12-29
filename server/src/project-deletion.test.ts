@@ -45,7 +45,7 @@ const FILES = {
   'handlers/desk.js': 'export default async () => undefined',
 }
 
-const TABLES = ['versions', 'invocations', 'logs', 'webhook_tokens', 'workspaces', 'pipeline_runs', 'secret_assignments']
+const TABLES = ['versions', 'invocations', 'webhook_tokens', 'workspaces', 'pipeline_runs', 'secret_assignments']
 
 let host: ReturnType<typeof createTestHost>
 let sandboxes: FakeRuntimeSandboxes
@@ -139,6 +139,7 @@ function deleteRequest(name: string, body: unknown, headers = writeHeaders(cooki
 test('deleting a project stops everything it runs and removes it, keeping its repo and DB in the trash', async () => {
   const id = projectId('filament')
   expect(Object.values(rowCounts(id)).every((n) => n > 0)).toBe(true)
+  expect(existsSync(join(host.dataDir, 'logs', 'filament', 'hobwork.log'))).toBe(true)
   expect(sandboxes.running.size).toBe(2)
   expect(runtime.crons('filament')).toHaveLength(1)
 
@@ -158,6 +159,7 @@ test('deleting a project stops everything it runs and removes it, keeping its re
     projectBuildsDir(host, 'filament'),
     join(host.dataDir, 'workspaces', 'filament'),
     join(host.dataDir, 'projects', 'filament'),
+    join(host.dataDir, 'logs', 'filament'),
   ]) {
     expect(existsSync(path), path).toBe(false)
   }

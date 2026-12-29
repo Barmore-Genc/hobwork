@@ -54,12 +54,34 @@ async function linkTree(from: string, to: string): Promise<void> {
   }
 }
 
+async function copyLogFiles(from: string, to: string): Promise<void> {
+  let entries
+  try {
+    entries = await readdir(from, { withFileTypes: true })
+  } catch (err) {
+    if (errno(err) === 'ENOENT') return
+    throw err
+  }
+  await mkdir(to, { recursive: true })
+  for (const entry of entries) {
+    if (!entry.isFile()) continue
+    try {
+      await copyFile(join(from, entry.name), join(to, entry.name))
+    } catch (err) {
+      // Rotated away while the backup ran.
+      if (errno(err) === 'ENOENT') continue
+      throw err
+    }
+  }
+}
+
 // Writes what a restore needs into `staging`, laid out like a data dir:
 // hobwork.db, projects/<name>/db.sqlite and files/, repos/<name>.git,
-// secret.key and the SSH host key. Builds and workspaces are left out, since the host rebuilds
-// and re-clones them. Safe while the host runs: DBs are copied with
-// VACUUM INTO, and repos are cloned over git's pack protocol, which sends a
-// consistent set of refs and objects while pushes and merges go on.
+// logs/<name>/, secret.key and the SSH host key. Builds and workspaces are
+// left out, since the host rebuilds and re-clones them. Safe while the host
+// runs: DBs are copied with VACUUM INTO, repos are cloned over git's pack
+// protocol, which sends a consistent set of refs and objects while pushes and
+// merges go on, and log files are copied, since they are appended to in place.
 export async function stageBackup(dataDir: string, staging: string): Promise<StageResult> {
   rmSync(staging, { recursive: true, force: true })
   mkdirSync(staging, { recursive: true, mode: 0o700 })
@@ -95,6 +117,7 @@ export async function stageBackup(dataDir: string, staging: string): Promise<Sta
         if (existsSync(repo)) await cloneRepo(repo, join(staging, 'repos', `${project}.git`))
         if (existsSync(db)) await copyDb(db, join(staging, 'projects', project, 'db.sqlite'))
         await linkTree(join(dataDir, 'projects', project, FILES_DIR), join(staging, 'projects', project, FILES_DIR))
+        await copyLogFiles(join(dataDir, 'logs', project), join(staging, 'logs', project))
       } catch (err) {
         // Deleted while the backup ran.
         if (!existsSync(repo) && !existsSync(db)) continue

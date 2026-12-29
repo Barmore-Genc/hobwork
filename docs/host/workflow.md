@@ -39,7 +39,7 @@ category: workflow
 ## Logs, invocations and debugging
 
 - Debug from logs and invocation records: `hobwork logs [-f] [-n N] [-b <branch>]`, `hobwork invocations [-n N] [-b <branch>]`, MCP `list_invocations`, `get_logs`, `tail_logs`, `pipeline_status`. `-b`/`branch='*'` covers all branches; filter `get_logs`/`tail_logs` with `invocation_id` on any branch.
-- Each invocation records kind (route/webhook/cron/trigger), name, manual flag, start/duration/status/error/stack; handler `console.*` and `ctx.log` lines attach to the invocation. Runtime stdout/stderr and lifecycle events (start, stop, crash, deploy, auto-revert, egress-blocked, secret, ai-limit, pipeline, migration) are stored in the log store; line length/rate limits apply.
+- Each invocation records kind (route/webhook/cron/trigger), name, manual flag, start/duration/status/error/stack; handler `console.*` and `ctx.log` lines attach to the invocation. Runtime stdout/stderr and lifecycle events (start, stop, crash, deploy, auto-revert, egress-blocked, secret, ai-limit, pipeline, migration) are stored in the hob's log files; line length/rate limits apply.
 - App-mode HTTP requests are tracked for readiness/idle/draining but are not recorded as per-request invocation rows; their app/container logs appear as runtime logs. Errors are returned to clients and logged; startup failures show in deploy/pipeline/auto-revert records.
 - Blocked egress returns 403 and writes an `egress-blocked` log line; secret refusal returns 403 `hobwork_secret_not_allowed` and writes a rate-limited `secret` warn line.
 

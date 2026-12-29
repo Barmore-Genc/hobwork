@@ -3,7 +3,7 @@ import { publishChange } from '../changes.ts'
 import type { Host } from '../host.ts'
 import { DEFAULT_BRANCH, requireProject } from '../projects.ts'
 import { listFilesAtRef, readFileAtRef } from '../repo.ts'
-import { appendLog } from '../runtime/logs.ts'
+import { appendLog, runtimeMessages } from '../runtime/logs.ts'
 
 // Services that change or stop Home Assistant itself, or run commands on its
 // machine. No hob may call them, even when its list names them.
@@ -187,11 +187,8 @@ export async function deployedServiceDomains(host: Host, project: string): Promi
     for (const service of found.services) domains.add(service.split('.')[0]!)
     dynamic ||= found.dynamic
   }
-  const { id } = requireProject(host, project)
-  for (const row of host.db
-    .prepare(`SELECT DISTINCT message FROM logs WHERE project_id = ? AND source = 'runtime' AND event IS NULL AND message LIKE 'Home Assistant: %'`)
-    .all(id)) {
-    const match = /^Home Assistant: ([a-z0-9_]+)\.[a-z0-9_]+(?: |$)/.exec(String(row.message))
+  for (const message of runtimeMessages(host, project, 'Home Assistant: ')) {
+    const match = /^Home Assistant: ([a-z0-9_]+)\.[a-z0-9_]+(?: |$)/.exec(message)
     if (match) domains.add(match[1]!)
   }
   return { domains: [...domains].filter((domain) => !isBlockedService(domain)).sort(), dynamic }
@@ -214,11 +211,8 @@ export async function deployedEventTypes(host: Host, project: string): Promise<{
     for (const type of found.events) events.add(type)
     dynamic ||= found.dynamic
   }
-  const { id } = requireProject(host, project)
-  for (const row of host.db
-    .prepare(`SELECT DISTINCT message FROM logs WHERE project_id = ? AND source = 'runtime' AND event IS NULL AND message LIKE 'Home Assistant: fire event %'`)
-    .all(id)) {
-    const match = /^Home Assistant: fire event ([A-Za-z0-9_.-]{1,100})(?: |$)/.exec(String(row.message))
+  for (const message of runtimeMessages(host, project, 'Home Assistant: fire event ')) {
+    const match = /^Home Assistant: fire event ([A-Za-z0-9_.-]{1,100})(?: |$)/.exec(message)
     if (match) events.add(match[1]!)
   }
   return { events: [...events].filter((type) => !isBlockedEvent(type)).sort(), dynamic }

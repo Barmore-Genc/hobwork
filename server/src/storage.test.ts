@@ -1,4 +1,4 @@
-import { mkdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { repoPath, workspaceDir } from './host.ts'
@@ -48,6 +48,7 @@ test('measures each part of a project', async () => {
   appendLog(host, { project: 'filament', source: 'handler', level: 'info', message: 'héllo' })
   const invocation = startInvocation(host, { project: 'filament', version: 1, kind: 'cron', name: 'tick', manual: false })
   finishInvocation(host, invocation, { status: 'error', durationMs: 1, error: 'boom', stack: 'at x' })
+  const logs = statSync(join(host.dataDir, 'logs', 'filament', 'hobwork.log')).size + 4 + 4
 
   const use = await measureStorage(host, project, new Date('2026-09-29T10:00:00Z'))
   expect(use).toMatchObject({
@@ -56,11 +57,11 @@ test('measures each part of a project', async () => {
     branchDatabases: 2148,
     workspaces: 320,
     builds: 550,
-    logs: 6 + 4 + 4,
+    logs,
     measuredAt: '2026-09-29T10:00:00.000Z',
   })
   expect(use.repo).toBeGreaterThan(0)
-  expect(use.total).toBe(5096 + 730 + 2148 + 320 + 550 + 14 + use.repo)
+  expect(use.total).toBe(5096 + 730 + 2148 + 320 + 550 + logs + use.repo)
 })
 
 test('counts other projects and symlinked files as nothing', async () => {

@@ -51,6 +51,7 @@ import { checkIsolation } from './sandbox/isolation.ts'
 import { memoryMergeNotice } from './sandbox/memory-merge.ts'
 import { createOomKiller, hostAvailableMb, loadOomHeadroom } from './sandbox/oom.ts'
 import { createSecretStore, loadSecretKey } from './secrets.ts'
+import { exportLegacyLogs } from './runtime/logs.ts'
 import { createSshGateway, loadHostKey } from './ssh/gateway.ts'
 import { createStorageUsage } from './storage.ts'
 import { createWorkspaceApi } from './workspace-api.ts'
@@ -59,6 +60,7 @@ import { createWorkspaceManager, type InteractiveWorkspaceVm, type WorkspaceMana
 const config = loadConfig()
 configureGuestCpu(config.guestCpus)
 const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir }
+exportLegacyLogs(host)
 
 // Keeps hooks current in repos created by an older host version.
 for (const project of listProjects(host)) installHooks(repoPath(host, project.name))

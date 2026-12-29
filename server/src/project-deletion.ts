@@ -10,6 +10,7 @@ import { assertNameFree } from './project-rename.ts'
 import { hobTags, isStarred } from './project-list.ts'
 import { claimName, DEFAULT_BRANCH, getProject, ProjectError, requireProject, type Project } from './projects.ts'
 import { projectBuildsDir } from './runtime/builds.ts'
+import { deleteProjectLogs } from './runtime/log-files.ts'
 import { appendLog } from './runtime/logs.ts'
 import type { Runtime } from './runtime/runtime.ts'
 import type { StorageUsage } from './storage.ts'
@@ -169,6 +170,7 @@ async function deleteNow(
     await removeBuildImages(host, name, runtime)
     rmSync(projectBuildsDir(host, name), { recursive: true, force: true })
     rmSync(join(host.dataDir, 'workspaces', name), { recursive: true, force: true })
+    deleteProjectLogs(host, name)
     host.db.prepare('DELETE FROM projects WHERE id = ?').run(project.id)
     deps.storage?.forget(project.id)
     publishChange(host.db, ...projectListChanges(name), { kind: 'trash' })

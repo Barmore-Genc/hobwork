@@ -18,13 +18,22 @@ import type { Host } from '../host.ts'
 import type { LifecycleEvent, LogLevel, LogSource } from './logs.ts'
 
 // Each hob has its own directory of plaintext log files, one JSON object per
-// line. The current file is hobwork.log and the one before it hobwork.log.1,
-// up to MAX_LOG_FILES files in all, so a hob's logs never take more than
-// MAX_LOG_FILES * MAX_LOG_FILE_BYTES.
-export const MAX_LOG_FILE_BYTES = 8 * 1024 * 1024
-export const MAX_LOG_FILES = 8
-
+// line. A stream keeps its current file and the one before it (hobwork.log and
+// hobwork.log.1, problems.log and problems.log.1). The two streams share one
+// 4 MiB budget per hob, so the problems stream cannot push the logs past it.
 export type LogStream = 'logs' | 'problems'
+
+type StreamLimits = { fileBytes: number; files: number }
+
+// 2 x 1.75 MiB and 2 x 256 KiB: 4 MiB in all.
+const STREAM_LIMITS: Record<LogStream, StreamLimits> = {
+  logs: { fileBytes: 1792 * 1024, files: 2 },
+  problems: { fileBytes: 256 * 1024, files: 2 },
+}
+
+export function logStreamLimits(stream: LogStream): StreamLimits {
+  return STREAM_LIMITS[stream]
+}
 
 const STREAM_FILE: Record<LogStream, string> = { logs: 'hobwork.log', problems: 'problems.log' }
 const READ_CHUNK_BYTES = 64 * 1024
@@ -134,6 +143,7 @@ function serialize(line: StoredLogLine): string {
 
 function streamFileNames(dir: string, stream: LogStream): string[] {
   const base = STREAM_FILE[stream]
+  const { files } = STREAM_LIMITS[stream]
   let names: string[]
   try {
     names = readdirSync(dir)
@@ -152,7 +162,7 @@ function streamFileNames(dir: string, stream: LogStream): string[] {
     const suffix = name.slice(base.length + 1)
     if (!/^\d+$/.test(suffix)) continue
     const n = Number(suffix)
-    if (n >= 1 && n <= MAX_LOG_FILES - 1) rotated.push({ n, name })
+    if (n >= 1 && n <= files - 1) rotated.push({ n, name })
   }
   rotated.sort((a, b) => b.n - a.n)
   return [...rotated.map((entry) => entry.name), ...(current ? [base] : [])]
@@ -212,11 +222,12 @@ function projectState(host: Host, project: string): ProjectState {
 
 function rotateFiles(dir: string, stream: LogStream, state: ProjectState): void {
   const base = STREAM_FILE[stream]
+  const { files } = STREAM_LIMITS[stream]
   const rotated = state.rotated[stream]
-  const oldest = `${base}.${MAX_LOG_FILES - 1}`
+  const oldest = `${base}.${files - 1}`
   rmSync(join(dir, oldest), { force: true })
   rotated.delete(oldest)
-  for (let n = MAX_LOG_FILES - 2; n >= 1; n--) {
+  for (let n = files - 2; n >= 1; n--) {
     const from = `${base}.${n}`
     if (existsSync(join(dir, from))) renameSync(join(dir, from), join(dir, `${base}.${n + 1}`))
     const info = rotated.get(from)
@@ -262,10 +273,11 @@ function writeLines(dir: string, stream: LogStream, state: ProjectState, lines: 
     pending = ''
     pendingBytes = 0
   }
+  const { fileBytes } = STREAM_LIMITS[stream]
   for (const line of lines) {
     const text = `${serialize(line)}\n`
     const bytes = Buffer.byteLength(text)
-    if (streamState.size + pendingBytes > 0 && streamState.size + pendingBytes + bytes > MAX_LOG_FILE_BYTES) {
+    if (streamState.size + pendingBytes > 0 && streamState.size + pendingBytes + bytes > fileBytes) {
       flush()
       rotateFiles(dir, stream, state)
     }

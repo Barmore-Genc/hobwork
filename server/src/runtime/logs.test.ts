@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { createProject, requireProject } from '../projects.ts'
 import { createTestHost } from '../test-host.ts'
-import { forgetProjectLogs, MAX_LOG_FILES, MAX_LOG_FILE_BYTES } from './log-files.ts'
+import { forgetProjectLogs, logStreamLimits } from './log-files.ts'
 import {
   appendLog,
   appendLogs,
@@ -134,17 +134,20 @@ test('writes log lines as plaintext JSON lines in the hob log directory', () => 
   expect(Number(host.db.prepare('SELECT count(*) AS n FROM logs').get()!.n)).toBe(0)
 })
 
-test('rotates the log file by size and reads across the files', () => {
-  const big = 'x'.repeat(7_900)
+test('rotates the log file by size and reads across the two files', () => {
+  const { fileBytes, files } = logStreamLimits('logs')
+  expect(files).toBe(2)
+  const big = 'x'.repeat(4_000)
+  const count = Math.floor(fileBytes / 4_100) + 40
   appendLogs(
     host,
-    Array.from({ length: 1_100 }, (_, i) => ({ project: 'filament', source: 'handler' as const, level: 'info' as const, message: `${i} ${big}` })),
+    Array.from({ length: count }, (_, i) => ({ project: 'filament', source: 'handler' as const, level: 'info' as const, message: `${i} ${big}` })),
   )
   const dir = join(host.dataDir, 'logs', 'filament')
   expect(readdirSync(dir).sort()).toEqual(['hobwork.log', 'hobwork.log.1'])
-  expect(lastLogId(host, 'filament')).toBe(1_100)
-  expect(queryLogs(host, { project: 'filament', limit: 1 }).map((l) => l.message.split(' ')[0])).toEqual(['1099'])
-  expect(queryLogs(host, { project: 'filament', limit: 3 }).map((l) => Number(l.message.split(' ')[0]))).toEqual([1097, 1098, 1099])
+  expect(lastLogId(host, 'filament')).toBe(count)
+  expect(queryLogs(host, { project: 'filament', limit: 1 }).map((l) => l.message.split(' ')[0])).toEqual([String(count - 1)])
+  expect(queryLogs(host, { project: 'filament', limit: 3 }).map((l) => Number(l.message.split(' ')[0]))).toEqual([count - 3, count - 2, count - 1])
   const first = JSON.parse(readFileSync(join(dir, 'hobwork.log'), 'utf8').split('\n')[0]!) as { id: number; message: string }
   const firstIndex = Number(first.message.split(' ')[0])
   expect(firstIndex).toBeGreaterThan(0)
@@ -154,20 +157,44 @@ test('rotates the log file by size and reads across the files', () => {
   expect(next[0]!.id).toBe(first.id)
 })
 
-test('keeps at most the newest rotated files and drops the oldest', () => {
+test('keeps two files of the main log and drops the older one on rotation', () => {
   const dir = join(host.dataDir, 'logs', 'filament')
+  const { fileBytes } = logStreamLimits('logs')
   mkdirSync(dir, { recursive: true })
   const line = (id: number, message: string, time: string) => `${JSON.stringify({ id, time, level: 'info', source: 'handler', message })}\n`
-  for (let n = 1; n <= MAX_LOG_FILES - 1; n++) writeFileSync(join(dir, `hobwork.log.${n}`), line(100 + n, `rotated ${n}`, '2026-01-01T00:00:00.000Z'))
-  writeFileSync(join(dir, 'hobwork.log'), line(200, 'y'.repeat(MAX_LOG_FILE_BYTES - 100), '2026-01-02T00:00:00.000Z'))
+  writeFileSync(join(dir, 'hobwork.log.1'), line(100, 'oldest', '2026-01-01T00:00:00.000Z'))
+  writeFileSync(join(dir, 'hobwork.log'), line(200, 'y'.repeat(fileBytes - 100), '2026-01-02T00:00:00.000Z'))
   appendLog(host, { project: 'filament', source: 'handler', level: 'info', message: 'after rotation' })
-  expect(readdirSync(dir).sort()).toEqual(['hobwork.log', ...Array.from({ length: MAX_LOG_FILES - 1 }, (_, i) => `hobwork.log.${i + 1}`)].sort())
+  expect(readdirSync(dir).sort()).toEqual(['hobwork.log', 'hobwork.log.1'])
   const firstMessage = (name: string) => (JSON.parse(readFileSync(join(dir, name), 'utf8').split('\n')[0]!) as { message: string }).message
   expect(firstMessage('hobwork.log')).toBe('after rotation')
   expect(firstMessage('hobwork.log.1')).toMatch(/^y+$/)
-  expect(firstMessage('hobwork.log.2')).toBe('rotated 1')
-  expect(firstMessage(`hobwork.log.${MAX_LOG_FILES - 1}`)).toBe(`rotated ${MAX_LOG_FILES - 2}`)
+  expect(readFileSync(join(dir, 'hobwork.log.1'), 'utf8')).not.toContain('oldest')
   expect(queryLogs(host, { project: 'filament', limit: 1 }).map((l) => l.message)).toEqual(['after rotation'])
+})
+
+test('keeps a hob within 4 MiB of log files, main log and problems together', () => {
+  const main = logStreamLimits('logs')
+  const problems = logStreamLimits('problems')
+  expect(main.files * main.fileBytes + problems.files * problems.fileBytes).toBe(4 * 1024 * 1024)
+  const { fileBytes } = main
+  const big = 'y'.repeat(fileBytes - 300)
+  for (let round = 0; round < 4; round++) {
+    appendLogs(
+      host,
+      Array.from({ length: Math.ceil((fileBytes * 1.2) / (fileBytes - 300)) + 1 }, (_, i) => ({
+        project: 'filament',
+        source: 'handler' as const,
+        level: 'info' as const,
+        message: `${round}:${i} ${big}`,
+      })),
+    )
+    appendLog(host, { project: 'filament', source: 'runtime', level: 'error', event: 'crash', message: `${round}: boom` })
+  }
+  const dir = join(host.dataDir, 'logs', 'filament')
+  const total = readdirSync(dir).reduce((sum, name) => sum + readFileSync(join(dir, name)).length, 0)
+  expect(total).toBeLessThanOrEqual(4 * 1024 * 1024)
+  expect(readdirSync(dir).every((name) => /^(?:hobwork|problems)\.log(?:\.1)?$/.test(name))).toBe(true)
 })
 
 test('keeps warn and error lifecycle events in a problems stream of their own', () => {

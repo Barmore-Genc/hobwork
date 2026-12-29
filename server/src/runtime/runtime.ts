@@ -20,6 +20,7 @@ import {
 } from '../../../packages/sdk/src/runner/protocol.ts'
 import type { Migration } from '../../../packages/sdk/src/db/migrations.ts'
 import { onChange, publishChange } from '../changes.ts'
+import { reclaimFreePages } from '../db.ts'
 import { getBranchBrowserApproval } from '../browser/approvals.ts'
 import { browserResponse, type BrowserAccess } from '../browser/internal.ts'
 import type { BrowserService } from '../browser/service.ts'
@@ -264,6 +265,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     pruning = true
     try {
       await pruneInvocations(host)
+      await reclaimFreePages(host.db)
     } catch (err) {
       console.error('Pruning old invocations failed', err)
     } finally {

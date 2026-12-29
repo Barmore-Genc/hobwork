@@ -1,11 +1,12 @@
 import { spawn } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { createDbPool, type DbPool } from './data/db-pool.ts'
+import { openDb, openHostDb, reclaimFreePages } from './db.ts'
 
 let dir: string
 let path: string
@@ -61,5 +62,64 @@ test('a DB worker that opens while another connection holds the lock waits for i
   expect((await query).response).toMatchObject({ ok: true, results: [{ rows: [{ n: 1 }] }] })
   const db = new DatabaseSync(path)
   expect(db.prepare('PRAGMA journal_mode').get()).toEqual({ journal_mode: 'wal' })
+  db.close()
+})
+
+function fillAndDelete(db: DatabaseSync, table: string, rows: number): void {
+  db.exec(`CREATE TABLE ${table} (id INTEGER PRIMARY KEY, pad TEXT) STRICT`)
+  const insert = db.prepare(`INSERT INTO ${table} (pad) VALUES (?)`)
+  db.exec('BEGIN')
+  for (let i = 0; i < rows; i++) insert.run('x'.repeat(1000))
+  db.exec('COMMIT')
+  db.exec(`DELETE FROM ${table}`)
+}
+
+test('a host DB turns on incremental auto-vacuum', () => {
+  const db = openHostDb(join(dir, 'host.sqlite'))
+  expect(db.prepare('PRAGMA auto_vacuum').get()).toEqual({ auto_vacuum: 2 })
+  db.close()
+})
+
+test('the first open of a host DB compacts the free space it already has', () => {
+  const hostPath = join(dir, 'host.sqlite')
+  const old = new DatabaseSync(hostPath)
+  old.exec('PRAGMA journal_mode = WAL')
+  fillAndDelete(old, 'old', 3_000)
+  old.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  old.close()
+  const sizeBefore = statSync(hostPath).size
+  const db = openHostDb(hostPath)
+  expect(db.prepare('PRAGMA auto_vacuum').get()).toEqual({ auto_vacuum: 2 })
+  expect(db.prepare('PRAGMA freelist_count').get()).toEqual({ freelist_count: 0 })
+  db.exec('PRAGMA wal_checkpoint(TRUNCATE)')
+  expect(statSync(hostPath).size).toBeLessThan(sizeBefore / 2)
+  db.close()
+})
+
+test('reclaimFreePages returns the space of deleted rows to the file system', async () => {
+  const db = openHostDb(join(dir, 'host.sqlite'))
+  db.exec('CREATE TABLE rows_ (id INTEGER PRIMARY KEY, pad TEXT) STRICT')
+  const insert = db.prepare('INSERT INTO rows_ (pad) VALUES (?)')
+  db.exec('BEGIN')
+  for (let i = 0; i < 3_000; i++) insert.run('x'.repeat(1000))
+  db.exec('COMMIT')
+  db.exec('DELETE FROM rows_ WHERE id > 10')
+  const pagesBefore = Number(db.prepare('PRAGMA page_count').get()!.page_count)
+  const freeBefore = Number(db.prepare('PRAGMA freelist_count').get()!.freelist_count)
+  expect(freeBefore).toBeGreaterThan(500)
+  await reclaimFreePages(db)
+  expect(db.prepare('PRAGMA freelist_count').get()).toEqual({ freelist_count: 0 })
+  const pagesAfter = Number(db.prepare('PRAGMA page_count').get()!.page_count)
+  expect(pagesAfter).toBeLessThanOrEqual(pagesBefore - freeBefore + 10)
+  db.close()
+})
+
+test('reclaimFreePages gives up on a DB that cannot shrink incrementally', async () => {
+  const db = openDb(join(dir, 'plain.sqlite'))
+  fillAndDelete(db, 'rows_', 1_000)
+  const free = Number(db.prepare('PRAGMA freelist_count').get()!.freelist_count)
+  expect(free).toBeGreaterThan(0)
+  await reclaimFreePages(db)
+  expect(db.prepare('PRAGMA freelist_count').get()).toEqual({ freelist_count: free })
   db.close()
 })

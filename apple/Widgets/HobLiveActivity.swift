@@ -235,7 +235,7 @@ struct HobActivityButton: View {
 
     @ViewBuilder private func control(_ button: HobworkActivityAttributes.ContentState.Action, second: Bool) -> some View {
         if button.opensApp == true {
-            Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open)) {
+            Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open, second: second)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
         } else {

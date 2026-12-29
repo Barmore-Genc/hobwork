@@ -43,18 +43,23 @@ struct LiveActivityOpenButtonIntent: LiveActivityIntent {
     @Parameter(title: "Page")
     var path: String?
 
+    /// The button beside the first one.
+    @Parameter(title: "Second button", default: false)
+    var second: Bool
+
     init() {}
 
-    init(id: String, hob: String, path: String?) {
+    init(id: String, hob: String, path: String?, second: Bool = false) {
         self.id = id
         self.hob = hob
         self.path = path
+        self.second = second
     }
 
     @MainActor
     func perform() async throws -> some IntentResult {
         if let link = HobLink(hob: hob, path: path) { HobPageOpener.open(link) }
-        await LiveActivityEvents.action(id: id)
+        await LiveActivityEvents.action(id: id, second: second)
         return .result()
     }
 }

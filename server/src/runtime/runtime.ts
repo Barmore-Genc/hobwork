@@ -58,7 +58,7 @@ import {
   appendLogs,
   failInterruptedInvocations,
   finishInvocation,
-  pruneLogs,
+  pruneInvocations,
   startInvocation,
   type InvocationKind,
   type LifecycleEvent,
@@ -258,6 +258,18 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     if (change.kind === 'people') scheduler.refreshPeople()
   })
   let pruneTimer: NodeJS.Timeout | undefined
+  let pruning = false
+  async function prune(): Promise<void> {
+    if (pruning) return
+    pruning = true
+    try {
+      await pruneInvocations(host)
+    } catch (err) {
+      console.error('Pruning old invocations failed', err)
+    } finally {
+      pruning = false
+    }
+  }
 
   // Main's state is keyed by the project name, previews by project and branch.
   function state(project: string, branch?: string): ProjectState {
@@ -1347,8 +1359,8 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     },
     async start(): Promise<void> {
       failInterruptedInvocations(host)
-      pruneLogs(host)
-      pruneTimer = setInterval(() => pruneLogs(host), PRUNE_INTERVAL_MS)
+      await prune()
+      pruneTimer = setInterval(() => void prune(), PRUNE_INTERVAL_MS)
       pruneTimer.unref()
       for (const { name } of listProjects(host)) {
         await load(name).catch((err: unknown) => console.error(`Loading the entry points of ${name} failed`, err))

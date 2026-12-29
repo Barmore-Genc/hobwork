@@ -1,7 +1,14 @@
 import type { Host } from '../host.ts'
 import { HttpError, json } from '../http.ts'
 import { getProject } from '../projects.ts'
-import { branchFilter, listInvocations, type InvocationRecord, type LifecycleEvent, type LogLevel } from '../runtime/logs.ts'
+import {
+  branchFilter,
+  listInvocations,
+  queryProblemEvents,
+  type InvocationRecord,
+  type LifecycleEvent,
+  type LogLevel,
+} from '../runtime/logs.ts'
 import type { ApiRoute } from './router.ts'
 import {
   INVOCATION_KINDS,
@@ -37,41 +44,16 @@ type ProblemFilter = { project?: string; branch?: string | null; since?: string;
 // Lifecycle events at warn or error: blocked requests, rollbacks, crashes,
 // DB warnings, refused triggers, failed deploys.
 function problemEvents(host: Host, filter: ProblemFilter): ProblemEvent[] {
-  const where = ["l.event IS NOT NULL", "l.level IN ('warn', 'error')"]
-  const params: (string | number | null)[] = []
-  if (filter.project) {
-    where.push('p.name = ?')
-    params.push(filter.project)
-  }
-  if (filter.branch !== undefined) {
-    where.push('l.branch IS ?')
-    params.push(filter.branch)
-  }
-  if (filter.since) {
-    where.push('l.time >= ?')
-    params.push(filter.since)
-  }
-  if (filter.before) {
-    where.push('l.time < ?')
-    params.push(filter.before)
-  }
-  return host.db
-    .prepare(
-      `SELECT l.id, p.name AS project, l.branch, l.invocation_id, l.level, l.event, l.message, l.time
-       FROM logs l JOIN projects p ON p.id = l.project_id
-       WHERE ${where.join(' AND ')} ORDER BY l.time DESC, l.id DESC LIMIT ?`,
-    )
-    .all(...params, filter.limit)
-    .map((row) => ({
-      id: Number(row.id),
-      project: String(row.project),
-      branch: row.branch === null ? null : String(row.branch),
-      invocationId: row.invocation_id === null ? null : Number(row.invocation_id),
-      level: String(row.level) as LogLevel,
-      event: String(row.event) as LifecycleEvent,
-      message: String(row.message),
-      time: String(row.time),
-    }))
+  return queryProblemEvents(host, filter).map((line) => ({
+    id: line.id,
+    project: line.project,
+    branch: line.branch,
+    invocationId: line.invocationId,
+    level: line.level,
+    event: line.event,
+    message: line.message,
+    time: line.time,
+  }))
 }
 
 function failedRuns(host: Host, filter: ProblemFilter): InvocationRecord[] {

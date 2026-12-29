@@ -53,6 +53,9 @@ test('stages the host DB, project DBs, repos and keys, and leaves out what the h
   writeFileSync(join(dataDir, 'projects', 'filament', 'files', 'photos', 'cat.jpg'), 'meow')
   mkdirSync(join(dataDir, 'projects', 'filament', 'files.tmp'), { recursive: true })
   writeFileSync(join(dataDir, 'projects', 'filament', 'files.tmp', 'upload'), 'half')
+  mkdirSync(join(dataDir, 'logs', 'filament'), { recursive: true })
+  const logLine = `${JSON.stringify({ id: 1, time: '2026-12-28T10:00:00.000Z', level: 'info', source: 'handler', message: 'weighed 812 g' })}\n`
+  writeFileSync(join(dataDir, 'logs', 'filament', 'hobwork.log'), logLine)
 
   const result = await stageBackup(dataDir, staging)
   expect(result).toEqual({ projects: ['alarms', 'filament'], secretKey: true })
@@ -69,6 +72,10 @@ test('stages the host DB, project DBs, repos and keys, and leaves out what the h
   expect(readFileSync(stagedFile, 'utf8')).toBe('meow')
   expect(statSync(stagedFile).ino).toBe(statSync(join(dataDir, 'projects', 'filament', 'files', 'photos', 'cat.jpg')).ino)
   expect(existsSync(join(staging, 'projects', 'filament', 'files.tmp'))).toBe(false)
+  // Log files are appended to in place, so the staged ones are copies.
+  const stagedLog = join(staging, 'logs', 'filament', 'hobwork.log')
+  expect(readFileSync(stagedLog, 'utf8')).toBe(logLine)
+  expect(statSync(stagedLog).ino).not.toBe(statSync(join(dataDir, 'logs', 'filament', 'hobwork.log')).ino)
 
   const stagedRepo = join(staging, 'repos', 'filament.git')
   expect(await refs(stagedRepo)).toBe(await refs(repo))

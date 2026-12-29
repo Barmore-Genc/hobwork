@@ -3,6 +3,16 @@ import { publishChange } from '../changes.ts'
 import type { Host } from '../host.ts'
 import { truncateMiddle } from '../mcp/output.ts'
 import { DEFAULT_BRANCH, requireProject } from '../projects.ts'
+import {
+  appendLogLines,
+  lastLogLineId,
+  linesReverse,
+  logFileEntries,
+  logFileInfo,
+  writeStoredLines,
+  type LogLineInput,
+  type StoredLogLine,
+} from './log-files.ts'
 
 export type InvocationKind = 'route' | 'webhook' | 'cron' | 'trigger'
 export type InvocationStatus = 'running' | 'ok' | 'error'
@@ -70,7 +80,8 @@ export type NewLogEntry = {
 
 export const MAX_MESSAGE_CHARS = 8_000
 const RETENTION_DAYS = 30
-const MAX_LOG_ROWS_PER_PROJECT = 200_000
+const PRUNE_BATCH_ROWS = 2_000
+const LEGACY_EXPORT_BATCH = 10_000
 
 const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
 
@@ -231,35 +242,28 @@ export function listInvocations(host: Host, filter: InvocationFilter): Invocatio
 
 export function appendLogs(host: Host, entries: NewLogEntry[]): void {
   if (!entries.length) return
-  const insert = host.db.prepare(
-    `INSERT INTO logs (project_id, branch, invocation_id, source, level, event, message, time)
-     VALUES (?, ?, ?, ?, ?, ?, ?, coalesce(?, ${NOW}))`,
-  )
-  const ids = new Map<string, number>()
-  const projects = new Set<string>()
-  host.db.exec('BEGIN')
-  try {
-    for (const entry of entries) {
-      let id = ids.get(entry.project)
-      if (id === undefined) ids.set(entry.project, (id = projectId(host, entry.project)))
-      insert.run(
-        id,
-        entry.branch ?? null,
-        entry.invocationId ?? null,
-        entry.source,
-        entry.level,
-        entry.event ?? null,
-        truncateMiddle(entry.message, MAX_MESSAGE_CHARS),
-        entry.time ?? null,
-      )
-      projects.add(entry.project)
+  const now = new Date().toISOString()
+  const checked = new Set<string>()
+  const byProject = new Map<string, LogLineInput[]>()
+  for (const entry of entries) {
+    if (!checked.has(entry.project)) {
+      requireProject(host, entry.project)
+      checked.add(entry.project)
     }
-    host.db.exec('COMMIT')
-  } catch (err) {
-    host.db.exec('ROLLBACK')
-    throw err
+    const lines = byProject.get(entry.project) ?? []
+    lines.push({
+      time: entry.time ?? now,
+      level: entry.level,
+      source: entry.source,
+      branch: entry.branch ?? null,
+      invocationId: entry.invocationId ?? null,
+      event: entry.event ?? null,
+      message: truncateMiddle(entry.message, MAX_MESSAGE_CHARS),
+    })
+    byProject.set(entry.project, lines)
   }
-  for (const project of projects) {
+  for (const [project, lines] of byProject) appendLogLines(host, project, lines)
+  for (const project of byProject.keys()) {
     appended.emit(project)
     publishChange(host.db, { kind: 'logs', project })
   }
@@ -285,50 +289,140 @@ export type LogFilter = {
   limit: number
 }
 
-const SELECT_LOG = `SELECT l.id, p.name AS project, l.branch, l.invocation_id, l.source, l.level, l.event, l.message, l.time
-  FROM logs l JOIN projects p ON p.id = l.project_id`
+function matchesFilter(line: StoredLogLine, filter: LogFilter, levels: Set<LogLevel> | undefined): boolean {
+  if (filter.invocationId !== undefined && line.invocationId !== filter.invocationId) return false
+  if (filter.branch !== undefined && line.branch !== filter.branch) return false
+  if (filter.afterId !== undefined && line.id <= filter.afterId) return false
+  if (filter.since && line.time < filter.since) return false
+  if (filter.until && line.time > filter.until) return false
+  if (filter.source && line.source !== filter.source) return false
+  if (filter.eventsOnly && line.event === null) return false
+  if (levels && !levels.has(line.level)) return false
+  return true
+}
 
-function toLog(row: Record<string, unknown>): LogEntry {
+function toLogEntry(project: string, line: StoredLogLine): LogEntry {
   return {
-    id: Number(row.id),
-    project: String(row.project),
-    branch: nullableString(row.branch),
-    invocationId: nullableNumber(row.invocation_id),
-    source: String(row.source) as LogSource,
-    level: String(row.level) as LogLevel,
-    event: nullableString(row.event) as LifecycleEvent | null,
-    message: String(row.message),
-    time: String(row.time),
+    id: line.id,
+    project,
+    branch: line.branch,
+    invocationId: line.invocationId,
+    source: line.source,
+    level: line.level,
+    event: line.event,
+    message: line.message,
+    time: line.time,
   }
 }
 
 // Oldest first. Without afterId or since, returns the latest `limit` lines.
 export function queryLogs(host: Host, filter: LogFilter): LogEntry[] {
-  const { where, params, add } = conditions('p.name = ?', filter.project)
-  if (filter.invocationId !== undefined) add('l.invocation_id = ?', filter.invocationId)
-  if (filter.branch !== undefined) add('l.branch IS ?', filter.branch)
-  if (filter.afterId !== undefined) add('l.id > ?', filter.afterId)
-  if (filter.since) add('l.time >= ?', filter.since)
-  if (filter.until) add('l.time <= ?', filter.until)
-  if (filter.source) add('l.source = ?', filter.source)
-  if (filter.eventsOnly) where.push('l.event IS NOT NULL')
-  if (filter.minLevel && filter.minLevel !== 'debug') {
-    const levels = LOG_LEVELS.slice(LOG_LEVELS.indexOf(filter.minLevel))
-    add(`l.level IN (${levels.map(() => '?').join(', ')})`, ...levels)
-  }
+  const files = logFileEntries(host, filter.project, 'logs')
+  const levels =
+    filter.minLevel && filter.minLevel !== 'debug'
+      ? new Set(LOG_LEVELS.slice(LOG_LEVELS.indexOf(filter.minLevel)))
+      : undefined
+  const keep = (line: StoredLogLine) => matchesFilter(line, filter, levels)
   const fromStart = filter.afterId !== undefined || filter.since !== undefined || filter.invocationId !== undefined
-  const rows = host.db
-    .prepare(`${SELECT_LOG} WHERE ${where.join(' AND ')} ORDER BY l.id ${fromStart ? 'ASC' : 'DESC'} LIMIT ?`)
-    .all(...params, filter.limit)
-    .map(toLog)
-  return fromStart ? rows : rows.reverse()
+  // Lines of an invocation are written while it runs, so a file that ends
+  // before its start time holds none of them.
+  let startTime: string | undefined
+  if (filter.invocationId !== undefined) {
+    const row = host.db.prepare('SELECT started_at FROM invocations WHERE id = ?').get(filter.invocationId)
+    if (row) startTime = String(row.started_at)
+  }
+  const found: StoredLogLine[] = []
+  for (let i = files.length - 1; i >= 0; i--) {
+    const file = files[i]!
+    const info = logFileInfo(host, filter.project, file, 'logs')
+    if (!fromStart) {
+      if (filter.until && info && info.minTime > filter.until) continue
+      for (const line of linesReverse(file.path)) {
+        if (keep(line)) found.push(line)
+        if (found.length >= filter.limit) return found.reverse().map((line) => toLogEntry(filter.project, line))
+      }
+      continue
+    }
+    if (filter.afterId !== undefined) {
+      if (info === undefined) continue
+      if (info.lastId <= filter.afterId) break
+    }
+    if (filter.since && (!info || info.maxTime < filter.since)) continue
+    if (filter.until && info && info.minTime > filter.until) continue
+    if (startTime && (!info || info.maxTime < startTime)) continue
+    let reachedStart = false
+    for (const line of linesReverse(file.path)) {
+      if (filter.afterId !== undefined && line.id <= filter.afterId) {
+        reachedStart = true
+        break
+      }
+      if (!keep(line)) continue
+      // Walking backwards, the oldest lines seen so far are the ones to keep.
+      found.push(line)
+      if (found.length > filter.limit) found.shift()
+    }
+    if (reachedStart) break
+  }
+  return found.reverse().map((line) => toLogEntry(filter.project, line))
 }
 
 export function lastLogId(host: Host, project: string): number {
-  const row = host.db
-    .prepare('SELECT max(l.id) AS id FROM logs l JOIN projects p ON p.id = l.project_id WHERE p.name = ?')
-    .get(project)
-  return row?.id === null || row?.id === undefined ? 0 : Number(row.id)
+  return lastLogLineId(host, project)
+}
+
+// Distinct runtime lines without an event, such as the Home Assistant calls a
+// hob made.
+export function runtimeMessages(host: Host, project: string, prefix: string): string[] {
+  const messages = new Set<string>()
+  for (const file of logFileEntries(host, project, 'logs')) {
+    for (const line of linesReverse(file.path)) {
+      if (line.source === 'runtime' && line.event === null && line.message.startsWith(prefix)) messages.add(line.message)
+    }
+  }
+  return [...messages]
+}
+
+export type ProblemLogFilter = {
+  project?: string
+  branch?: string | null
+  since?: string
+  before?: string
+  limit: number
+}
+
+export type ProblemLogEntry = LogEntry & { event: LifecycleEvent }
+
+// Lifecycle events at warn or error across hobs, newest first.
+export function queryProblemEvents(host: Host, filter: ProblemLogFilter): ProblemLogEntry[] {
+  const projects =
+    filter.project !== undefined
+      ? [filter.project]
+      : host.db
+          .prepare('SELECT name FROM projects ORDER BY name')
+          .all()
+          .map((row) => String(row.name))
+  const found: ProblemLogEntry[] = []
+  for (const project of projects) {
+    const files = logFileEntries(host, project, 'problems')
+    let kept = 0
+    for (let i = files.length - 1; i >= 0 && kept < filter.limit; i--) {
+      const file = files[i]!
+      const info = logFileInfo(host, project, file, 'problems')
+      if (filter.since && (!info || info.maxTime < filter.since)) continue
+      if (filter.before && info && info.minTime >= filter.before) continue
+      for (const line of linesReverse(file.path)) {
+        if (line.event === null) continue
+        if (filter.since && line.time < filter.since) continue
+        if (filter.before && line.time >= filter.before) continue
+        if (filter.branch !== undefined && line.branch !== filter.branch) continue
+        found.push({ ...toLogEntry(project, line), event: line.event })
+        kept++
+        if (kept >= filter.limit) break
+      }
+    }
+  }
+  found.sort((a, b) => (a.time === b.time ? b.id - a.id : a.time < b.time ? 1 : -1))
+  return found.slice(0, filter.limit)
 }
 
 // Resolves when a line is appended for the project, or after timeoutMs.
@@ -346,17 +440,59 @@ export function waitForLogs(project: string, timeoutMs: number, signal?: AbortSi
   })
 }
 
-export function pruneLogs(host: Host): void {
-  host.db.exec(`
-    DELETE FROM logs WHERE time < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${RETENTION_DAYS} days');
-    DELETE FROM invocations WHERE started_at < strftime('%Y-%m-%dT%H:%M:%fZ', 'now', '-${RETENTION_DAYS} days');
-  `)
-  const trim = host.db.prepare(
-    `DELETE FROM logs WHERE project_id = ?1 AND id <= (
-       SELECT id FROM logs WHERE project_id = ?1 ORDER BY id DESC LIMIT 1 OFFSET ?2
-     )`,
+// Log lines live in files that rotate by size (see log-files.ts); invocations
+// stay in the host DB. Small batches between turns of the event loop keep the
+// host answering requests while old rows are removed.
+export async function pruneInvocations(host: Host): Promise<void> {
+  const cutoff = new Date(Date.now() - RETENTION_DAYS * 24 * 60 * 60 * 1000).toISOString()
+  const remove = host.db.prepare('DELETE FROM invocations WHERE id IN (SELECT id FROM invocations WHERE started_at < ? LIMIT ?)')
+  for (;;) {
+    const { changes } = remove.run(cutoff, PRUNE_BATCH_ROWS)
+    if (Number(changes) < PRUNE_BATCH_ROWS) break
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
+
+// Log lines were rows of the host DB before they moved to files. The first
+// start of this version moves them to each hob's files with their IDs and
+// removes them from the DB as it goes. Lines already in the files, from a
+// start cut off halfway, are skipped, so the move can run again safely.
+export function exportLegacyLogs(host: Host): void {
+  const count = host.db.prepare('SELECT count(*) AS n FROM logs').get()
+  if (!count || Number(count.n) === 0) return
+  const select = host.db.prepare(
+    `SELECT id, branch, invocation_id, source, level, event, message, time FROM logs
+     WHERE project_id = ? AND id > ? ORDER BY id LIMIT ?`,
   )
-  for (const row of host.db.prepare('SELECT id FROM projects').all()) trim.run(Number(row.id), MAX_LOG_ROWS_PER_PROJECT)
+  const remove = host.db.prepare('DELETE FROM logs WHERE project_id = ? AND id <= ?')
+  for (const project of host.db.prepare('SELECT id, name FROM projects ORDER BY id').all()) {
+    const projectId = Number(project.id)
+    const name = String(project.name)
+    let after = 0
+    for (;;) {
+      const rows = select.all(projectId, after, LEGACY_EXPORT_BATCH)
+      if (!rows.length) break
+      const known = lastLogLineId(host, name)
+      const lines: StoredLogLine[] = []
+      for (const row of rows) {
+        const id = Number(row.id)
+        after = id
+        if (id <= known) continue
+        lines.push({
+          id,
+          time: String(row.time),
+          level: String(row.level) as LogLevel,
+          source: String(row.source) as LogSource,
+          branch: row.branch === null ? null : String(row.branch),
+          invocationId: row.invocation_id === null ? null : Number(row.invocation_id),
+          event: row.event === null ? null : (String(row.event) as LifecycleEvent),
+          message: String(row.message),
+        })
+      }
+      writeStoredLines(host, name, lines)
+      remove.run(projectId, after)
+    }
+  }
 }
 
 // The newest invocation on main of every entry point, keyed by `${kind} ${name}`.

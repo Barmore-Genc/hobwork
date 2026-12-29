@@ -4,10 +4,11 @@ import { repoPath, type Host } from './host.ts'
 import type { Project } from './projects.ts'
 import { projectBuildsDir } from './runtime/builds.ts'
 import { FILES_DIR, UPLOADS_DIR } from './runtime/files.ts'
+import { projectLogsDir } from './runtime/log-files.ts'
 
-// Bytes on disk per part of a project. `logs` counts the text of its log lines
-// and invocation errors in the host DB, since they share one file with every
-// other project.
+// Bytes on disk per part of a project. `logs` counts the hob's log files and
+// the text of its invocation errors and stacks in the host DB, which shares
+// one file with every other project.
 export type StorageUse = {
   total: number
   database: number
@@ -82,26 +83,24 @@ async function projectDataSizes(host: Host, project: string) {
   return { database, files }
 }
 
-function logSize(host: Host, projectId: number): number {
+async function logSize(host: Host, project: Pick<Project, 'id' | 'name'>): Promise<number> {
   const row = host.db
     .prepare(
-      `SELECT
-         (SELECT coalesce(sum(octet_length(message)), 0) FROM logs WHERE project_id = ?)
-         + (SELECT coalesce(sum(coalesce(octet_length(error), 0) + coalesce(octet_length(stack), 0)), 0)
-            FROM invocations WHERE project_id = ?) AS size`,
+      `SELECT coalesce(sum(coalesce(octet_length(error), 0) + coalesce(octet_length(stack), 0)), 0) AS size
+       FROM invocations WHERE project_id = ?`,
     )
-    .get(projectId, projectId)
-  return Number(row?.size ?? 0)
+    .get(project.id)
+  return (await dirSize(projectLogsDir(host, project.name))) + Number(row?.size ?? 0)
 }
 
 export async function measureStorage(host: Host, project: Pick<Project, 'id' | 'name'>, now = new Date()): Promise<StorageUse> {
-  const [{ database, files }, repo, builds, { branchDatabases, workspaces }] = await Promise.all([
+  const [{ database, files }, repo, builds, { branchDatabases, workspaces }, logs] = await Promise.all([
     projectDataSizes(host, project.name),
     dirSize(repoPath(host, project.name)),
     dirSize(projectBuildsDir(host, project.name)),
     workspaceSizes(host, project.name),
+    logSize(host, project),
   ])
-  const logs = logSize(host, project.id)
   return {
     total: database + files + branchDatabases + workspaces + repo + builds + logs,
     database,

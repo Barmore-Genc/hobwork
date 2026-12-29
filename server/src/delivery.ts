@@ -10,9 +10,11 @@ import {
   activeMergeOf,
   enqueueMerge,
   finishMerge,
+  getMergeEntry,
   mergesAhead,
   queuedMerges,
   requeueMerge,
+  setMergePhase,
   takeNextMerge,
   type MergeQueueEntry,
 } from './merge-queue.ts'
@@ -70,6 +72,19 @@ const DEFAULT_MERGE_ATTEMPTS = 10
 
 type Waiter = { resolve: (result: MergeResult) => void; reject: (err: unknown) => void }
 
+// What an agent waiting on a merge is told when the host stops under it. The
+// merge is left for the next start: put back in line when it had not landed yet.
+export function restartingMessage(entry: Pick<MergeQueueEntry, 'project' | 'branch' | 'status' | 'phase'>): string {
+  const name = `${entry.project}/${entry.branch}`
+  if (entry.status !== 'running') {
+    return `Hobwork is restarting. The merge of ${name} is still queued and will run by itself when Hobwork is back; check the versions list later to see whether it landed.`
+  }
+  if (entry.phase === 'landing') {
+    return `Hobwork is restarting while the merge of ${name} was landing on ${DEFAULT_BRANCH}. Check the versions list before merging again.`
+  }
+  return `Hobwork is restarting, which cut the merge of ${name} off before it finished. Nothing was merged yet. It will run again by itself when Hobwork is back; check the versions list later to see whether it landed.`
+}
+
 function queuedMessage(entry: MergeQueueEntry): string {
   const state = entry.status === 'running' ? 'is merging now' : 'is waiting in the merge queue'
   return `${entry.project}/${entry.branch} ${state} (merge ${entry.id}). Wait for it to finish instead of merging it twice: the versions list says how it went.`
@@ -112,6 +127,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
   const waiting = new Map<number, Waiter>()
   let working = false
   let asked = false
+  let stopping = false
   let retryTimer: NodeJS.Timeout | undefined
 
   // Everything that moves main runs one at a time per project, so each merge is
@@ -183,6 +199,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
     validateBranchName(branch)
     assertNotDefaultBranch(branch)
     requireProject(host, project)
+    if (stopping) throw new ProjectError('Hobwork is restarting. Try again in a moment.')
     if (!options.pipeline) throw new ProjectError('This Hobwork host cannot merge: no pipeline VM backend is configured')
     if (!summary) throw new ProjectError('Merge summary must not be empty')
     const active = activeMergeOf(host, project)
@@ -232,6 +249,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
         const candidate = await buildCandidate(work, branch, summary, agent)
         if ('conflict' in candidate) return { status: 'conflict', files: candidate.conflict, output: candidate.output }
 
+        setMergePhase(host, entry.id, 'pipeline')
         const run = await runPipeline(host, pipeline, {
           project,
           gitDir: join(work, '.git'),
@@ -241,6 +259,9 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
         })
         if (run.status !== 'passed') return { status: 'failed', run }
 
+        // From here on main can move, so a restart no longer puts this merge
+        // back in line.
+        setMergePhase(host, entry.id, 'landing')
         await git(['push', '--quiet', 'origin', `${candidate.commit}:refs/heads/${DEFAULT_BRANCH}`], {
           cwd: work,
           env: ALLOW_MAIN_ENV,
@@ -302,6 +323,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
   }
 
   function pump(): void {
+    if (stopping) return
     if (working) {
       // The worker is finishing; it looks again when it is done.
       asked = true
@@ -327,6 +349,9 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
       try {
         result = await runMerge(entry)
       } catch (err) {
+        // The host is stopping: leave the row for the next start, which puts the
+        // merge back in line or fails it.
+        if (stopping) return
         if (err instanceof HostBusyError && entry.attempts < maxAttempts) {
           requeueMerge(host, entry.id, `Waiting for room on the host: ${err.message}`)
           mergeLog(entry, 'warn', `Merge of ${entry.branch} waits for room on the host: ${err.message}`)
@@ -346,12 +371,31 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
         waiter?.reject(failure)
         continue
       }
+      if (stopping) return
       const outcome = outcomeOf(result)
       finishMerge(host, entry.id, outcome)
       mergeLog(entry, outcome.status === 'merged' ? 'info' : 'warn', `Merge of ${entry.branch} ${outcome.status}: ${outcome.message}`)
       waiting.delete(entry.id)
       waiter?.resolve(result)
     }
+  }
+
+  // The host is going: answer every agent still waiting for a merge, instead of
+  // cutting its call off. The rows stay as they are for the next start.
+  function interrupt(): void {
+    if (stopping) return
+    stopping = true
+    for (const [id, waiter] of waiting) {
+      const entry = getMergeEntry(host, id)
+      waiter.reject(
+        new ProjectError(
+          entry
+            ? restartingMessage(entry)
+            : `Hobwork is restarting before merge ${id} ran. It will run by itself when Hobwork is back.`,
+        ),
+      )
+    }
+    waiting.clear()
   }
 
   function retryLater(): void {
@@ -407,11 +451,12 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
   return {
     merge,
     restore,
+    interrupt,
     // Runs fn while no merge or restore of the project runs, e.g. to delete it.
     exclusive: <T>(project: string, fn: () => Promise<T>): Promise<T> => serialized(project, fn),
     // Picks up merges that were queued before a restart.
     resume: (): void => {
-      if (queuedMerges(host).length) pump()
+      if (!stopping && queuedMerges(host).length) pump()
     },
   }
 }

@@ -3,12 +3,12 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createAgentToken, type Agent } from './agents.ts'
-import { createDelivery, type Deployment } from './delivery.ts'
+import { createDelivery, restartingMessage, type Deployment } from './delivery.ts'
 import { git, GitError } from './git.ts'
 import { repoPath } from './host.ts'
-import { activeMergeOf } from './merge-queue.ts'
+import { activeMergeOf, recoverInterruptedMerges } from './merge-queue.ts'
 import { startHostPipelineVm } from './pipeline/host-backend.ts'
-import type { StartPipelineVm } from './pipeline/runner.ts'
+import { failInterruptedRuns, type StartPipelineVm } from './pipeline/runner.ts'
 import { createProject, DEFAULT_BRANCH } from './projects.ts'
 import { createBranch } from './repo.ts'
 import { HostBusyError } from './sandbox/scheduler.ts'
@@ -357,6 +357,70 @@ test('a merge waits when the host has no room for a VM instead of failing', asyn
   // The attempt that found no room stays in the pipeline history, with what happened.
   const busyRun = host.db.prepare("SELECT status, failed_step FROM pipeline_runs WHERE status = 'failed'").get()
   expect(busyRun).toMatchObject({ failed_step: 'typecheck' })
+})
+
+test('an agent waiting on a merge that was landing on main is told to check the versions list', () => {
+  const landing = restartingMessage({ project, branch: 'spools', status: 'running', phase: 'landing' })
+  expect(landing).toContain(`was landing on ${DEFAULT_BRANCH}`)
+  expect(landing).toContain('Check the versions list before merging again')
+  expect(restartingMessage({ project, branch: 'spools', status: 'running', phase: 'pipeline' })).toContain('Nothing was merged yet')
+})
+
+test('a host restart answers the agents waiting for a merge, and the cut merge runs again after the restart', async () => {
+  await branchWith('spools', { 'src/spools.ts': '1\n' })
+  await branchWith('reels', { 'src/reels.ts': '1\n' })
+  const held = Promise.withResolvers<void>()
+  let starts = 0
+  const startVm: StartPipelineVm = async (options) => {
+    starts++
+    if (starts === 1) {
+      // The host stops while the pipeline runs: its VM dies mid-step.
+      await held.promise
+      throw new Error('server_shutdown: server is shutting down')
+    }
+    return startHostPipelineVm(options)
+  }
+  const options = {
+    workspaces,
+    pipeline: { startVm },
+    deploy: async (deployment: Deployment) => {
+      deployments.push(deployment)
+    },
+  }
+  const shared = createDelivery(host, options)
+  const running = shared.merge({ project, branch: 'spools', summary: 'Spools', agent })
+  await vi.waitFor(() =>
+    expect(activeMergeOf(host, project)).toMatchObject({ branch: 'spools', status: 'running', phase: 'pipeline' }),
+  )
+  const queued = shared.merge({ project, branch: 'reels', summary: 'Reels', agent })
+
+  shared.interrupt()
+
+  await expect(running).rejects.toThrow('It will run again by itself when Hobwork is back')
+  await expect(queued).rejects.toThrow('Hobwork is restarting. The merge of filament/reels is still queued')
+  held.resolve()
+  await vi.waitFor(() =>
+    expect(host.db.prepare("SELECT status FROM pipeline_runs ORDER BY id DESC LIMIT 1").get()).toEqual({ status: 'failed' }),
+  )
+  // The row is left for the next start, which puts the cut merge back in line.
+  expect(host.db.prepare('SELECT branch, status, phase FROM merge_queue ORDER BY id').all()).toEqual([
+    { branch: 'spools', status: 'running', phase: 'pipeline' },
+    { branch: 'reels', status: 'queued', phase: null },
+  ])
+
+  failInterruptedRuns(host)
+  recoverInterruptedMerges(host)
+  const restarted = createDelivery(host, options)
+  restarted.resume()
+  await vi.waitFor(
+    () =>
+      expect(host.db.prepare('SELECT branch, status, version_number FROM merge_queue ORDER BY id').all()).toEqual([
+        { branch: 'spools', status: 'merged', version_number: 2 },
+        { branch: 'reels', status: 'merged', version_number: 3 },
+      ]),
+    { timeout: 20_000 },
+  )
+  expect(host.db.prepare('SELECT attempts FROM merge_queue WHERE branch = ?').get('spools')).toEqual({ attempts: 1 })
 })
 
 test('refuses uncommitted changes, empty branches and hosts without a pipeline backend', async () => {

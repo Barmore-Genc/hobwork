@@ -35,7 +35,7 @@ import { createHomeAssistantSettings } from './homeassistant/settings.ts'
 import { createTriggerRegistry } from './homeassistant/triggers.ts'
 import { repoPath, type Host } from './host.ts'
 import { startHousekeeping } from './housekeeping.ts'
-import { failInterruptedMerges } from './merge-queue.ts'
+import { recoverInterruptedMerges } from './merge-queue.ts'
 import { failInterruptedRuns } from './pipeline/runner.ts'
 import { installHooks, listProjects } from './projects.ts'
 import { homeAssistantClientLogger, triggerRegistryLogger } from './runtime/homeassistant.ts'
@@ -200,7 +200,7 @@ const workspaces: WorkspaceManager<InteractiveWorkspaceVm> = createWorkspaceMana
 })
 workspaces.resetStatuses()
 failInterruptedRuns(host)
-failInterruptedMerges(host)
+recoverInterruptedMerges(host)
 
 const triggers = createTriggerRegistry({
   ha: homeAssistant,
@@ -305,6 +305,8 @@ ssh?.listen(sshPort, config.host, () => {
 })
 
 async function shutdown() {
+  // Answer the agents waiting on a merge before their calls die with the host.
+  delivery.interrupt()
   homeAssistant.stop()
   devices.close()
   backups?.stop()

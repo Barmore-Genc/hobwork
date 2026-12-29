@@ -18,7 +18,7 @@ category: workflow
 
 1. Commit changes and keep the workspace clean; `merge` takes committed changes only and refuses uncommitted work.
 2. `merge "<summary>"` (CLI/MCP) runs the pipeline in a temporary host-side clone: squashes the branch, rebases onto `main`, validates, runs install/typecheck/lint/test/build in the runtime's build sandbox (Gondolin pipeline VM for `vm`; rootless Podman builder container for `container`/`wasm`), runs the migration dry run, then squash-merges and deploys as a new version. On failure the failing step output is returned; fix and merge again.
-3. Merge queue: one merge at a time per host (queued in DB, survives restart, visible in UI); a second branch waits, retries if the host budget is busy.
+3. Merge queue: one merge at a time per host (queued in DB, survives restart, visible in UI); a second branch waits, retries if the host budget is busy. If Hobwork restarts mid-merge the call answers that it is restarting: a merge cut in its pipeline is queued again and runs by itself; one that was already landing on `main` fails and says to check the versions list.
 4. After success the branch and workspace reset to the new `main` (ignored files like `node_modules` stay). History is linear; every merge is one version; version 1 is the template commit.
 
 ## Branch previews

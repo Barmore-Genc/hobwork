@@ -6,6 +6,9 @@ const NOW = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')"
 
 export type MergeQueueStatus = 'queued' | 'running' | 'merged' | 'conflict' | 'failed'
 
+// A running merge is in its pipeline until it passes, then landing on main.
+export type MergePhase = 'pipeline' | 'landing'
+
 export type MergeQueueEntry = {
   id: number
   project: string
@@ -15,6 +18,7 @@ export type MergeQueueEntry = {
   // The agent that asked for the merge, for the merge queue page.
   agent: string | null
   status: MergeQueueStatus
+  phase: MergePhase | null
   message: string
   attempts: number
   pipelineRunId: number | null
@@ -25,7 +29,7 @@ export type MergeQueueEntry = {
 }
 
 const SELECT_ENTRY = `SELECT q.id, p.name AS project, q.branch, q.summary, q.agent_id, a.name AS agent, q.status,
-    q.message, q.attempts, q.pipeline_run_id, q.version_number, q.created_at, q.started_at, q.finished_at
+    q.phase, q.message, q.attempts, q.pipeline_run_id, q.version_number, q.created_at, q.started_at, q.finished_at
   FROM merge_queue q JOIN projects p ON p.id = q.project_id LEFT JOIN agents a ON a.id = q.agent_id`
 
 const ACTIVE = "q.status IN ('queued', 'running')"
@@ -39,6 +43,7 @@ function toEntry(row: Record<string, unknown>): MergeQueueEntry {
     agentId: row.agent_id === null ? null : Number(row.agent_id),
     agent: row.agent === null ? null : String(row.agent),
     status: String(row.status) as MergeQueueStatus,
+    phase: row.phase === null ? null : (String(row.phase) as MergePhase),
     message: String(row.message),
     attempts: Number(row.attempts),
     pipelineRunId: row.pipeline_run_id === null ? null : Number(row.pipeline_run_id),
@@ -139,11 +144,18 @@ export function takeNextMerge(host: Host): MergeQueueEntry | undefined {
 // had no room for a VM this time.
 export function requeueMerge(host: Host, id: number, message: string): MergeQueueEntry | undefined {
   host.db
-    .prepare(`UPDATE merge_queue SET status = 'queued', started_at = NULL, message = ?, attempts = attempts + 1 WHERE id = ?`)
+    .prepare(
+      `UPDATE merge_queue SET status = 'queued', phase = NULL, started_at = NULL, message = ?, attempts = attempts + 1 WHERE id = ?`,
+    )
     .run(message, id)
   const entry = getMergeEntry(host, id)
   if (entry) changed(host, entry.project)
   return entry
+}
+
+// Records how far a running merge has got.
+export function setMergePhase(host: Host, id: number, phase: MergePhase): void {
+  host.db.prepare('UPDATE merge_queue SET phase = ? WHERE id = ?').run(phase, id)
 }
 
 export function finishMerge(
@@ -158,7 +170,7 @@ export function finishMerge(
 ): MergeQueueEntry | undefined {
   host.db
     .prepare(
-      `UPDATE merge_queue SET status = ?, message = ?, finished_at = ${NOW},
+      `UPDATE merge_queue SET status = ?, phase = NULL, message = ?, finished_at = ${NOW},
          pipeline_run_id = coalesce(?, pipeline_run_id), version_number = coalesce(?, version_number)
        WHERE id = ?`,
     )
@@ -168,21 +180,40 @@ export function finishMerge(
   return entry
 }
 
-// Merges do not survive a host restart, and a running one may already have moved
-// main, so it cannot simply be tried again.
-export function failInterruptedMerges(host: Host): void {
+// How often a merge cut by a host restart goes back in line before it is given
+// up, the same count as the waits for room on the host.
+export const RESTART_MERGE_ATTEMPTS = 10
+
+// A merge left running when the host stopped is dead. One that stopped in its
+// pipeline never pushed to main, so it goes back in line and the next start runs
+// it again. One that had begun to land on main may have moved it, so it fails
+// and the agent is told to check the versions list. The ones queued behind stay
+// queued either way.
+export function recoverInterruptedMerges(host: Host, maxAttempts = RESTART_MERGE_ATTEMPTS): void {
   const interrupted = host.db
-    .prepare("SELECT id, project_id FROM merge_queue WHERE status = 'running'")
+    .prepare("SELECT id, project_id, phase, attempts FROM merge_queue WHERE status = 'running'")
     .all()
-    .map((row) => ({ id: Number(row.id), projectId: Number(row.project_id) }))
+    .map((row) => ({
+      id: Number(row.id),
+      projectId: Number(row.project_id),
+      phase: row.phase === null ? null : String(row.phase),
+      attempts: Number(row.attempts),
+    }))
   if (!interrupted.length) return
-  host.db
-    .prepare(
-      `UPDATE merge_queue SET status = 'failed', finished_at = ${NOW},
-         message = 'Hobwork stopped while this merge ran. Check the versions list before merging again'
-       WHERE status = 'running'`,
-    )
-    .run()
+  const fail = host.db.prepare(
+    `UPDATE merge_queue SET status = 'failed', phase = NULL, finished_at = ${NOW},
+       message = 'Hobwork stopped while this merge ran. Check the versions list before merging again'
+     WHERE id = ?`,
+  )
+  const again = host.db.prepare(
+    `UPDATE merge_queue SET status = 'queued', phase = NULL, started_at = NULL, attempts = attempts + 1,
+       message = 'Hobwork restarted while this merge ran. It is queued again and starts by itself.'
+     WHERE id = ?`,
+  )
+  for (const row of interrupted) {
+    if (row.phase === 'pipeline' && row.attempts < maxAttempts) again.run(row.id)
+    else fail.run(row.id)
+  }
   const name = host.db.prepare('SELECT name FROM projects WHERE id = ?')
   for (const row of interrupted) {
     const project = name.get(row.projectId)

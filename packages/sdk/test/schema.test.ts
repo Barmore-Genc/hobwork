@@ -75,7 +75,7 @@ test('accepts cron time zones', () => {
 })
 
 test('accepts egress hosts with and without ports', () => {
-  const egress = ['api.example.com', '*.example.com', 'api.example.com:8443', '100.66.127.125:7912', '[fd00::5]:80', 'fd00::5']
+  const egress = ['api.example.com', '*.example.com', 'api.example.com:8443', '100.64.0.1:7912', '[fd00::5]:80', 'fd00::5']
   expect(validate({ egress }), JSON.stringify(validate.errors)).toBe(true)
 })
 

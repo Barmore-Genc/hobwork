@@ -199,7 +199,8 @@ struct HobActivityView: View {
                     .foregroundStyle(.secondary)
                 HobActivityFigure(state: state)
                     .font(.title2.monospacedDigit().weight(.semibold))
-                    .layoutPriority(1)
+                    // A timer takes all the width it is offered, which left the subtitle none.
+                    .frame(maxWidth: 130, alignment: .trailing)
             }
             HobActivityProgress(state: state, tint: tint)
             HobActivityButton(attributes: attributes, state: state, tint: tint)
@@ -254,7 +255,8 @@ struct HobActivitySubtitle: View {
         if state.stillRunning == true, let end = state.endDate {
             Text("Still running, ends \(end, style: .time)")
         } else if let subtitle = state.subtitle {
-            Text(subtitle)
+            // A number and its unit stay on one line.
+            Text(subtitle.replacingOccurrences(of: " °", with: "\u{00a0}°"))
         }
     }
 }

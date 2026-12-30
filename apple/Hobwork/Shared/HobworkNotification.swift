@@ -125,26 +125,58 @@ enum NotificationCategories {
         prefix + notificationID
     }
 
+    /// Alerts without actions share one category per kind of alert, outside `prefix`, so
+    /// registering one never touches another alert's category.
+    static let kindPrefix = "hobworkkind."
+
     static func category(for payload: NotificationPayload) -> UNNotificationCategory {
         let buttons = (payload.actions ?? []).map { action in
             UNNotificationAction(identifier: action.id, title: action.title, options: action.options)
         }
-        return UNNotificationCategory(identifier: identifier(for: payload.id), actions: buttons, intentIdentifiers: [])
+        let name = buttons.isEmpty ? kindPrefix + hiddenPreviewText(project: payload.project) : identifier(for: payload.id)
+        #if os(iOS)
+        return UNNotificationCategory(
+            identifier: name, actions: buttons, intentIdentifiers: [],
+            hiddenPreviewsBodyPlaceholder: hiddenPreviewText(project: payload.project), options: [])
+        #else
+        return UNNotificationCategory(identifier: name, actions: buttons, intentIdentifiers: [])
+        #endif
     }
 
-    /// Registers the category for a notification with actions and returns its identifier.
+    /// What the Lock Screen says when previews are hidden: the kind of alert, nothing private.
+    static func hiddenPreviewText(project: String?) -> String {
+        switch project {
+        case "spools", "print-center", "labels": "Print update"
+        case "mam", "seedlink", "sower", "unclesamurott": "Download update"
+        case "lawn": "Reminder"
+        case "burner": "Timer update"
+        case "home-sync", "home-assistant", "home-automation-health", "thermostat-dashboard": "Home update"
+        default: "Update"
+        }
+    }
+
+    /// The set to register. Only an alert with actions clears out old categories: an alert
+    /// without them can arrive while another one is still on its way to Notification Center.
+    static func adding(
+        _ category: UNNotificationCategory, to existing: Set<UNNotificationCategory>, delivered: Set<String>
+    ) -> Set<UNNotificationCategory> {
+        let clears = category.identifier.hasPrefix(prefix)
+        var categories = existing.filter {
+            $0.identifier != category.identifier
+                && (!clears || !$0.identifier.hasPrefix(prefix) || delivered.contains($0.identifier))
+        }
+        categories.insert(category)
+        return categories
+    }
+
+    /// Registers the category of a notification, with or without actions, and returns its identifier.
     /// Categories of notifications no longer in Notification Center are dropped, so they
     /// do not pile up.
-    static func register(_ payload: NotificationPayload) async -> String? {
-        guard let actions = payload.actions, !actions.isEmpty else { return nil }
+    static func register(_ payload: NotificationPayload) async -> String {
         let center = UNUserNotificationCenter.current()
         let category = category(for: payload)
         let delivered = Set(await center.deliveredNotifications().map(\.request.content.categoryIdentifier))
-        let existing = await center.notificationCategories()
-        var categories = existing.filter {
-            $0.identifier != category.identifier && (!$0.identifier.hasPrefix(prefix) || delivered.contains($0.identifier))
-        }
-        categories.insert(category)
+        let categories = adding(category, to: await center.notificationCategories(), delivered: delivered)
         center.setNotificationCategories(categories)
         // The setter returns before the change lands; reading back waits for it, so the
         // notification shown next already has its buttons.

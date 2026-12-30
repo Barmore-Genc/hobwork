@@ -1,3 +1,4 @@
+import CoreSpotlight
 import SwiftUI
 import UIKit
 import WebKit
@@ -25,6 +26,9 @@ struct HobApp: App {
                 .onOpenURL { model.open($0) }
                 .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
                     if let url = activity.webpageURL { model.open(url) }
+                }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    if let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String { model.openSearchResult(id) }
                 }
         }
         .onChange(of: scenePhase) { _, phase in

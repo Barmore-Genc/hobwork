@@ -1,6 +1,6 @@
 // Native features of the Hobwork app for hob UIs: haptics, printing, the
 // share sheet, the clipboard, local notifications, NFC, alarms, the camera,
-// Live Activities, Apple Home (rooms and names), opened links and app info.
+// Live Activities, iPhone search, Apple Home (rooms and names), opened links and app info.
 // Everything feature-detects: outside the app (a browser)
 // `native.available` is false and calls reject with NativeError code
 // "unavailable".
@@ -23,6 +23,7 @@ import { openSettings, permissions } from './permissions.ts'
 import { print } from './print.ts'
 import { share } from './share.ts'
 import { shortcuts } from './shortcuts.ts'
+import { spotlight } from './spotlight.ts'
 import { image } from './image.ts'
 import { text } from './text.ts'
 import { widgets } from './widgets.ts'
@@ -64,6 +65,7 @@ export type { PermissionName, PermissionState } from './permissions.ts'
 export type { MediaSize, Printer, PrintOptions, PrintResult } from './print.ts'
 export type { ShareContent } from './share.ts'
 export type { NativeShortcut } from './shortcuts.ts'
+export type { SpotlightItem } from './spotlight.ts'
 export type { TextCode, TextLine, TextReading } from './text.ts'
 export type { NativeWidget } from './widgets.ts'
 export { createFakeBridge } from './fake.ts'
@@ -95,6 +97,7 @@ export const native = {
   print,
   share,
   shortcuts,
+  spotlight,
   text,
   image,
   widgets,

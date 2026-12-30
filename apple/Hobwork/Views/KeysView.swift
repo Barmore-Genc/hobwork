@@ -133,6 +133,7 @@
             }
             .navigationTitle(key?.name ?? "Key")
             .navigationBarTitleDisplayMode(.inline)
+            .lightTap(onAsking: confirmingRemove)
             .confirmationDialog("Remove \(key?.name ?? "this key")?", isPresented: $confirmingRemove, titleVisibility: .visible) {
                 Button("Remove", role: .destructive) { Task { await remove() } }
                 Button("Cancel", role: .cancel) {}

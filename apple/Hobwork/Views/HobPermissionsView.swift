@@ -43,6 +43,7 @@ struct HobPermissionsView: View {
                         Toggle(isOn: binding(hob: hob, key: key)) {
                             Label(router.permissionLabels[key] ?? key, systemImage: HobPermissionList.symbol(for: key))
                         }
+                        .lightTap(onChangeOf: answers[hob]?[key])
                     }
                     Button("Ask Again", role: .destructive) {
                         router.permissions.forget(hob: hob)

@@ -27,5 +27,6 @@ struct KeyTextTests {
     @Test func theRemoveQuestionCountsTheApps() {
         #expect(KeyText.removeMessage(appCount: 0) == "No app uses it.")
         #expect(KeyText.removeMessage(appCount: 2) == "2 apps use it and will stop working.")
+        #expect(KeyText.removeMessage(appCount: 0, everyApp: true) == "Every app uses it and will stop working.")
     }
 }

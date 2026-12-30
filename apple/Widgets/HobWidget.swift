@@ -43,7 +43,8 @@ struct HobWidgetProvider: AppIntentTimelineProvider {
     }
 
     func snapshot(for configuration: HobWidgetIntent, in context: Context) async -> HobWidgetEntry {
-        if context.isPreview, configuration.hob == nil { return placeholder(in: context) }
+        // The gallery shows made-up content that can be read, not grey bars.
+        if context.isPreview, configuration.hob == nil { return HobWidgetEntry(date: .now, hob: nil, content: .loaded(.sample)) }
         return await entry(for: configuration).entry
     }
 
@@ -64,11 +65,11 @@ struct HobWidgetProvider: AppIntentTimelineProvider {
             let content = try await api.widget(hob: hob)
             return (HobWidgetEntry(date: now, hob: hob, content: .loaded(content)), content.nextRefresh(after: now))
         } catch HostError.failed(status: 404, _) {
-            return (HobWidgetEntry(date: now, hob: hob, content: .message("\(hob) has no widget.")), now.addingTimeInterval(WidgetContent.refreshInterval))
+            return (HobWidgetEntry(date: now, hob: hob, content: .message("\(HobGrid.displayName(hob)) has no widget.")), now.addingTimeInterval(WidgetContent.refreshInterval))
         } catch HostError.unauthorized {
             return (HobWidgetEntry(date: now, hob: hob, content: .message("Open Hobwork and connect it to your Hobwork host.")), now.addingTimeInterval(Self.retryInterval))
         } catch {
-            return (HobWidgetEntry(date: now, hob: hob, content: .message("Couldn't load \(hob).")), now.addingTimeInterval(Self.retryInterval))
+            return (HobWidgetEntry(date: now, hob: hob, content: .message("Couldn't load \(HobGrid.displayName(hob)).")), now.addingTimeInterval(Self.retryInterval))
         }
     }
 }
@@ -96,11 +97,8 @@ struct HobWidgetView: View {
         case let .loaded(content):
             loaded(content)
         case .placeholder:
-            loaded(WidgetContent(title: "Spools", subtitle: "3 low", lines: [
-                .init(text: "PLA Black", detail: "120 g", swatches: ["#222222"]),
-                .init(text: "PETG Blue", detail: "340 g", swatches: ["#2F6FDB"]),
-            ]))
-            .redacted(reason: .placeholder)
+            loaded(.sample)
+                .redacted(reason: .placeholder)
         case let .message(message):
             switch family {
             case .accessoryInline:
@@ -115,7 +113,7 @@ struct HobWidgetView: View {
                         Spacer(minLength: 0)
                     }
                     if let hob = entry.hob {
-                        Text(hob).font(.headline)
+                        Text(HobGrid.displayName(hob)).font(.headline)
                     }
                     Text(message)
                         .font(.footnote)
@@ -146,4 +144,11 @@ struct HobWidgetView: View {
             )
         }
     }
+}
+
+extension WidgetContent {
+    static let sample = WidgetContent(title: "Spools", subtitle: "3 low", lines: [
+        .init(text: "PLA Black", detail: "120 g", swatches: ["#222222"]),
+        .init(text: "PETG Blue", detail: "340 g", swatches: ["#2F6FDB"]),
+    ])
 }

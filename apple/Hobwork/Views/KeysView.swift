@@ -87,7 +87,7 @@
         var body: some View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(key.name).font(.headline)
-                Text(KeyText.usedBy(key.apps, allApps: key.usedByEveryApp))
+                Text(KeyText.usedBy(key.apps.map(HobGrid.displayName), allApps: key.usedByEveryApp))
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                 Text(KeyText.tested(key.testedAt, ok: key.testOK, now: .now))
@@ -114,32 +114,38 @@
                 if let key {
                     Section { KeyRows(key: key) }
                     Section {
-                        Button {
-                            Task { await test() }
-                        } label: {
-                            if testing {
-                                HStack { ProgressView(); Text("Testing") }
-                            } else {
-                                Text(key.testUrl == nil ? "Test (no check set up)" : "Test")
+                        if key.testUrl != nil {
+                            Button {
+                                Task { await test() }
+                            } label: {
+                                if testing {
+                                    HStack { ProgressView(); Text("Testing") }
+                                } else {
+                                    Text("Test")
+                                }
                             }
+                            .disabled(testing)
                         }
-                        .disabled(key.testUrl == nil || testing)
                         Button("Replace") { model.openLink("/secrets") }
                         Button("Remove", role: .destructive) { confirmingRemove = true }
+                            .lightTap(onAsking: confirmingRemove)
+                            .confirmationDialog("Remove \(key.name)?", isPresented: $confirmingRemove, titleVisibility: .visible) {
+                                Button("Remove", role: .destructive) { Task { await remove() } }
+                                Button("Cancel", role: .cancel) {}
+                            } message: {
+                                Text(KeyText.removeMessage(appCount: key.apps.count, everyApp: key.usedByEveryApp))
+                            }
                     } footer: {
-                        if let problem { Text(problem).foregroundStyle(.red) }
+                        if let problem {
+                            Text(problem).foregroundStyle(.red)
+                        } else if key.testUrl == nil {
+                            Text("This key has no check to test it.")
+                        }
                     }
                 }
             }
             .navigationTitle(key?.name ?? "Key")
             .navigationBarTitleDisplayMode(.inline)
-            .lightTap(onAsking: confirmingRemove)
-            .confirmationDialog("Remove \(key?.name ?? "this key")?", isPresented: $confirmingRemove, titleVisibility: .visible) {
-                Button("Remove", role: .destructive) { Task { await remove() } }
-                Button("Cancel", role: .cancel) {}
-            } message: {
-                Text(KeyText.removeMessage(appCount: key.map { $0.usedByEveryApp ? 1 : $0.apps.count } ?? 0))
-            }
         }
 
         private func test() async {

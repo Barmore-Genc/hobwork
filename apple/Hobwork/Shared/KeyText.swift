@@ -47,7 +47,8 @@ enum KeyText {
         }
     }
 
-    static func removeMessage(appCount: Int) -> String {
-        appCount == 0 ? "No app uses it." : "\(appCount) \(appCount == 1 ? "app uses" : "apps use") it and will stop working."
+    static func removeMessage(appCount: Int, everyApp: Bool = false) -> String {
+        if everyApp { return "Every app uses it and will stop working." }
+        return appCount == 0 ? "No app uses it." : "\(appCount) \(appCount == 1 ? "app uses" : "apps use") it and will stop working."
     }
 }

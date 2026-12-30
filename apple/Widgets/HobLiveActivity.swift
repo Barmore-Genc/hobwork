@@ -15,13 +15,8 @@ struct HobLiveActivity: Widget {
             let tint = Color(hex: state.tint) ?? .accentColor
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    HStack(spacing: 6) {
-                        HobActivityBadge(state: state, pictureSize: 36)
-                        Text(state.title)
-                            .font(.headline)
-                            .lineLimit(2)
-                    }
-                    .dynamicTypeSize(...ActivityFit.largestInIsland)
+                    HobActivityBadge(state: state, pictureSize: 36)
+                        .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     HobActivityFigure(state: state)
@@ -32,6 +27,10 @@ struct HobLiveActivity: Widget {
                 DynamicIslandExpandedRegion(.bottom) {
                     FittingActivity { fit in
                         VStack(alignment: .leading, spacing: 8) {
+                            // The whole width, so a long title is not cut beside empty space.
+                            Text(state.title)
+                                .font(.headline)
+                                .lineLimit(fit.titleLines)
                             HobActivitySubtitle(state: state)
                                 .font(.subheadline)
                                 .foregroundStyle(.secondary)
@@ -286,7 +285,8 @@ struct HobActivityFigureLabel: View {
         if state.value != nil, let label = state.valueLabel {
             Text(label)
         } else if state.value == nil, state.countsUp == true, state.startDate != nil {
-            Text("burning")
+            // Only the hob's own word; counting up can mean anything.
+            if let label = state.valueLabel { Text(label) }
         } else if state.value == nil, let end = state.endDate {
             if state.stillRunning == true {
                 Text("ends")
@@ -328,9 +328,6 @@ struct HobActivityButton: View {
                 if let button = state.secondButton { control(button, second: true) }
             }
             .font(.headline)
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .tint(tint)
         }
     }
 
@@ -339,10 +336,36 @@ struct HobActivityButton: View {
             Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open, second: second)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
+            .buttonStyle(ActivityButtonStyle(tint: tint, filled: !second))
         } else {
             Button(intent: LiveActivityButtonIntent(id: attributes.id, second: second)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
+            .buttonStyle(ActivityButtonStyle(tint: tint, filled: !second))
         }
+    }
+}
+
+/// One filled button at most, 44 points high, with black or white words, whichever reads on the hob's color.
+struct ActivityButtonStyle: ButtonStyle {
+    let tint: Color
+    let filled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .foregroundStyle(filled ? Self.words(on: tint) : Color.primary)
+            .background(filled ? tint : Color.primary.opacity(0.14), in: Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+
+    static func words(on tint: Color) -> Color {
+        let color = tint.resolve(in: EnvironmentValues())
+        let luminance = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+        // Above this, black has the higher contrast of the two.
+        return luminance > 0.18 ? .black : .white
     }
 }

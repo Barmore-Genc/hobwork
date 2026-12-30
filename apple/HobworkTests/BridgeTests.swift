@@ -180,7 +180,7 @@ struct BridgeTests {
         let router = router()
         #expect(await router.handle(body: body("echo", "secret"), origin: filament, frame: Frame(), presenter: presenter)["ok"] == .bool(true))
         #expect(await router.handle(body: body("echo", "secret"), origin: filament, frame: Frame(), presenter: presenter)["ok"] == .bool(true))
-        #expect(prompter.questions == ["Let filament know?"])
+        #expect(prompter.questions == ["Let Filament know?"])
         #expect(store.all == [filament.permissionKey: ["echo.secret": true]])
 
         prompter.answer = false

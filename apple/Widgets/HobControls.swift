@@ -21,7 +21,7 @@ struct HobPageControl: ControlWidget {
     var body: some ControlWidgetConfiguration {
         AppIntentControlConfiguration(kind: "dev.bgenc.hobwork.HobPage", intent: HobPageControlIntent.self) { configuration in
             ControlWidgetButton(action: OpenHobPageIntent(hob: configuration.hob, path: configuration.path)) {
-                Label(configuration.hob?.id ?? "Hob Page", systemImage: "rectangle.portrait.on.rectangle.portrait")
+                Label(configuration.hob.map { HobGrid.displayName($0.id) } ?? "Hob Page", systemImage: "rectangle.portrait.on.rectangle.portrait")
             }
         }
         .displayName("Hob Page")

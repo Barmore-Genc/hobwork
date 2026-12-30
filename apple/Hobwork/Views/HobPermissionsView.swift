@@ -45,12 +45,12 @@ struct HobPermissionsView: View {
                         }
                         .lightTap(onChangeOf: answers[hob]?[key])
                     }
-                    Button("Ask Again", role: .destructive) {
+                    Button("Ask Again") {
                         router.permissions.forget(hob: hob)
                         load()
                     }
                 } header: {
-                    Text(HobPermissionList.hobName(hob))
+                    Text(HobGrid.displayName(HobPermissionList.hobName(hob)))
                 } footer: {
                     if index == 0 {
                         Text("Hobs ask before they use the camera, read your clipboard, write NFC tags or set alarms and timers. Turn a switch off to stop a hob. Ask Again forgets your answers for that hob.")

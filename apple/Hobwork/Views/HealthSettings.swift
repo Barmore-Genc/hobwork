@@ -9,6 +9,7 @@ struct HealthSection: View {
     @State private var connected = false
     @State private var needsRequest = false
     @State private var error: String?
+    @State private var confirmingDisconnect = false
 
     var body: some View {
         Section {
@@ -23,7 +24,13 @@ struct HealthSection: View {
                     Button("Change Access") {
                         if let url = URL(string: UIApplication.openSettingsURLString) { openURL(url) }
                     }
-                    Button("Disconnect", role: .destructive) { Task { await disconnect() } }
+                    Button("Disconnect", role: .destructive) { confirmingDisconnect = true }
+                        .confirmationDialog("Disconnect Health?", isPresented: $confirmingDisconnect, titleVisibility: .visible) {
+                            Button("Disconnect", role: .destructive) { Task { await disconnect() } }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("Hobs stop reading your Health data and get no new samples. You can connect again here.")
+                        }
                 }
                 if let error {
                     Text(error).foregroundStyle(.red)

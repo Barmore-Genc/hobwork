@@ -610,6 +610,12 @@ final class WebController: NSObject {
         #endif
     }
 
+    fileprivate func serverFailed(_ status: Int) {
+        endRefreshing()
+        loadError = "The server answered with an error (\(status)). Try again in a moment."
+        isBlank = false
+    }
+
     private func failed(_ error: Error) {
         endRefreshing()
         let error = error as NSError
@@ -680,6 +686,11 @@ extension WebController: WKNavigationDelegate {
 
     func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse) async -> WKNavigationResponsePolicy {
         guard let url = response.response.url, let policy else { return .allow }
+        // A server error's raw text is no page: show the app's own message with Try Again.
+        if response.isForMainFrame, let status = (response.response as? HTTPURLResponse)?.statusCode, status >= 500, policy.opensInApp(url) {
+            serverFailed(status)
+            return .cancel
+        }
         let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition")
         let save = policy.downloadsResponse(
             url, disposition: disposition, canShow: response.canShowMIMEType, isMainFrame: response.isForMainFrame

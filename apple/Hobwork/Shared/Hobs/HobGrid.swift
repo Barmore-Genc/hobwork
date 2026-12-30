@@ -14,7 +14,7 @@ enum HobGrid {
     static func sections(_ hobs: [HostHob], query: String) -> Sections {
         let needle = query.trimmingCharacters(in: .whitespaces)
         let kept = needle.isEmpty ? hobs : hobs.filter { hob in
-            hob.hob.localizedCaseInsensitiveContains(needle) || (hob.tags ?? []).contains { $0.localizedCaseInsensitiveContains(needle) }
+            hob.hob.localizedCaseInsensitiveContains(needle) || displayName(hob.hob).localizedCaseInsensitiveContains(needle) || (hob.tags ?? []).contains { $0.localizedCaseInsensitiveContains(needle) }
         }
         return Sections(favorites: kept.filter { $0.starred == true }, all: kept.filter { $0.starred != true })
     }
@@ -28,6 +28,14 @@ enum HobGrid {
     /// widget's size (4 in the medium one, 8 in the large one).
     static func favoriteTiles(_ hobs: [HostHob], limit: Int) -> [String] {
         Array(hobs.filter { $0.starred == true }.prefix(limit).map(\.hob))
+    }
+
+    /// A hob's name as people read it: `frame-shift` is "Frame Shift". The name itself stays the ID.
+    static func displayName(_ hob: String) -> String {
+        if let known = ["mam": "MAM", "unclesamurott": "UncleSamurott", "marianos-list": "Mariano's List"][hob] { return known }
+        return hob.split(whereSeparator: { $0 == "-" || $0 == "_" })
+            .map { $0.prefix(1).uppercased() + $0.dropFirst() }
+            .joined(separator: " ")
     }
 
     /// The Spotlight identifier of a hob, and the hob an identifier names.

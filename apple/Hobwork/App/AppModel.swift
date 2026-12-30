@@ -200,6 +200,14 @@ final class AppModel {
     }
 
     #if os(iOS)
+        /// A tapped iPhone search result that a hob page put there.
+        func openSearchResult(_ identifier: String, in pages: SpotlightPages = .shared) {
+            guard pairing != nil, let target = pages.target(forIdentifier: identifier),
+                  let link = HobLink(hob: target.hob, path: target.path)
+            else { return }
+            openLink(link.webPath)
+        }
+
         func enterDemo() {
             demo = true
             hobs.showDemo(DemoData.hobs)
@@ -268,6 +276,10 @@ final class AppModel {
             await activityWeb.reset()
         #endif
         await web.reset()
+        // After the pages are gone, so none can put an item back.
+        #if os(iOS)
+            _ = await SpotlightPages.shared.signedIn(to: nil).result
+        #endif
     }
 
     func sceneBecameActive() {
@@ -504,6 +516,9 @@ final class AppModel {
     #endif
 
     private func activate(_ pairing: Pairing) {
+        #if os(iOS)
+            SpotlightPages.shared.signedIn(to: pairing.host)
+        #endif
         self.pairing = pairing
         let api = HostAPI(host: pairing.host, token: pairing.credentials.token)
         let runner = CommandRunner(log: FileCommandLog())
@@ -631,6 +646,7 @@ final class AppModel {
         let host: () -> URL? = { [weak self] in self?.pairing?.host }
         #if os(iOS)
             router.register(HapticsBridge())
+            router.register(SpotlightBridge())
             router.register(HomeKitBridge(store: homeKitStore))
             router.register(CameraBridge(device: VisionKitCamera()))
             router.register(NFCBridge(session: nfc, host: host, handoff: handoff))

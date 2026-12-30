@@ -104,7 +104,13 @@ final class HobAppModel {
             if let old = pairing {
                 pairing = nil
                 push.forget(host: old.host)
-                Task { await web.reset() }
+                Task {
+                    await web.reset()
+                    SpotlightPages.shared.signedIn(to: nil)
+                }
+            } else {
+                // Signed out while this app was closed.
+                SpotlightPages.shared.signedIn(to: nil)
             }
             return
         }
@@ -113,6 +119,7 @@ final class HobAppModel {
         if let old = pairing, old.host != next.host { push.forget(host: old.host) }
         pairing = next
         owner = nil
+        SpotlightPages.shared.signedIn(to: next.host)
         let api = HostAPI(host: next.host, token: next.credentials.token, client: hob)
         web.configure(
             host: next.host,
@@ -218,6 +225,12 @@ final class HobAppModel {
         }
     }
 
+    /// A tapped iPhone search result that this hob's page put there.
+    func openSearchResult(_ identifier: String, in pages: SpotlightPages = .shared) {
+        guard let target = pages.target(forIdentifier: identifier), target.hob == hob else { return }
+        openShortcut(target.path)
+    }
+
     /// A link to this hob's origin (a tag, a QR code, a link elsewhere) goes to an open page
     /// that listens for it, or loads. Links to anything else go to whatever app owns them.
     func open(_ url: URL) {
@@ -268,6 +281,7 @@ final class HobAppModel {
         router.register(PrintBridge(memory: printers))
         router.register(ShareBridge())
         router.register(HapticsBridge())
+        router.register(SpotlightBridge(hob: hob))
         router.register(CameraBridge(device: VisionKitCamera()))
         let handoff: NFCBridge.Handoff = { [weak self] hob, device, method, args in
             guard let api = self?.api else { throw HostError.unreachable("This device isn't connected to a Hobwork host") }

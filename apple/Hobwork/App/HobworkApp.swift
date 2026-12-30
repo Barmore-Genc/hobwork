@@ -116,8 +116,12 @@ struct HobworkApp: App {
                         if let url = activity.webpageURL { delegate.model.open(url) }
                     }
                     .onContinueUserActivity(CSSearchableItemActionType) { activity in
-                        if let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
-                           let hob = HobGrid.hob(fromSpotlightIdentifier: id) { delegate.model.openHob(hob) }
+                        guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
+                        if let hob = HobGrid.hob(fromSpotlightIdentifier: id) {
+                            delegate.model.openHob(hob)
+                        } else {
+                            delegate.model.openSearchResult(id)
+                        }
                     }
                     .modifier(LockCover())
                     .appTextSize(TextSizeModel.shared.setting)

@@ -79,7 +79,13 @@ struct HobActivityCompactTrailing: View {
 
     @ViewBuilder private var narrow: some View {
         switch HobIslandShape(state: state) {
-        case .short(let value): Text(value).font(.caption2.monospacedDigit()).minimumScaleFactor(0.7).frame(maxWidth: 28)
+        case .short(let value):
+            // One line, smaller when it must be ("100%"): a fixed size neither wraps nor cuts.
+            ViewThatFits(in: .horizontal) {
+                Text(value).font(.caption2.monospacedDigit()).fixedSize()
+                Text(value).font(.system(size: 8).monospacedDigit()).fixedSize()
+            }
+            .frame(maxWidth: 28)
         case .ring: HobActivityRing(state: state, tint: tint) { EmptyView() }
         case .icon: EmptyView()
         }

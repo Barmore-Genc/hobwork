@@ -69,7 +69,7 @@ export function createHomeScreen(options: {
       }
       // A version that is not built yet counts as an app, as on the hob's page.
       if (build && !existsSync(join(build, 'index.html'))) continue
-      const icon = build && join(build, ICONS_DIR, iconFile(180))
+      const icon = build && join(build, ICONS_DIR, iconFile(512))
       found.push({ project: name, origin, ...(icon && existsSync(icon) ? { icon: readFileSync(icon) } : {}) })
     }
     return found

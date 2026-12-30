@@ -190,8 +190,8 @@ export default (async (ctx) => {
     expect(html).toContain('href="/theme/theme.css"')
     expect((await send(`${origin}/theme/theme.css`)).status).toBe(200)
     // The template's emoji icon, rendered in the pipeline VM.
-    expect(html).toContain('<link rel="apple-touch-icon" href="/_hobwork/icons/icon-180.png">')
-    const icon = await send(`${origin}/_hobwork/icons/icon-180.png`)
+    expect(html).toContain('<link rel="apple-touch-icon" href="/_hobwork/icons/icon-512.png">')
+    const icon = await send(`${origin}/_hobwork/icons/icon-512.png`)
     expect(icon.status).toBe(200)
     expect(icon.headers['content-type']).toBe('image/png')
 

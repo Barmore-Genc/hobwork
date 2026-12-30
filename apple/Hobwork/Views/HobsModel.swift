@@ -25,6 +25,7 @@ final class HobsModel {
             list = fresh
             cache.write(fresh)
             HobShortcuts.update(fresh)
+            SpotlightPages.shared.keep(hobs: Set(fresh.map(\.hob)))
             offline = false
         } catch is CancellationError {
             return

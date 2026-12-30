@@ -479,6 +479,23 @@ test('shortcuts.set sends the list under one key, and has() tells whether the ap
   expect(seen).toEqual([{ shortcuts: [{ id: 'light', title: 'Light a candle', url: '/#light' }] }])
 })
 
+test('spotlight sends the items and ids, and has() tells whether the app offers it', async () => {
+  expect(native.has('spotlight')).toBe(false)
+  const seen: unknown[] = []
+  bridge = createFakeBridge({
+    'spotlight.set': (args) => void seen.push(args),
+    'spotlight.remove': (args) => void seen.push(args),
+    'spotlight.clear': (args) => void seen.push(args),
+  })
+  expect(native.has('spotlight', 'set')).toBe(true)
+  const spool = { id: 'spool-4', title: 'Black PLA', keywords: ['#4'], url: '/spool/4' }
+  await native.spotlight.set([spool])
+  await native.spotlight.remove(['spool-4'])
+  await native.spotlight.clear()
+  expect(seen).toEqual([{ items: [spool] }, { ids: ['spool-4'] }, null])
+  expect(bridge.calls.map((call) => call.method)).toEqual(['set', 'remove', 'clear'])
+})
+
 test('image.removeBackground sends the picture and answers a PNG', async () => {
   const seen: unknown[] = []
   bridge = createFakeBridge({ 'image.removeBackground': (args) => (seen.push(args), { data: 'AQID', type: 'image/png' }) })

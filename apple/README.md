@@ -205,7 +205,7 @@ It pairs a device, asks for a web session, sets and clears the push token, conne
 `scripts/drive` (or `just drive …`) drives the Debug app on a connected iPhone or iPad from the Mac: screenshots, taps, typing and JavaScript in the web view, for testing by hand or by an agent.
 
 ```sh
-just drive start 00008142-001059640CD8401C   # UDID, CoreDevice identifier or device name
+just drive start 00000000-0000000000000000   # UDID, CoreDevice identifier or device name
 just drive screenshot out.png                 # the whole screen, system alerts and sheets included
 just drive tap 248 277                        # points from the top left of the screen
 just drive tap-label "Allow"                  # accessibility label or identifier, app first, then system alerts

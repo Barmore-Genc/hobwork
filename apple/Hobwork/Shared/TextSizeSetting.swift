@@ -61,10 +61,12 @@ struct TextSizeSetting: Equatable {
 }
 
 extension View {
-    /// Applies the person's text size when they set one.
-    @ViewBuilder
+    /// Applies the person's text size when they set one. The view stays the same view either way,
+    /// so the first press of A+ does not close an open sheet or screen.
     func appTextSize(_ setting: TextSizeSetting) -> some View {
-        if let size = setting.dynamicTypeSize { dynamicTypeSize(size) } else { self }
+        transformEnvironment(\.dynamicTypeSize) { size in
+            if let chosen = setting.dynamicTypeSize { size = chosen }
+        }
     }
 }
 
@@ -123,7 +125,6 @@ final class TextSizeModel {
             } label: {
                 Text(text)
                     .font(.headline)
-                    .lineLimit(1)
                     .frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(.bordered)

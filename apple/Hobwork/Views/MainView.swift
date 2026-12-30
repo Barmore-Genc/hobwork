@@ -135,7 +135,8 @@ enum SignOutQuestion {
 
 private extension View {
     func signOutQuestion(_ shown: Binding<Bool>, model: AppModel) -> some View {
-        alert(SignOutQuestion.title, isPresented: shown) {
+        lightTap(onAsking: shown.wrappedValue)
+            .alert(SignOutQuestion.title, isPresented: shown) {
             Button(SignOutQuestion.action, role: .destructive) { Task { await model.signOut() } }
             Button("Cancel", role: .cancel) {}
         } message: {

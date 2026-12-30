@@ -113,6 +113,7 @@ struct SettingsView: View {
             #if os(iOS)
                 Section {
                     Toggle("Require Face ID", isOn: $requireFaceID)
+                        .lightTap(onChangeOf: requireFaceID)
                 } footer: {
                     Text("Widgets, Siri and notification buttons still work without it.")
                 }
@@ -201,6 +202,7 @@ struct SettingsView: View {
             Section {
                 // On the button, so the iPad popover points at it inside the sheet.
                 Button(SignOutQuestion.action, role: .destructive) { confirmingSignOut = true }
+                    .lightTap(onAsking: confirmingSignOut)
                     .confirmationDialog(SignOutQuestion.title, isPresented: $confirmingSignOut, titleVisibility: .visible) {
                         Button(SignOutQuestion.action, role: .destructive) {
                             Task {

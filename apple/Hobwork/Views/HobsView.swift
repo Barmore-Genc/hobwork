@@ -7,6 +7,7 @@
         let model: AppModel
 
         @State private var query = ""
+        @State private var sizingText = false
         @Environment(\.dynamicTypeSize) private var textSize
 
         private var columns: [GridItem] {
@@ -48,6 +49,9 @@
                 if !searching { query = "" }
             }
             .toolbar {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button("Text Size", systemImage: "textformat.size") { sizingText = true }
+                }
                 ToolbarItem(placement: .primaryAction) {
                     if !model.demo { Menu {
                         Button("Reorder and Tags", systemImage: "arrow.up.arrow.down") { model.openLink("/") }
@@ -57,6 +61,19 @@
                         Label("More", systemImage: "ellipsis.circle")
                     } }
                 }
+            }
+            .sheet(isPresented: $sizingText) {
+                NavigationStack {
+                    ScrollView { TextSizeControl().padding(16) }
+                        .navigationTitle("Text Size")
+                        .navigationBarTitleDisplayMode(.inline)
+                        .toolbar {
+                            ToolbarItem(placement: .confirmationAction) {
+                                Button("Done") { sizingText = false }
+                            }
+                        }
+                }
+                .presentationDetents([.height(240), .large])
             }
             .task { await model.hobs.load(api: model.api) }
         }

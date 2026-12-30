@@ -83,7 +83,7 @@ struct HobActivityCompactTrailing: View {
             // One line, smaller when it must be ("100%"): a fixed size neither wraps nor cuts.
             ViewThatFits(in: .horizontal) {
                 Text(value).font(.caption2.monospacedDigit()).fixedSize()
-                Text(value).font(.system(size: 8).monospacedDigit()).fixedSize()
+                Text(value).font(.caption2.monospacedDigit()).textScale(.secondary).fixedSize()
             }
             .frame(maxWidth: 28)
         case .ring: HobActivityRing(state: state, tint: tint) { EmptyView() }

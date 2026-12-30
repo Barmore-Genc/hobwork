@@ -245,6 +245,8 @@ struct HostAPI: Sendable {
     /// hob has no rendered icon or the host does not answer within a few seconds.
     func hobIcon(_ hob: String) async -> Data? {
         var request = request(method: "GET", path: "api/devices/icons/\(hob)")
+        // The largest rendered icon: the Watch and the expanded notification draw it big.
+        request.url?.append(queryItems: [URLQueryItem(name: "size", value: "512")])
         request.timeoutInterval = 5
         request.setValue("image/png", forHTTPHeaderField: "Accept")
         guard let (data, response) = try? await session.data(for: request),

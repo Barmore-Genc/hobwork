@@ -35,7 +35,7 @@ function hasIcons(build: string): boolean {
 
 const ICON_LINKS =
   `<link rel="icon" type="image/png" sizes="${FAVICON_SIZE}x${FAVICON_SIZE}" href="${ICONS_PREFIX}${iconFile(FAVICON_SIZE)}">` +
-  `<link rel="apple-touch-icon" href="${ICONS_PREFIX}${iconFile(180)}">` +
+  `<link rel="apple-touch-icon" href="${ICONS_PREFIX}${iconFile(512)}">` +
   `<link rel="manifest" href="${MANIFEST_PATH}">`
 
 // The page is served for every client-side route, so relative URLs

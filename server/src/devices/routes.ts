@@ -364,7 +364,7 @@ export function createDeviceRoutes(options: {
   async function icon(req: IncomingMessage, res: ServerResponse, project: string, search: URLSearchParams) {
     requireDevice(req)
     const asked = Number(search.get('size'))
-    const size = [64, 180, 192, 512].includes(asked) ? asked : 180
+    const size = [64, 180, 192, 512].includes(asked) ? asked : 512
     const path = await options.projectIcon?.(project, size)
     const stats = path ? fileStats(path) : undefined
     if (!path || !stats) throw new HttpError(404, 'This hob has no icon yet')

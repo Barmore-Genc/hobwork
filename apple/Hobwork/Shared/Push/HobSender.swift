@@ -37,7 +37,7 @@ enum HobSender {
     /// is better than Hobwork's icon when the host does not answer.
     static func icon(_ hob: String, host: URL? = nil, now: Date = .now) async -> Data? {
         guard isHobName(hob) else { return nil }
-        let file = cacheDirectory.appending(path: "\(hob).png")
+        let file = cacheDirectory.appending(path: "\(hob)@512.png")
         let cached = try? Data(contentsOf: file)
         if cached != nil, let modified = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate,
            now.timeIntervalSince(modified) < maxAge {

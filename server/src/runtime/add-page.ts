@@ -35,7 +35,7 @@ export function step(icon: string, text: string): string {
 // Safari's menus cover the rest of the page.
 export function addPage(project: string, hasIcons: boolean): string {
   const name = project.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
-  const icon = `/${ICONS_DIR}/${iconFile(180)}`
+  const icon = `/${ICONS_DIR}/${iconFile(512)}`
   return `<!doctype html>
 <html lang="en">
 <head>

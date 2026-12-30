@@ -423,9 +423,9 @@ test('app origins serve the icons the build rendered, and a manifest, without a 
   const html = await send(`${SLEEP}/`, { headers: { ...page, cookie: appSessionCookie(host, cookie, 'sleep') } })
   expect(html.body).toContain(
     '<head><base href="/"><link rel="icon" type="image/png" sizes="32x32" href="/_hobwork/icons/icon-32.png">' +
-      '<link rel="apple-touch-icon" href="/_hobwork/icons/icon-180.png"><link rel="manifest" href="/_hobwork/manifest.webmanifest"><title>',
+      '<link rel="apple-touch-icon" href="/_hobwork/icons/icon-512.png"><link rel="manifest" href="/_hobwork/manifest.webmanifest"><title>',
   )
-  const icon = await send(`${SLEEP}/_hobwork/icons/icon-180.png`)
+  const icon = await send(`${SLEEP}/_hobwork/icons/icon-512.png`)
   expect(icon.status).toBe(200)
   expect(icon.headers['content-type']).toBe('image/png')
   expect(icon.body).toBe('png')
@@ -457,7 +457,7 @@ test('a hob shows how to put it on a home screen, without a session', async () =
   // Not built yet: no icon, and nothing is built for a request without a session.
   const bare = await send(`${SLEEP}${path}`)
   expect(bare.status).toBe(200)
-  expect(bare.body).not.toContain('icon-180.png')
+  expect(bare.body).not.toContain('icon-512.png')
 
   const { cookie } = signedIn(host)
   await send(`${SLEEP}/`, { headers: { ...page, cookie: appSessionCookie(host, cookie, 'sleep') } })
@@ -466,7 +466,7 @@ test('a hob shows how to put it on a home screen, without a session', async () =
   expect(add.body).toContain('<h1>Put sleep on your home screen</h1>')
   // What Safari takes the icon's name, picture and address from.
   expect(add.body).toContain('<title>sleep</title>')
-  expect(add.body).toContain('<link rel="apple-touch-icon" href="/_hobwork/icons/icon-180.png">')
+  expect(add.body).toContain('<link rel="apple-touch-icon" href="/_hobwork/icons/icon-512.png">')
   expect(add.body).toContain('<link rel="manifest" href="/_hobwork/manifest.webmanifest">')
   for (const button of ['Share', 'View More', 'Add to Home Screen', 'Add']) expect(add.body).toContain(`Tap <b>${button}</b>`)
 
@@ -509,7 +509,7 @@ test('one link gives an iPhone the home screen icons of every hob with an app', 
   expect(values(profile.body, 'Label')).toEqual(['filament', 'sleep'])
   expect(values(profile.body, 'URL')).toEqual([`${FILAMENT}/`, `${SLEEP}/`])
   expect(profile.body.match(/<key>Icon<\/key>/g)).toHaveLength(1)
-  expect(profile.body).toContain(`<key>Icon</key><data>${Buffer.from('png180').toString('base64')}</data>`)
+  expect(profile.body).toContain(`<key>Icon</key><data>${Buffer.from('png512').toString('base64')}</data>`)
 
   // The same identifiers each time, so installing it again updates the icons.
   const ids = (body: string) => [...values(body, 'PayloadUUID'), ...values(body, 'PayloadIdentifier')]

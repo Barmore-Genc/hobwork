@@ -27,7 +27,7 @@ beforeEach(async () => {
   devices = createDevices({ host, allowlist })
   app = await startTestApp(host, { devices, web: { allowlist } })
   dir = mkdtempSync(join(tmpdir(), 'icons-'))
-  writeFileSync(join(dir, 'icon-180.png'), PNG)
+  writeFileSync(join(dir, 'icon-512.png'), PNG)
   asked = []
   const routes = createDeviceRoutes({
     db: host.db,
@@ -58,7 +58,7 @@ afterEach(async () => {
 
 const get = (path: string, token?: string) => fetch(`${base}${path}`, token ? { headers: { authorization: `Bearer ${token}` } } : {})
 
-test('a paired device gets a hob icon as PNG, 180 px unless it asks for another size', async () => {
+test('a paired device gets a hob icon as PNG, 512 px unless it asks for another size', async () => {
   const { token } = await pairDevice(app.base, signedIn(host).cookie)
   const res = await get('/api/devices/icons/sower', token)
   expect(res.status).toBe(200)
@@ -66,9 +66,9 @@ test('a paired device gets a hob icon as PNG, 180 px unless it asks for another 
   expect((await get('/api/devices/icons/sower?size=64', token)).status).toBe(404)
   expect((await get('/api/devices/icons/sower?size=7', token)).status).toBe(200)
   expect(asked).toEqual([
-    { project: 'sower', size: 180 },
+    { project: 'sower', size: 512 },
     { project: 'sower', size: 64 },
-    { project: 'sower', size: 180 },
+    { project: 'sower', size: 512 },
   ])
 })
 
@@ -77,5 +77,5 @@ test('a hob without a rendered icon is a 404, and the icon needs a device token'
   expect((await get('/api/devices/icons/unbuilt', token)).status).toBe(404)
   expect((await get('/api/devices/icons/sower')).status).toBe(401)
   expect((await get('/api/devices/icons/sower', 'hwd_wrong')).status).toBe(401)
-  expect(asked).toEqual([{ project: 'unbuilt', size: 180 }])
+  expect(asked).toEqual([{ project: 'unbuilt', size: 512 }])
 })

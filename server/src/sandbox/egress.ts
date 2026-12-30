@@ -85,7 +85,7 @@ function isLoopback(ip: string): boolean {
 }
 
 function parsePrivateEntry(entry: string): PrivateEgressRule {
-  const example = 'like 100.66.127.125:7912, 192.168.1.0/24:8123, nas.lan:5000 or [fd00::5]:80'
+  const example = 'like 100.64.0.1:7912, 192.168.1.0/24:8123, nas.lan:5000 or [fd00::5]:80'
   const bracketed = /^\[([^\]]+)\]:(\d+)$/.exec(entry)
   const colon = entry.lastIndexOf(':')
   const [target, portText] = bracketed ? [bracketed[1]!, bracketed[2]!] : colon === -1 ? [entry, ''] : [entry.slice(0, colon), entry.slice(colon + 1)]

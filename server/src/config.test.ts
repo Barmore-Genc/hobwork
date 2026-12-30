@@ -161,6 +161,6 @@ test('AI models have defaults, and the environment picks others or turns decisio
 
 test('private egress targets come from HOBWORK_PRIVATE_EGRESS', () => {
   expect(loadConfig({}).privateEgress).toEqual([])
-  expect(loadConfig({ HOBWORK_PRIVATE_EGRESS: '100.66.127.125:7912' }).privateEgress).toEqual([{ host: '100.66.127.125', port: 7912 }])
-  expect(() => loadConfig({ HOBWORK_PRIVATE_EGRESS: '100.66.127.125' })).toThrow('HOBWORK_PRIVATE_EGRESS: "100.66.127.125" needs a host or network and a port')
+  expect(loadConfig({ HOBWORK_PRIVATE_EGRESS: '100.64.0.1:7912' }).privateEgress).toEqual([{ host: '100.64.0.1', port: 7912 }])
+  expect(() => loadConfig({ HOBWORK_PRIVATE_EGRESS: '100.64.0.1' })).toThrow('HOBWORK_PRIVATE_EGRESS: "100.64.0.1" needs a host or network and a port')
 })

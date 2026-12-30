@@ -83,9 +83,7 @@ final class Notifier: NSObject, CapabilityHandler {
         content.interruptionLevel = notification.level
         if let thread = notification.thread ?? notification.project { content.threadIdentifier = thread }
         content.userInfo = [NotificationPayload.userInfoKey: notification.payload.userInfoValue]
-        if let category = await NotificationCategories.register(notification.payload) {
-            content.categoryIdentifier = category
-        }
+        content.categoryIdentifier = await NotificationCategories.register(notification.payload)
         var shown: UNNotificationContent = content
         if let hob = HobSender.hob(icon: notification.icon, project: notification.project),
            let icon = await HobSender.icon(hob) {

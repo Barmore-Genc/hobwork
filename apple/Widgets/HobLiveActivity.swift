@@ -45,16 +45,108 @@ struct HobLiveActivity: Widget {
             } compactLeading: {
                 HobActivityBadge(state: state)
             } compactTrailing: {
-                HobActivityFigure(state: state, compact: true)
-                    .monospacedDigit()
-                    .frame(maxWidth: 64)
+                HobActivityCompactTrailing(state: state, tint: tint)
             } minimal: {
-                Image(hobIcon: state.icon ?? "circle.fill")
-                    .foregroundStyle(tint)
+                HobActivityMinimal(state: state, tint: tint)
             }
             .keylineTint(tint)
             .widgetURL(HobLink(hob: context.attributes.hob, path: state.open)?.url)
         }
+    }
+}
+
+/// The figure, or where the island is narrow (landscape) a short value or a ring that fits a
+/// 28 pt circle. With neither, nothing: the icon on the leading side says which activity.
+struct HobActivityCompactTrailing: View {
+    let state: HobworkActivityAttributes.ContentState
+    let tint: Color
+
+    var body: some View {
+        if #available(iOS 27.0, *) {
+            LimitedWidthReader { limited in
+                if limited { narrow } else { wide }
+            }
+        } else {
+            wide
+        }
+    }
+
+    private var wide: some View {
+        HobActivityFigure(state: state, compact: true)
+            .monospacedDigit()
+            .frame(maxWidth: 64)
+    }
+
+    @ViewBuilder private var narrow: some View {
+        switch HobIslandShape(state: state) {
+        case .short(let value): Text(value).font(.caption2.monospacedDigit()).lineLimit(1).frame(maxWidth: 28)
+        case .ring: HobActivityRing(state: state, tint: tint) { EmptyView() }
+        case .icon: EmptyView()
+        }
+    }
+}
+
+@available(iOS 27.0, *)
+private struct LimitedWidthReader<Content: View>: View {
+    @Environment(\.isDynamicIslandLimitedInWidth) private var limited
+    @ViewBuilder let content: (Bool) -> Content
+
+    var body: some View { content(limited) }
+}
+
+/// The smallest view: the icon, with a ring around it when there is progress to show.
+struct HobActivityMinimal: View {
+    let state: HobworkActivityAttributes.ContentState
+    let tint: Color
+
+    var body: some View {
+        if HobIslandShape.hasProgress(state) {
+            HobActivityRing(state: state, tint: tint) { icon.font(.caption2) }
+        } else {
+            icon
+        }
+    }
+
+    private var icon: some View {
+        Image(hobIcon: state.icon ?? "circle.fill")
+            .foregroundStyle(tint)
+    }
+}
+
+struct HobActivityRing<Center: View>: View {
+    let state: HobworkActivityAttributes.ContentState
+    let tint: Color
+    @ViewBuilder let center: () -> Center
+
+    var body: some View {
+        Group {
+            if let progress = state.progress {
+                ProgressView(value: min(max(progress, 0), 1)) {
+                    EmptyView()
+                } currentValueLabel: {
+                    center()
+                }
+            } else if let start = state.startDate, let end = state.endDate, start < end {
+                ProgressView(timerInterval: start ... end, countsDown: false) {
+                    EmptyView()
+                } currentValueLabel: {
+                    center()
+                }
+            }
+        }
+        .progressViewStyle(.circular)
+        .tint(tint)
+        .frame(width: 24, height: 24)
+    }
+}
+
+extension HobIslandShape {
+    init(state: HobworkActivityAttributes.ContentState) {
+        self.init(value: state.value, progress: state.progress, start: state.startDate, end: state.endDate)
+    }
+
+    static func hasProgress(_ state: HobworkActivityAttributes.ContentState) -> Bool {
+        state.stillRunning != true && hasProgress(progress: state.progress, start: state.startDate, end: state.endDate)
     }
 }
 

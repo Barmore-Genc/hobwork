@@ -66,9 +66,7 @@ final class NotificationService: UNNotificationServiceExtension {
         let hob = HobSender.hob(icon: payload.icon, project: payload.project)
         Task {
             let (service, content) = pending.value
-            if let category = await NotificationCategories.register(payload) {
-                content.categoryIdentifier = category
-            }
+            content.categoryIdentifier = await NotificationCategories.register(payload)
             // The sending hob's icon instead of Hobwork's, like Pushover's per-app icons.
             guard let hob, let icon = await HobSender.icon(hob, host: host) else {
                 service.deliver(content)

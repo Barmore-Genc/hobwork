@@ -239,6 +239,21 @@ test('updates push changes at once and hold back small progress steps for the pu
   expect((sent[4]!.plaintext.hobwork.liveActivity as { state: { progress: number } }).state.progress).toBe(0.54)
 })
 
+test('new numbers alone go at priority 10 once a minute, and at priority 5 in between', async () => {
+  await startedByPush()
+  const send = async (subtitle: string, seconds: number) => {
+    clock += seconds * 1000
+    await devices.liveActivities.update('filament', 'dryer', { subtitle, endsAt: new Date(clock + 600_000).toISOString() }, 'all')
+    return pushes('kaan-iphone').at(-1)!.body.priority
+  }
+  expect(await send('Copying 41%', 0)).toBe(10)
+  expect(await send('Copying 42%', 20)).toBe(5)
+  expect(await send('Copying 43%', 20)).toBe(5)
+  expect(await send('Copying 44%', 20)).toBe(10)
+  // New words are news: they do not wait.
+  expect(await send('Paused', 5)).toBe(10)
+})
+
 test('timestamps only go up, so an end right after an update is not dropped', async () => {
   await startedByPush()
   await devices.liveActivities.update('filament', 'dryer', { subtitle: 'x' }, 'all')

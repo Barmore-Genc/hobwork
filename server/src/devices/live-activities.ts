@@ -18,6 +18,10 @@ export const RESTART_AFTER_MS = LIMIT_MS - 15 * 60 * 1000
 // PROGRESS_STEP, to stay inside iOS's budget for Live Activity pushes.
 export const PUSH_INTERVAL_MS = 5 * 60 * 1000
 export const PROGRESS_STEP = 0.02
+// Changes of numbers and times alone go at priority 10 at most this often, and
+// at priority 5 in between. A countdown that is corrected every few seconds
+// would otherwise use up the budget, and iOS then holds everything back.
+export const URGENT_INTERVAL_MS = 60 * 1000
 export const SOCKET_WAIT_MS = 10_000
 // An app coming to the front asks for its cards' content again, at most this often.
 export const REFRESH_INTERVAL_MS = 10_000
@@ -286,6 +290,14 @@ function onlyProgressChanged(before: DeviceState, after: DeviceState): boolean {
   const { progress: _a, ...restBefore } = before
   const { progress: _b, ...restAfter } = after
   return JSON.stringify(restBefore) === JSON.stringify(restAfter)
+}
+
+// Only progress, the times, or the digits in the second line or the value
+// differ: the card says the same thing with newer numbers.
+function onlyNumbersChanged(before: DeviceState, after: DeviceState): boolean {
+  const words = ({ progress: _p, startedAt: _s, endsAt: _e, subtitle, value, ...rest }: DeviceState) =>
+    JSON.stringify({ ...rest, subtitle: subtitle?.replace(/\d+/g, '0'), value: value?.replace(/\d+/g, '0') })
+  return words(before) === words(after)
 }
 
 // Store
@@ -697,6 +709,9 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     }
   }
 
+  // When each card on each device last got a priority 10 update.
+  const urgentAt = new Map<string, number>()
+
   // The latest content to a device that shows the activity. force skips the
   // wait for progress-only changes. again resends what was sent before, which
   // goes at once. A hob app has no socket.
@@ -719,7 +734,11 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     if (minor && !force && current.sentAt !== null && now() - current.sentAt < PUSH_INTERVAL_MS) {
       if (Math.abs((state.progress ?? 0) - (current.sentState?.progress ?? 0)) < PROGRESS_STEP) return { delivery: 'queued', app }
     }
-    await push(device, row, current.app, { event: 'update', token: current.token, state, priority: minor ? 5 : 10, ttlS: 60 * 60 })
+    const card = `${row.id}:${device.id}`
+    const routine = !again && current.sentState !== null && onlyNumbersChanged(current.sentState, state) && now() - (urgentAt.get(card) ?? -Infinity) < URGENT_INTERVAL_MS
+    const priority = minor || routine ? 5 : 10
+    await push(device, row, current.app, { event: 'update', token: current.token, state, priority, ttlS: 60 * 60 })
+    if (priority === 10) urgentAt.set(card, now())
     recordSent(db, row.id, device.id, row.revision, state, now())
     return { delivery: 'push', app }
   }

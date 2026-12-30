@@ -75,7 +75,7 @@ struct OnboardingView: View {
                         if let error {
                             Text(error).foregroundStyle(.red)
                         } else {
-                            Text("The address you open Hobwork at in a browser, for example hobwork.example.com.")
+                            Text("The address you open Hobwork at in a browser.")
                         }
                     }
 
@@ -85,14 +85,14 @@ struct OnboardingView: View {
                     } header: {
                         Text("Device name")
                     } footer: {
-                        Text("Hobs reach this device by name. You can adjust it when you approve the connection.")
+                        Text("Hobs reach this device by this name.")
                     }
 
                     Section {
                         Button("Try the Demo") { model.enterDemo() }
                             .frame(maxWidth: .infinity, minHeight: 44)
                     } footer: {
-                        Text("Look around with made-up hobs. Nothing connects to a host.")
+                        Text("Made-up hobs, no host needed.")
                     }
                 }
                 .formStyle(.grouped)

@@ -98,7 +98,7 @@
             return Button {
                 model.openHob(hob.hob)
             } label: {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HobIcon(hob: hob.hob, api: model.api)
                     Text(hob.hob.replacingOccurrences(of: "-", with: "-\u{200B}"))
                         .font(.headline)
@@ -107,8 +107,8 @@
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(.primary)
-                .padding(14)
-                .frame(maxWidth: .infinity, minHeight: 136, maxHeight: textSize.isAccessibilitySize ? nil : 136, alignment: .topLeading)
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 116, maxHeight: textSize.isAccessibilitySize ? nil : 116, alignment: .topLeading)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
@@ -139,7 +139,7 @@
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Image(systemName: "square.grid.2x2")
+                    Image(systemName: (api == nil ? DemoData.symbols[hob] : nil) ?? "square.grid.2x2")
                         .font(.title2)
                         .foregroundStyle(.tint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

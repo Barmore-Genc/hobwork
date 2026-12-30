@@ -27,7 +27,15 @@ struct SettingsView: View {
                 if items.isEmpty {
                     Section { Text("No settings match") }
                 }
-                ForEach(items, id: \.self) { item in row(item) }
+                #if os(iOS)
+                    // Unless searching, the four things a hob can reach on this device sit one row down.
+                    let grouped = query.trimmingCharacters(in: .whitespaces).isEmpty
+                    ForEach(items.filter { !grouped || !SettingsItem.deviceAccess.contains($0) || $0 == .alarms }, id: \.self) { item in
+                        if grouped, item == .alarms { deviceAccessLink } else { row(item) }
+                    }
+                #else
+                    ForEach(items, id: \.self) { item in row(item) }
+                #endif
             }
             .formStyle(.grouped)
             .searchable(text: $query, prompt: "Search settings")
@@ -67,6 +75,22 @@ struct SettingsView: View {
             .frame(minWidth: 420, idealWidth: 480, minHeight: 360, idealHeight: 520)
         #endif
     }
+
+    #if os(iOS)
+        private var deviceAccessLink: some View {
+            Section {
+                NavigationLink {
+                    Form {
+                        ForEach(SettingsItem.visible(query: "", paired: model.pairing != nil).filter(SettingsItem.deviceAccess.contains), id: \.self) { row($0) }
+                    }
+                    .formStyle(.grouped)
+                    .navigationTitle("Device Access")
+                } label: {
+                    Label("Alarms, Focus, NFC and Health", systemImage: "iphone")
+                }
+            }
+        }
+    #endif
 
     @ViewBuilder private func row(_ item: SettingsItem) -> some View {
         switch item {

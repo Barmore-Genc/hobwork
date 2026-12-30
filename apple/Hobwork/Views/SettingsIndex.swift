@@ -14,6 +14,9 @@ enum SettingsItem: CaseIterable {
         case appearance, notifications, app, connections, help, dangerZone
     }
 
+    /// What a hob can reach on the device: one row on the Settings page, four sections behind it.
+    static let deviceAccess: [SettingsItem] = [.alarms, .focus, .nfc, .health]
+
     var group: Group {
         switch self {
         case .appearance, .textSize: .appearance

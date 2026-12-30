@@ -87,8 +87,9 @@ struct FavoriteHobsView: View {
                                     .accessibilityHidden(true)
                                 Text(HobGrid.displayName(hob))
                                     .font(.caption2)
-                                    .lineLimit(2)
-                                    .minimumScaleFactor(0.7)
+                                    // One word is drawn smaller, never broken with a hyphen.
+                                    .lineLimit(HobGrid.displayName(hob).contains(" ") ? 2 : 1)
+                                    .minimumScaleFactor(0.6)
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)

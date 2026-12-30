@@ -125,16 +125,21 @@ enum NotificationCategories {
         prefix + notificationID
     }
 
+    /// Alerts without actions share one category per kind of alert, outside `prefix`, so
+    /// registering one never touches another alert's category.
+    static let kindPrefix = "hobworkkind."
+
     static func category(for payload: NotificationPayload) -> UNNotificationCategory {
         let buttons = (payload.actions ?? []).map { action in
             UNNotificationAction(identifier: action.id, title: action.title, options: action.options)
         }
+        let name = buttons.isEmpty ? kindPrefix + hiddenPreviewText(project: payload.project) : identifier(for: payload.id)
         #if os(iOS)
         return UNNotificationCategory(
-            identifier: identifier(for: payload.id), actions: buttons, intentIdentifiers: [],
+            identifier: name, actions: buttons, intentIdentifiers: [],
             hiddenPreviewsBodyPlaceholder: hiddenPreviewText(project: payload.project), options: [])
         #else
-        return UNNotificationCategory(identifier: identifier(for: payload.id), actions: buttons, intentIdentifiers: [])
+        return UNNotificationCategory(identifier: name, actions: buttons, intentIdentifiers: [])
         #endif
     }
 
@@ -150,6 +155,20 @@ enum NotificationCategories {
         }
     }
 
+    /// The set to register. Only an alert with actions clears out old categories: an alert
+    /// without them can arrive while another one is still on its way to Notification Center.
+    static func adding(
+        _ category: UNNotificationCategory, to existing: Set<UNNotificationCategory>, delivered: Set<String>
+    ) -> Set<UNNotificationCategory> {
+        let clears = category.identifier.hasPrefix(prefix)
+        var categories = existing.filter {
+            $0.identifier != category.identifier
+                && (!clears || !$0.identifier.hasPrefix(prefix) || delivered.contains($0.identifier))
+        }
+        categories.insert(category)
+        return categories
+    }
+
     /// Registers the category of a notification, with or without actions, and returns its identifier.
     /// Categories of notifications no longer in Notification Center are dropped, so they
     /// do not pile up.
@@ -157,11 +176,7 @@ enum NotificationCategories {
         let center = UNUserNotificationCenter.current()
         let category = category(for: payload)
         let delivered = Set(await center.deliveredNotifications().map(\.request.content.categoryIdentifier))
-        let existing = await center.notificationCategories()
-        var categories = existing.filter {
-            $0.identifier != category.identifier && (!$0.identifier.hasPrefix(prefix) || delivered.contains($0.identifier))
-        }
-        categories.insert(category)
+        let categories = adding(category, to: await center.notificationCategories(), delivered: delivered)
         center.setNotificationCategories(categories)
         // The setter returns before the change lands; reading back waits for it, so the
         // notification shown next already has its buttons.

@@ -79,7 +79,7 @@ struct HobActivityCompactTrailing: View {
 
     @ViewBuilder private var narrow: some View {
         switch HobIslandShape(state: state) {
-        case .short(let value): Text(value).font(.caption2.monospacedDigit()).lineLimit(1).frame(maxWidth: 28)
+        case .short(let value): Text(value).font(.caption2.monospacedDigit()).minimumScaleFactor(0.7).frame(maxWidth: 28)
         case .ring: HobActivityRing(state: state, tint: tint) { EmptyView() }
         case .icon: EmptyView()
         }
@@ -142,11 +142,14 @@ struct HobActivityRing<Center: View>: View {
 
 extension HobIslandShape {
     init(state: HobworkActivityAttributes.ContentState) {
-        self.init(value: state.value, progress: state.progress, start: state.startDate, end: state.endDate)
+        self.init(
+            value: state.value, progress: state.progress, start: state.startDate, end: state.endDate,
+            stillRunning: state.stillRunning)
     }
 
     static func hasProgress(_ state: HobworkActivityAttributes.ContentState) -> Bool {
-        state.stillRunning != true && hasProgress(progress: state.progress, start: state.startDate, end: state.endDate)
+        hasProgress(
+            progress: state.progress, start: state.startDate, end: state.endDate, stillRunning: state.stillRunning)
     }
 }
 

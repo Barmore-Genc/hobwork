@@ -14,6 +14,29 @@ struct HigTests {
         #expect(HobIslandShape(value: "Printing", progress: nil, start: nil, end: nil) == .icon)
     }
 
+    @Test func somethingStillRunningPastItsEndShowsNoRing() {
+        let start = Date(timeIntervalSince1970: 0)
+        let end = start.addingTimeInterval(60)
+        #expect(HobIslandShape(value: nil, progress: nil, start: start, end: end, stillRunning: true) == .icon)
+        #expect(HobIslandShape(value: nil, progress: 1, start: nil, end: nil, stillRunning: true) == .icon)
+        #expect(!HobIslandShape.hasProgress(progress: nil, start: start, end: end, stillRunning: true))
+    }
+
+    @Test func anAlertWithoutActionsKeepsEveryOtherCategory() {
+        let withButtons = NotificationCategories.category(
+            for: NotificationPayload(id: "a", project: "spools", actions: [NotificationAction(id: "ok", title: "OK")]))
+        let plain = NotificationCategories.category(for: NotificationPayload(id: "b", project: "lawn", actions: nil))
+        #expect(!plain.identifier.hasPrefix(NotificationCategories.prefix))
+        // "a" is not in Notification Center yet: it must still be there afterwards.
+        let after = NotificationCategories.adding(plain, to: [withButtons], delivered: [])
+        #expect(Set(after.map(\.identifier)) == [withButtons.identifier, plain.identifier])
+        // And the next alert with actions leaves the shared one alone.
+        let next = NotificationCategories.category(
+            for: NotificationPayload(id: "c", project: "mam", actions: [NotificationAction(id: "ok", title: "OK")]))
+        let later = NotificationCategories.adding(next, to: after, delivered: [])
+        #expect(Set(later.map(\.identifier)) == [plain.identifier, next.identifier])
+    }
+
     @Test func aHiddenAlertSaysItsKind() {
         let payload = NotificationPayload(id: "n", project: "spools", actions: nil)
         let category = NotificationCategories.category(for: payload)

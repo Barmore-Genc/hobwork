@@ -1,7 +1,8 @@
 import { existsSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { join } from 'node:path'
-import { defaultIcon, ICONS_DIR, iconFile, LIST_ICON_SIZE, letterIconSvg } from '../../../packages/sdk/src/icons/icon.ts'
+import { defaultIcon, ICONS_DIR, iconFile, LARGE_ICON_SIZE, LIST_ICON_SIZE, letterIconSvg } from '../../../packages/sdk/src/icons/icon.ts'
+import { largeIconSize } from '../runtime/project-ui.ts'
 import { AccessError, parseAccess, type Access } from '../access.ts'
 import { createAgentToken, getAgent, listAgents, MAX_AGENT_NAME, revokeAgentToken } from '../agents.ts'
 import type { AppTarget } from '../apps/origins.ts'
@@ -498,10 +499,11 @@ export function createApiRoutes(options: {
       handle: async ({ req, res, params, query }) => {
         const project = requireProjectByName(host, params[0]!)
         const size = queryInt(query, 'size') ?? LIST_ICON_SIZE
-        const iconSize = [32, 64, 180, 192, 512].includes(size) ? size : LIST_ICON_SIZE
+        const iconSize = [32, 64, 180, 192, 512, 1024].includes(size) ? size : LIST_ICON_SIZE
         // Never builds: a list of projects must not start builds for each of them.
         const build = await runtime?.storedBuild(project.name).catch(() => undefined)
-        const path = build && join(build, ICONS_DIR, iconFile(iconSize))
+        const served = build && iconSize === LARGE_ICON_SIZE ? largeIconSize(build) : iconSize
+        const path = build && join(build, ICONS_DIR, iconFile(served))
         const stats = path ? fileStats(path) : undefined
         if (path && stats) return sendFile(req, res, path, stats, 'no-cache', { 'x-content-type-options': 'nosniff' })
         const svg = Buffer.from(letterIconSvg(defaultIcon(project.name)))

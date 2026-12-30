@@ -11,6 +11,7 @@ import {
   ICONS_DIR,
   iconFile,
   iconSource,
+  LARGE_ICON_SIZE,
   letterIconSvg,
   twemojiName,
   type LetterIcon,
@@ -25,7 +26,7 @@ const TRANSPARENT = { r: 0, g: 0, b: 0, alpha: 0 }
 const EMOJI_INSET = 0.16
 
 // Emoji are drawn from Twemoji rather than a font, so an icon looks the same
-// everywhere and stays sharp at 512px.
+// everywhere and stays sharp at any size.
 function twemoji(emoji: string): Buffer {
   const dir = dirname(require.resolve('@twemoji/svg/package.json'))
   const name = twemojiName(emoji)
@@ -83,17 +84,23 @@ export async function renderIcons(options: { dir: string; project: string }): Pr
   const config = parseHobworkJson(readFileSync(join(options.dir, 'hobwork.json'), 'utf8')) as { icon?: unknown }
   const source = iconSource(options.project, config.icon)
   let render: (size: number) => Promise<Buffer>
+  let sizes: readonly number[] = ICON_SIZES
   if ('letter' in source) render = (size) => renderLetter(source, size)
   else {
     const data = 'emoji' in source ? twemoji(source.emoji) : projectImage(options.dir, source.path)
     const inset = 'emoji' in source ? EMOJI_INSET : 0
+    // A vector stays sharp at any size; a raster is only ever scaled down to the largest icon.
+    const meta = await sharp(data).metadata().catch(() => undefined)
+    if (meta && meta.format !== 'svg' && Math.max(meta.width ?? 0, meta.height ?? 0) < LARGE_ICON_SIZE) {
+      sizes = ICON_SIZES.filter((size) => size !== LARGE_ICON_SIZE)
+    }
     render = (size) =>
       size === FAVICON_SIZE ? renderImage(data, size, { inset: 0, opaque: false }) : renderImage(data, size, { inset, opaque: true })
   }
-  const pngs = await Promise.all(ICON_SIZES.map(render))
+  const pngs = await Promise.all(sizes.map(render))
 
   rmSync(join(options.dir, 'dist', '_hobwork'), { recursive: true, force: true })
   const out = join(options.dir, 'dist', ICONS_DIR)
   mkdirSync(out, { recursive: true })
-  ICON_SIZES.forEach((size, i) => writeFileSync(join(out, iconFile(size)), pngs[i]!))
+  sizes.forEach((size, i) => writeFileSync(join(out, iconFile(size)), pngs[i]!))
 }

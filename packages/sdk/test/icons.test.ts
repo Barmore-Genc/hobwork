@@ -55,6 +55,7 @@ test('renders an emoji on a background, and without one for the favicon', async 
   project('🧵')
   await renderIcons({ dir, project: 'filament' })
   expect(readdirSync(join(dir, 'dist', ICONS_DIR)).sort()).toEqual([
+    'icon-1024.png',
     'icon-180.png',
     'icon-192.png',
     'icon-32.png',
@@ -77,6 +78,16 @@ test('renders a project image and replaces stale icons from the build', async ()
   expect(await pixel(192, 96, 96)).toEqual([255, 0, 0, 255])
   // A wide image is fit into the square, with the background above and below.
   expect(await pixel(192, 96, 5)).toEqual([0xf5, 0xf7, 0xf2, 255])
+})
+
+test('never scales a smaller image up to the 1024px icon', async () => {
+  mkdirSync(join(dir, 'ui'))
+  project('ui/icon.png')
+  for (const [width, made] of [[512, false], [1024, true]] as const) {
+    await sharp({ create: { width, height: width, channels: 4, background: '#ff0000' } }).png().toFile(join(dir, 'ui/icon.png'))
+    await renderIcons({ dir, project: 'filament' })
+    expect(readdirSync(join(dir, 'dist', ICONS_DIR)).includes('icon-1024.png')).toBe(made)
+  }
 })
 
 test('renders an SVG sharp at every size', async () => {

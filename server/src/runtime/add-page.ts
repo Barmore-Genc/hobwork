@@ -33,16 +33,16 @@ export function step(icon: string, text: string): string {
 // own menus. Safari adds the page it is on, and this page has the hob's
 // manifest, so the icon opens the hob itself. The steps are at the top because
 // Safari's menus cover the rest of the page.
-export function addPage(project: string, hasIcons: boolean): string {
+export function addPage(project: string, iconSize: number | undefined): string {
   const name = project.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`)
-  const icon = `/${ICONS_DIR}/${iconFile(512)}`
+  const icon = `/${ICONS_DIR}/${iconFile(iconSize ?? 512)}`
   return `<!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${name}</title>
-<link rel="manifest" href="/_hobwork/manifest.webmanifest">${hasIcons ? `\n<link rel="apple-touch-icon" href="${icon}">` : ''}
+<link rel="manifest" href="/_hobwork/manifest.webmanifest">${iconSize !== undefined ? `\n<link rel="apple-touch-icon" href="${icon}">` : ''}
 <style>
 ${STEPS_STYLE}.start { position: fixed; bottom: 10px; left: 26%; translate: -50%; text-align: center; font-weight: 700; color: var(--accent); animation: bob 1s ease-in-out infinite alternate }
 .start svg { display: block; margin: 0 auto }
@@ -51,7 +51,7 @@ ${STEPS_STYLE}.start { position: fixed; bottom: 10px; left: 26%; translate: -50%
 </style>
 </head>
 <body>
-<header>${hasIcons ? `<img src="${icon}" alt="">` : ''}<h1>Put ${name} on your home screen</h1></header>
+<header>${iconSize !== undefined ? `<img src="${icon}" alt="">` : ''}<h1>Put ${name} on your home screen</h1></header>
 <ol>
 ${[
   step(MENU, 'Tap this at the <b>bottom left</b>, next to the web address'),

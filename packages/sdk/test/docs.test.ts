@@ -142,6 +142,7 @@ test('host docs corpus has stable ids, categories, frontmatter, links and comman
       'handlers',
       'tools',
       'ui',
+      'ui-data',
       'troubleshooting',
     ].sort(),
   )
@@ -155,7 +156,7 @@ test('host docs corpus has stable ids, categories, frontmatter, links and comman
     { category: 'security', ids: ['secrets-network'] },
     { category: 'tools', ids: ['tools'] },
     { category: 'troubleshooting', ids: ['troubleshooting'] },
-    { category: 'ui', ids: ['ui'] },
+    { category: 'ui', ids: ['ui', 'ui-data'] },
     { category: 'workflow', ids: ['workflow'] },
   ])
 

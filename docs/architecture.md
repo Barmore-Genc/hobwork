@@ -253,7 +253,7 @@ The SDK API is the context rather than imported functions, so handler bundles co
 
 ### Dependencies
 
-The guest image contains one **platform dependency set** (React, Tailwind, Vite, Vitest, TypeScript, oxlint, zod, date-fns and similar) on the VM's own disk. Every hob uses the same versions, so they are updated together.
+The guest image contains one **platform dependency set** (React, Tailwind, Vite, Vitest, TypeScript, oxlint, zod, date-fns, TanStack Query, TanStack Router, Zustand, zundo and similar) on the VM's own disk. Every hob uses the same versions, so they are updated together.
 
 - Updating the platform set means rebuilding the image. Deployed builds bundle their dependencies (see [Runtime](#runtime)), so they keep running unchanged; each hob's next workspace, pipeline run or build uses the new versions.
 - Hobs can add extra npm packages in their `package.json`, installed on top of the platform set. This is allowed but discouraged, and `AGENTS.md` says so.

@@ -29,7 +29,7 @@ Guide ids are file paths under `/opt/hobwork/docs` without `.md`; `README.md` is
 - **Runtime and modes**: [runtime](runtime.md) — choose/switch `vm`, `container` or `wasm` per version; [modes](modes.md) — app vs handler mode; [entrypoints](entrypoints.md) — `hobwork.json` entrypoint/port/health/scripts and auto-detection.
 - **Backends**: [runtime-vm](runtime-vm.md), [runtime-container](runtime-container.md), [runtime-wasm](runtime-wasm.md).
 - **Building and workflow**: [builds](builds.md) — pipeline steps, language commands, builder containers, artifacts, Wasm build/validation, workspace `hobwork build`/`hobwork test`; [workflow](workflow.md) — branches, previews, merge/versions, logs/invoke, auto-revert, migration dry-run.
-- **Platform rules**: [secrets-network](secrets-network.md), [data](data.md), [handlers](handlers.md), [tools](tools.md), [ui](ui.md).
+- **Platform rules**: [secrets-network](secrets-network.md), [data](data.md), [handlers](handlers.md), [tools](tools.md), [ui](ui.md), [ui-data](ui-data.md) — server data, routing and local state in hob UIs.
 - **When something fails**: [troubleshooting](troubleshooting.md) — errors and limitations.
 
 ## Keep in mind

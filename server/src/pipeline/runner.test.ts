@@ -100,6 +100,9 @@ test('installs only when the project has dependencies outside the platform set',
 
   expect(platformPackages().has('react')).toBe(true)
   expect(platformPackages().has('@hobwork/sdk')).toBe(true)
+  for (const name of ['@tanstack/react-query', '@tanstack/react-router', '@tanstack/react-query-persist-client', '@tanstack/query-sync-storage-persister', 'zustand', 'zundo']) {
+    expect(platformPackages().has(name)).toBe(true)
+  }
   expect(extraDependencies({ dependencies: { react: '^19' }, devDependencies: { vitest: '^4', 'left-pad': '1' } })).toEqual([
     'left-pad',
   ])

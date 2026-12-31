@@ -28,5 +28,6 @@ category: ui
 - For drag and drop use pointer events (e.g. `@dnd-kit` with `PointerSensor`), not HTML drag-and-drop (touch broken in app).
 - Uploads/large files: use `uploads` in `hobwork.json` and `files.upload`/upload tokens instead of routes (route body 10 MB); serve stored files with `static` mounts rather than routes returning bytes. See [data](data.md).
 - Widget/intents/share/appLinks: declare in `hobwork.json` (`widget.route`, `intents`, `share`, `appLinks`); see schema and [handlers](handlers.md). Hob UI libraries: any npm package may be added; prefer platform set.
+- Server data, screen addresses and local state: [ui-data](ui-data.md) — TanStack Query, TanStack Router, Zustand with zundo and persist.
 
 See [handlers](handlers.md), [data](data.md) and [tools](tools.md).

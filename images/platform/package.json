@@ -6,6 +6,10 @@
   "dependencies": {
     "@bytecodealliance/componentize-js": "0.25.1",
     "@bytecodealliance/jco": "1.44.0",
+    "@tanstack/query-sync-storage-persister": "5.109.0",
+    "@tanstack/react-query": "5.109.0",
+    "@tanstack/react-query-persist-client": "5.109.0",
+    "@tanstack/react-router": "1.172.1",
     "@tailwindcss/vite": "4.3.3",
     "@twemoji/svg": "15.0.0",
     "@types/node": "24.19.0",
@@ -22,6 +26,8 @@
     "typescript": "6.0.3",
     "vite": "8.3.1",
     "vitest": "4.1.11",
-    "zod": "4.6.5"
+    "zod": "4.6.5",
+    "zundo": "2.3.0",
+    "zustand": "5.1.1"
   }
 }

@@ -412,6 +412,16 @@ test('app origins serve only the UI, never handler bundles or other files', asyn
   expect((await send('http://a.b.apps.hobwork.test/', { headers: page })).status).toBe(404)
 })
 
+test('a build with a 1024px icon offers it to the home screen', async () => {
+  const icons = 'mkdir -p dist/_hobwork/icons && for s in 32 180 192 512 1024; do printf png > dist/_hobwork/icons/icon-$s.png; done'
+  await release('sleep', { 'package.json': fakePackageJson({ build: `${BUILD} && ${icons}` }), 'hobwork.json': JSON.stringify(HOBWORK_JSON) })
+  const { cookie } = signedIn(host)
+  const html = await send(`${SLEEP}/`, { headers: { ...page, cookie: appSessionCookie(host, cookie, 'sleep') } })
+  expect(html.body).toContain('<link rel="apple-touch-icon" href="/_hobwork/icons/icon-1024.png">')
+  const manifest = await send(`${SLEEP}/_hobwork/manifest.webmanifest`)
+  expect(JSON.parse(manifest.body).icons.map((icon: { sizes: string }) => icon.sizes)).toEqual(['192x192', '512x512', '1024x1024'])
+})
+
 test('app origins serve the icons the build rendered, and a manifest, without a session', async () => {
   // Stands in for the icon renderer, which the host pipeline backend does not run.
   const icons = 'mkdir -p dist/_hobwork/icons && for s in 32 180 192 512; do printf png > dist/_hobwork/icons/icon-$s.png; done'

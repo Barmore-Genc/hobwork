@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import { extname, join, sep } from 'node:path'
-import { FAVICON_SIZE, ICONS_DIR, iconFile } from '../../../packages/sdk/src/icons/icon.ts'
+import { FAVICON_SIZE, ICONS_DIR, iconFile, LARGE_ICON_SIZE } from '../../../packages/sdk/src/icons/icon.ts'
 import { contentSecurityPolicy, type CspSources } from './csp.ts'
 import { fileStats, sendFile, within } from '../static.ts'
 import { ADD_PAGE_PATH, addPage } from './add-page.ts'
@@ -33,16 +33,22 @@ function hasIcons(build: string): boolean {
   return fileStats(join(build, ICONS_DIR, iconFile(FAVICON_SIZE))) !== undefined
 }
 
-const ICON_LINKS =
+// The largest home screen icon a build has: builds from before 1024px icons,
+// and hobs whose icon image is smaller, stop at 512px.
+export function largeIconSize(build: string): number {
+  return fileStats(join(build, ICONS_DIR, iconFile(LARGE_ICON_SIZE))) ? LARGE_ICON_SIZE : 512
+}
+
+const iconLinks = (size: number) =>
   `<link rel="icon" type="image/png" sizes="${FAVICON_SIZE}x${FAVICON_SIZE}" href="${ICONS_PREFIX}${iconFile(FAVICON_SIZE)}">` +
-  `<link rel="apple-touch-icon" href="${ICONS_PREFIX}${iconFile(512)}">` +
+  `<link rel="apple-touch-icon" href="${ICONS_PREFIX}${iconFile(size)}">` +
   `<link rel="manifest" href="${MANIFEST_PATH}">`
 
 // The page is served for every client-side route, so relative URLs
 // (./assets/..., api/...) must resolve against the app's root rather than the
 // current path. Icon links go first, so the page's own links win.
-function withHead(html: string, options: { base: string; icons: boolean; push: boolean }): string {
-  const tags = (/<base[\s>]/i.test(html) ? '' : `<base href="${options.base}">`) + (options.icons ? ICON_LINKS : '')
+function withHead(html: string, options: { base: string; icons: number | undefined; push: boolean }): string {
+  const tags = (/<base[\s>]/i.test(html) ? '' : `<base href="${options.base}">`) + (options.icons ? iconLinks(options.icons) : '')
   const head = /<head(\s[^>]*)?>/i.exec(html)
   const page = head ? html.slice(0, head.index + head[0].length) + tags + html.slice(head.index + head[0].length) : tags + html
   if (!options.push) return page
@@ -59,7 +65,7 @@ function sendIndex(req: IncomingMessage, res: ServerResponse, options: UiOptions
     res.writeHead(303, { ...uiHeaders(frameAncestors, csp), location: retried, 'cache-control': 'no-store' }).end()
     return
   }
-  const page = withHead(readFileSync(path, 'utf8'), { base: '/', icons: hasIcons(build), push: options.push ?? false })
+  const page = withHead(readFileSync(path, 'utf8'), { base: '/', icons: hasIcons(build) ? largeIconSize(build) : undefined, push: options.push ?? false })
   const html = Buffer.from(withStartFallback(page, req.url ?? '/'))
   res.writeHead(200, {
     ...uiHeaders(frameAncestors, csp),
@@ -85,7 +91,7 @@ export function serveAppIcons(
     return
   }
   if (pathname === MANIFEST_PATH) {
-    const sizes = build && hasIcons(build) ? [192, 512] : []
+    const sizes = build && hasIcons(build) ? [...new Set([192, 512, largeIconSize(build)])] : []
     const manifest = Buffer.from(
       JSON.stringify({
         name: options.project,
@@ -106,7 +112,7 @@ export function serveAppIcons(
     return
   }
   if (pathname === ADD_PAGE_PATH) {
-    const html = Buffer.from(addPage(options.project, build !== undefined && hasIcons(build)))
+    const html = Buffer.from(addPage(options.project, build !== undefined && hasIcons(build) ? largeIconSize(build) : undefined))
     res.writeHead(200, {
       ...uiHeaders(frameAncestors),
       'content-type': 'text/html; charset=utf-8',

@@ -5,7 +5,10 @@
 // Favicon, apple-touch-icon, and the web manifest's icons. The project list
 // uses 192 too.
 // 64px is for notification banners.
-export const ICON_SIZES = [32, 64, 180, 192, 512] as const
+export const ICON_SIZES = [32, 64, 180, 192, 512, 1024] as const
+// The home screen, manifest and notification picture. A raster source smaller
+// than this is not scaled up, so builds may lack it and serve the 512px one.
+export const LARGE_ICON_SIZE = 1024
 export const FAVICON_SIZE = 32
 export const LIST_ICON_SIZE = 192
 export const NOTIFICATION_ICON_SIZE = 64

@@ -33,7 +33,8 @@ import { GIT_PREFIX, handleGit } from './git-http.ts'
 import type { HomeAssistant } from './homeassistant/client.ts'
 import type { HomeAssistantSettings } from './homeassistant/settings.ts'
 import type { Host } from './host.ts'
-import { ICONS_DIR, iconFile } from '../../packages/sdk/src/icons/icon.ts'
+import { ICONS_DIR, iconFile, LARGE_ICON_SIZE } from '../../packages/sdk/src/icons/icon.ts'
+import { largeIconSize } from './runtime/project-ui.ts'
 import { getProject } from './projects.ts'
 import { json, refuseUpgrade } from './http.ts'
 import { createLiveSockets } from './live.ts'
@@ -168,7 +169,7 @@ export function createApp(
     projectIcon: async (project, size) => {
       if (!getProject(host, project)) return undefined
       const build = await options.runtime?.storedBuild(project).catch(() => undefined)
-      return build && join(build, ICONS_DIR, iconFile(size))
+      return build && join(build, ICONS_DIR, iconFile(size === LARGE_ICON_SIZE ? largeIconSize(build) : size))
     },
   })
   const deviceSockets = createDeviceSockets({ db: host.db, allowlist: web.allowlist, devices })

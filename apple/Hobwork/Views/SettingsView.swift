@@ -27,8 +27,17 @@ struct SettingsView: View {
                 if items.isEmpty {
                     Section { Text("No settings match") }
                 }
-                ForEach(items, id: \.self) { item in row(item) }
+                #if os(iOS)
+                    // Unless searching, everything a permission governs sits on its own page.
+                    let grouped = query.trimmingCharacters(in: .whitespaces).isEmpty
+                    ForEach(items.filter { !grouped || !SettingsItem.permissionPage.contains($0) || $0 == .notifications }, id: \.self) { item in
+                        if grouped, item == .notifications { permissionsLink } else { row(item) }
+                    }
+                #else
+                    ForEach(items, id: \.self) { item in row(item) }
+                #endif
             }
+            .environment(\.defaultMinListRowHeight, 52)
             .formStyle(.grouped)
             .searchable(text: $query, prompt: "Search settings")
             .onChange(of: permissions.states) { Task { await model.refreshCapabilities() } }
@@ -36,7 +45,7 @@ struct SettingsView: View {
                 .navigationDestination(isPresented: Bindable(model).keysOpen) {
                     KeysView(model: model)
                 }
-                .navigationTitle("This \(DeviceModel.name)")
+                .navigationTitle("Settings")
                 .navigationBarTitleDisplayMode(.inline)
             #endif
             #if os(macOS)
@@ -67,6 +76,30 @@ struct SettingsView: View {
             .frame(minWidth: 420, idealWidth: 480, minHeight: 360, idealHeight: 520)
         #endif
     }
+
+    #if os(iOS)
+        private var permissionsLink: some View {
+            Section {
+                NavigationLink {
+                    Form {
+                        ForEach(SettingsItem.visible(query: "", paired: model.pairing != nil).filter(SettingsItem.permissionPage.contains), id: \.self) { row($0) }
+                    }
+                    .formStyle(.grouped)
+                    .navigationTitle("Permissions")
+                    .alert(model.nfcNotice ?? "", isPresented: nfcNoticeShown) {
+                        Button("OK") {}
+                    }
+                } label: {
+                    LabeledContent {
+                        let count = permissions.needingAttention
+                        Text(count == 0 ? "" : "\(count) need\(count == 1 ? "s" : "") attention")
+                    } label: {
+                        Label("Permissions", systemImage: "hand.raised")
+                    }
+                }
+            }
+        }
+    #endif
 
     @ViewBuilder private func row(_ item: SettingsItem) -> some View {
         switch item {
@@ -123,7 +156,7 @@ struct SettingsView: View {
                 NavigationLink {
                     HobPermissionsView(router: model.web.bridge.router)
                 } label: {
-                    Label("Hob Permissions", systemImage: "hand.raised")
+                    Label("Hob Permissions", systemImage: "checklist")
                 }
             } footer: {
                 Text("Hobs ask before they use the camera, read your clipboard, write NFC tags or set alarms and timers.")
@@ -191,7 +224,6 @@ struct SettingsView: View {
                     }
                 } label: {
                     LabeledContent("Version", value: copied ? "Copied" : AppModel.appVersion)
-                        .frame(minHeight: 44)
                 }
                 .foregroundStyle(.primary)
                 .accessibilityHint("Copies the version and build number")
@@ -211,8 +243,6 @@ struct SettingsView: View {
                             }
                         }
                     }
-            } header: {
-                Text("Danger zone")
             } footer: {
                 Text(SignOutQuestion.consequence)
             }
@@ -226,7 +256,6 @@ struct SettingsView: View {
             } label: {
                 Text(title)
             }
-            .frame(minHeight: 44)
         }
     }
 
@@ -289,7 +318,7 @@ private struct FocusSection: View {
 
     var body: some View {
         Section {
-            LabeledContent("Focus", value: labels.setUp ? "Set up" : "Not set up")
+            LabeledContent("Focus filter", value: labels.setUp ? "Added" : "None")
             if !labels.active.isEmpty {
                 LabeledContent("Active", value: labels.active.joined(separator: ", "))
             }

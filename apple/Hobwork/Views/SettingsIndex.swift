@@ -14,6 +14,9 @@ enum SettingsItem: CaseIterable {
         case appearance, notifications, app, connections, help, dangerZone
     }
 
+    /// Everything a system permission governs: one row on the Settings page, one page behind it.
+    static let permissionPage: [SettingsItem] = [.notifications, .alarms, .focus, .nfc, .health, .permissions]
+
     var group: Group {
         switch self {
         case .appearance, .textSize: .appearance
@@ -58,7 +61,7 @@ enum SettingsItem: CaseIterable {
         case .health: ["steps", "sleep", "heart"]
         case .faceID: ["face", "lock", "biometric", "passcode", "privacy"]
         case .hobPermissions: ["camera", "clipboard", "allow", "ask", "permission"]
-        case .permissions: ["camera", "photos", "microphone", "location", "face id", "nfc", "live activities", "background", "allow", "settings"]
+        case .permissions: ["camera", "photos", "microphone", "location", "face id", "live activities", "background", "allow", "settings"]
         case .connection: ["host", "address", "device name", "reconnect", "server"]
         case .keys: ["key", "token", "secret", "api"]
         case .siri: ["shortcuts", "voice", "open a hob"]

@@ -135,7 +135,7 @@ private struct AlarmRow: View {
         case .pause: "Pause"
         case .resume: "Resume"
         case .stop: "Stop"
-        case .cancel: "Cancel"
+        case .cancel: "Delete Alarm"
         }
     }
 

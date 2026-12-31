@@ -31,7 +31,7 @@
 
         var body: some View {
             WebScreen(web: web)
-                .navigationTitle(hob ?? web.title ?? "Hobwork")
+                .navigationTitle(hob.map(HobGrid.displayName) ?? web.title ?? "Hobwork")
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar(.hidden, for: .tabBar)
                 .toolbar(Self.showsBar(fullScreen: web.fullScreen) ? .automatic : .hidden, for: .navigationBar)

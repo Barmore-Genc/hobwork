@@ -31,11 +31,14 @@ struct LargeTextLayoutTests {
         return try String(contentsOf: root.appendingPathComponent(path), encoding: .utf8)
     }
 
-    @Test func demoStripStacksInsteadOfBreakingWordsAtLargeText() throws {
-        #expect(try source("Hobwork/Demo/DemoViews.swift").contains("ViewThatFits(in: .horizontal)"))
+    @Test func exitDemoSitsInTheTopBar() throws {
+        let views = try source("Hobwork/Demo/DemoViews.swift")
+        #expect(views.contains("ToolbarItem(placement: .topBarTrailing)"))
+        #expect(views.contains("Button(\"Exit Demo\") { model.exitDemo() }"))
+        #expect(!views.contains("safeAreaInset"))
     }
 
     @Test func hobTilesGrowWithAccessibilityTextSizes() throws {
-        #expect(try source("Hobwork/Views/HobsView.swift").contains("maxHeight: textSize.isAccessibilitySize ? nil : 136"))
+        #expect(try source("Hobwork/Views/HobsView.swift").contains("maxHeight: textSize.isAccessibilitySize ? nil : 116"))
     }
 }

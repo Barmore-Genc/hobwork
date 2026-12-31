@@ -30,6 +30,9 @@ final class HostSmokeTests: XCTestCase {
         XCTAssertTrue(approve.waitForExistence(timeout: 15), "the pairing page did not load")
         approve.tap()
 
+        // The app says why before the system asks.
+        let why = app.alerts.buttons["Allow"]
+        if why.waitForExistence(timeout: 10) { why.tap() }
         let allow = springboard.buttons["Allow"]
         if allow.waitForExistence(timeout: 10) { allow.tap() }
 

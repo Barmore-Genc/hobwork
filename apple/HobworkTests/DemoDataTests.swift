@@ -23,8 +23,8 @@ struct DemoDataTests {
         #expect(cache.read().isEmpty)
         await model.load(api: nil)
         #expect(model.list == DemoData.hobs)
-        await model.toggleStar("pantry", api: nil)
-        #expect(model.isStarred("pantry"))
+        await model.toggleStar("Pantry", api: nil)
+        #expect(model.isStarred("Pantry"))
         model.clear()
         #expect(model.list.isEmpty)
     }

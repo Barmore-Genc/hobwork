@@ -59,7 +59,7 @@ enum HobSender {
         let sender = INPerson(
             personHandle: INPersonHandle(value: id, type: .unknown),
             nameComponents: nil,
-            displayName: content.title.isEmpty ? hob : content.title,
+            displayName: content.title.isEmpty ? hob.split(separator: "-").map(\.localizedCapitalized).joined(separator: " ") : content.title,
             image: image,
             contactIdentifier: nil,
             customIdentifier: id

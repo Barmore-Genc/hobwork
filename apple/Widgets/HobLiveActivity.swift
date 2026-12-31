@@ -14,31 +14,37 @@ struct HobLiveActivity: Widget {
             let state = context.state
             let tint = Color(hex: state.tint) ?? .accentColor
             return DynamicIsland {
+                // The island is 160 points high. The subtitle sits beside the icon so the
+                // buttons below are never pushed past the bottom edge.
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 6) {
-                        HobActivityBadge(state: state, pictureSize: 36)
-                        Text(state.title)
-                            .font(.headline)
+                        HobActivityBadge(state: state, pictureSize: 28)
+                        HobActivitySubtitle(state: state)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
                             .lineLimit(2)
+                            .minimumScaleFactor(0.8)
                     }
+                    .padding(.leading, 6)
                     .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     HobActivityFigure(state: state)
-                        .font(.title2.monospacedDigit())
+                        .font(.title3.monospacedDigit())
                         .frame(maxWidth: 110, alignment: .trailing)
+                        .padding(.trailing, 6)
                         .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    FittingActivity { fit in
-                        VStack(alignment: .leading, spacing: 8) {
-                            HobActivitySubtitle(state: state)
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(fit.subtitleLines)
-                            HobActivityProgress(state: state, tint: tint)
-                            HobActivityButton(attributes: context.attributes, state: state, tint: tint)
-                        }
+                    VStack(alignment: .leading, spacing: 4) {
+                        // The whole width, so a long title is not cut beside empty space.
+                        Text(state.title)
+                            .font(.headline)
+                            .lineLimit(2)
+                            .minimumScaleFactor(0.7)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                        HobActivityProgress(state: state, tint: tint)
+                        HobActivityButton(attributes: context.attributes, state: state, tint: tint)
                     }
                     .dynamicTypeSize(...ActivityFit.largestInIsland)
                 }
@@ -171,27 +177,30 @@ struct HobActivityView: View {
 
     private func layout(title titleLines: Int, subtitle subtitleLines: Int) -> some View {
         let tint = Color(hex: state.tint) ?? .accentColor
-        return VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .top, spacing: 10) {
-                HobActivityBadge(state: state, pictureSize: 56)
+        return VStack(alignment: .leading, spacing: 8) {
+            // The title has the whole width; the figure shares the line below with the subtitle.
+            HStack(spacing: 10) {
+                HobActivityBadge(state: state, pictureSize: 28)
                     .font(.title3)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(state.title)
-                        .font(.headline)
-                        .lineLimit(titleLines)
-                    HobActivitySubtitle(state: state)
-                        .font(.subheadline)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(subtitleLines)
-                }
+                Text(state.title)
+                    .font(.headline)
+                    .lineLimit(titleLines)
+                    .minimumScaleFactor(0.8)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
+                HobActivitySubtitle(state: state)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(subtitleLines)
                 Spacer(minLength: 8)
-                VStack(alignment: .trailing, spacing: 2) {
-                    HobActivityFigure(state: state)
-                        .font(.title.monospacedDigit().weight(.semibold))
-                    HobActivityFigureLabel(state: state)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
+                HobActivityFigureLabel(state: state)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                HobActivityFigure(state: state)
+                    .font(.title2.monospacedDigit().weight(.semibold))
+                    // A timer takes all the width it is offered, which left the subtitle none.
+                    .frame(maxWidth: 130, alignment: .trailing)
             }
             HobActivityProgress(state: state, tint: tint)
             HobActivityButton(attributes: attributes, state: state, tint: tint)
@@ -246,7 +255,8 @@ struct HobActivitySubtitle: View {
         if state.stillRunning == true, let end = state.endDate {
             Text("Still running, ends \(end, style: .time)")
         } else if let subtitle = state.subtitle {
-            Text(subtitle)
+            // A number and its unit stay on one line.
+            Text(subtitle.replacingOccurrences(of: " °", with: "\u{00a0}°"))
         }
     }
 }
@@ -286,7 +296,8 @@ struct HobActivityFigureLabel: View {
         if state.value != nil, let label = state.valueLabel {
             Text(label)
         } else if state.value == nil, state.countsUp == true, state.startDate != nil {
-            Text("burning")
+            // Only the hob's own word; counting up can mean anything.
+            if let label = state.valueLabel { Text(label) }
         } else if state.value == nil, let end = state.endDate {
             if state.stillRunning == true {
                 Text("ends")
@@ -328,9 +339,6 @@ struct HobActivityButton: View {
                 if let button = state.secondButton { control(button, second: true) }
             }
             .font(.headline)
-            .buttonStyle(.borderedProminent)
-            .buttonBorderShape(.capsule)
-            .tint(tint)
         }
     }
 
@@ -339,10 +347,36 @@ struct HobActivityButton: View {
             Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open, second: second)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
+            .buttonStyle(ActivityButtonStyle(tint: tint, filled: !second))
         } else {
             Button(intent: LiveActivityButtonIntent(id: attributes.id, second: second)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
+            .buttonStyle(ActivityButtonStyle(tint: tint, filled: !second))
         }
+    }
+}
+
+/// One filled button at most, 44 points high, with black or white words, whichever reads on the hob's color.
+struct ActivityButtonStyle: ButtonStyle {
+    let tint: Color
+    let filled: Bool
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .lineLimit(2)
+            .minimumScaleFactor(0.8)
+            .padding(.horizontal, 12)
+            .frame(minHeight: 44)
+            .foregroundStyle(filled ? Self.words(on: tint) : Color.primary)
+            .background(filled ? tint : Color.primary.opacity(0.14), in: Capsule())
+            .opacity(configuration.isPressed ? 0.6 : 1)
+    }
+
+    static func words(on tint: Color) -> Color {
+        let color = tint.resolve(in: EnvironmentValues())
+        let luminance = 0.2126 * color.linearRed + 0.7152 * color.linearGreen + 0.0722 * color.linearBlue
+        // Above this, black has the higher contrast of the two.
+        return luminance > 0.18 ? .black : .white
     }
 }

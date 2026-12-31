@@ -15,7 +15,7 @@
             UIApplication.shared.shortcutItems = HobGrid.quickActionHobs(hobs).map {
                 UIApplicationShortcutItem(
                     type: quickActionType,
-                    localizedTitle: $0,
+                    localizedTitle: HobGrid.displayName($0),
                     localizedSubtitle: nil,
                     icon: UIApplicationShortcutIcon(systemImageName: "square.grid.2x2"),
                     userInfo: ["hob": $0 as NSString]
@@ -23,7 +23,7 @@
             }
             let items = hobs.map { hob -> CSSearchableItem in
                 let attributes = CSSearchableItemAttributeSet(contentType: .content)
-                attributes.title = hob.hob
+                attributes.title = HobGrid.displayName(hob.hob)
                 attributes.contentDescription = "Hob in Hobwork"
                 return CSSearchableItem(uniqueIdentifier: HobGrid.spotlightIdentifier(hob.hob), domainIdentifier: "hobs", attributeSet: attributes)
             }

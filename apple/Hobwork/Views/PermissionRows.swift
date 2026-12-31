@@ -25,6 +25,18 @@ final class PermissionsModel {
     func openSettings() {
         source.openSettings()
     }
+
+    /// Rows on the Permissions page that still have a button to press.
+    var needingAttention: Int {
+        ([.notifications, .timeSensitive, .alarms] + PermissionName.listed)
+            .filter(\.isOnThisPlatform)
+            .filter { name in
+                guard let state = states[name] else { return false }
+                let action = PermissionRowContent.make(name, state).action
+                return action == .allow || action == .openSettings
+            }
+            .count
+    }
 }
 
 extension PermissionName {
@@ -41,7 +53,7 @@ extension PermissionName {
     }
 
     /// Rows that sit in Settings under their own heading rather than in the Permissions list.
-    static let listed: [PermissionName] = [.camera, .microphone, .location, .faceID, .nfc, .liveActivities, .backgroundRefresh]
+    static let listed: [PermissionName] = [.camera, .microphone, .location, .faceID, .liveActivities, .backgroundRefresh]
 }
 
 /// One permission: its name, its real state, and the one button that fixes it.

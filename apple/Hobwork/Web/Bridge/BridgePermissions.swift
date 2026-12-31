@@ -67,7 +67,7 @@ final class BridgeGatekeeper {
         let pendingKey = "\(hob)\n\(permission.key)"
         if let task = pending[pendingKey] { return await task.value ?? false }
         let task = Task {
-            await prompter.ask(title: permission.title(origin.hob), message: permission.message, presenter: presenter)
+            await prompter.ask(title: permission.title(HobGrid.displayName(origin.hob)), message: permission.message, presenter: presenter)
         }
         pending[pendingKey] = task
         let allowed = await task.value

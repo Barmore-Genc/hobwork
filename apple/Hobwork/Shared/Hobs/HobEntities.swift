@@ -28,7 +28,7 @@ struct HobEntity: AppEntity {
 
     var displayRepresentation: DisplayRepresentation {
         let spoken = SiriPhrases.spoken(id)
-        return DisplayRepresentation(title: "\(id)", synonyms: spoken == id ? [] : ["\(spoken)"])
+        return DisplayRepresentation(title: "\(HobGrid.displayName(id))", synonyms: spoken == id ? [] : ["\(spoken)"])
     }
 }
 
@@ -65,7 +65,7 @@ struct HobIntentEntity: AppEntity {
     var intent: String { String(id.split(separator: "/", maxSplits: 1).dropFirst().first ?? "") }
 
     var displayRepresentation: DisplayRepresentation {
-        DisplayRepresentation(title: "\(title)", subtitle: "\(hob)")
+        DisplayRepresentation(title: "\(title)", subtitle: "\(HobGrid.displayName(hob))")
     }
 }
 

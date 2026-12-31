@@ -173,11 +173,11 @@ struct HomeKitBridgeTests {
         let router = router()
         #expect(await call(router, "homes")["ok"] == .bool(true))
         #expect(await call(router, "accessories", args(["home": "H1"]))["ok"] == .bool(true))
-        #expect(prompter.questions == ["Let “filament” see your Home?"])
+        #expect(prompter.questions == ["Let “Filament” see your Home?"])
 
         #expect(await call(router, "rename", args(["accessory": "A1", "name": "Lux"]))["ok"] == .bool(true))
         #expect(await call(router, "assignRoom", args(["accessory": "A1", "room": "Lair"]))["ok"] == .bool(true))
-        #expect(prompter.questions == ["Let “filament” see your Home?", "Let “filament” change your Home?"])
+        #expect(prompter.questions == ["Let “Filament” see your Home?", "Let “Filament” change your Home?"])
         #expect(permissions.all == [filament.permissionKey: ["homekit.read": true, "homekit.write": true]])
     }
 

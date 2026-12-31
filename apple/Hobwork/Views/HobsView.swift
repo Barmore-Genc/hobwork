@@ -8,6 +8,8 @@
 
         @State private var query = ""
         @State private var sizingText = false
+        @State private var askingAlerts = false
+        @AppStorage("declinedAlerts") private var declinedAlerts = false
         @Environment(\.dynamicTypeSize) private var textSize
 
         private var columns: [GridItem] {
@@ -75,7 +77,22 @@
                 }
                 .presentationDetents([.height(240), .large])
             }
-            .task { await model.hobs.load(api: model.api) }
+            .task {
+                await model.hobs.load(api: model.api)
+                await offerAlerts()
+            }
+            .alert("Get Alerts From Your Hobs?", isPresented: $askingAlerts) {
+                Button("Allow") { Task { await model.notifier.requestAuthorization() } }
+                Button("Not Now", role: .cancel) { declinedAlerts = true }
+            } message: {
+                Text("Hobs send alerts, for example when a print finishes. You can change this later in Settings, under Permissions.")
+            }
+        }
+
+        /// Asks once there is a hob that could send something, and says why first.
+        private func offerAlerts() async {
+            guard !model.demo, !declinedAlerts, !model.hobs.list.isEmpty else { return }
+            askingAlerts = await model.notifier.authorizationStatus() == .notDetermined
         }
 
         @ViewBuilder private func group(_ title: String, _ hobs: [HostHob]) -> some View {
@@ -98,22 +115,22 @@
             return Button {
                 model.openHob(hob.hob)
             } label: {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 8) {
                     HobIcon(hob: hob.hob, api: model.api)
-                    Text(hob.hob.replacingOccurrences(of: "-", with: "-\u{200B}"))
+                    Text(HobGrid.displayName(hob.hob))
                         .font(.headline)
                         .lineLimit(2)
                         .multilineTextAlignment(.leading)
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(.primary)
-                .padding(14)
-                .frame(maxWidth: .infinity, minHeight: 136, maxHeight: textSize.isAccessibilitySize ? nil : 136, alignment: .topLeading)
+                .padding(12)
+                .frame(maxWidth: .infinity, minHeight: 116, maxHeight: textSize.isAccessibilitySize ? nil : 116, alignment: .topLeading)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
             .buttonStyle(FamilyTileButton())
-            .accessibilityLabel(starred ? "\(hob.hob), favorite" : hob.hob)
+            .accessibilityLabel(starred ? "\(HobGrid.displayName(hob.hob)), favorite" : HobGrid.displayName(hob.hob))
             .contextMenu {
                 Button(HobGrid.favoriteTitle(starred: starred), systemImage: starred ? "star.slash" : "star") {
                     Task { await model.hobs.toggleStar(hob.hob, api: model.api) }
@@ -139,7 +156,7 @@
                 if let image {
                     Image(uiImage: image).resizable().scaledToFill()
                 } else {
-                    Image(systemName: "square.grid.2x2")
+                    Image(systemName: (api == nil ? DemoData.symbols[hob] : nil) ?? "square.grid.2x2")
                         .font(.title2)
                         .foregroundStyle(.tint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)

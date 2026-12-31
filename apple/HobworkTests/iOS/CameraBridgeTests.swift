@@ -114,7 +114,7 @@ struct CameraBridgeTests {
         #expect(options.regionOfInterest == CGRect(x: 0.1, y: 0.3, width: 0.8, height: 0.3))
         #expect(options.photo == CameraPhotoOptions(maxDimension: 1200, quality: 0.6))
         #expect(options.buttons == [CameraButton(id: "ai", label: "Read the label with AI"), CameraButton(id: "type", label: "Type it in")])
-        #expect(prompter.questions == ["Let “filament” use the camera?"])
+        #expect(prompter.questions == ["Let “Filament” use the camera?"])
     }
 
     @Test func guideFramesAreCentredAndSizedForBarcodesAndLabels() {

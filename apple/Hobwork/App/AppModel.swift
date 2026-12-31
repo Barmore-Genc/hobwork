@@ -563,7 +563,12 @@ final class AppModel {
         Task {
             capabilities = await CapabilityStatus.current()
             connection.start()
-            await notifier.requestAuthorization()
+            #if os(macOS)
+                await notifier.requestAuthorization()
+            #else
+                // The Hobs tab says why before it asks for permission.
+                notifier.register()
+            #endif
             await refreshCapabilities()
             #if os(iOS)
                 HobworkShortcuts.updateAppShortcutParameters()
@@ -598,7 +603,7 @@ final class AppModel {
                    !presenter.isBeingDismissed, presenter.presentedViewController == nil
                 {
                     return await AlertPrompter().ask(
-                        title: "Let “\(hob)” use your Home?",
+                        title: "Let “\(HobGrid.displayName(hob))” use your Home?",
                         message: HomeKitCapability.approvalMessage(for: method),
                         presenter: web
                     ) == true

@@ -64,7 +64,7 @@ struct NFCBridgeTests {
         let router = router()
         let reply = await call(router, "write", #"{"url":"https://example.com/spool/78"}"#)
         #expect(reply["value"] == json(#"{"url":"https://example.com/spool/78","uid":"04a2245a8b6380","verified":true}"#))
-        #expect(prompter.questions == ["Let “filament” write NFC tags?"])
+        #expect(prompter.questions == ["Let “Filament” write NFC tags?"])
         #expect(prompter.messages == ["It can then write links to tags you hold near your \(DeviceModel.name)."])
 
         session.failure = .tooSmall
@@ -181,7 +181,7 @@ struct AlarmsBridgeTests {
         #expect(await call(router, "filament", "timer", timer)["value"] == json(#"{"id":"\#(id)"}"#))
         #expect(records.read().first?.hob == "filament")
         #expect(records.read().first?.repeatSeconds == 900)
-        #expect(prompter.questions == ["Let “filament” set alarms and timers?"])
+        #expect(prompter.questions == ["Let “Filament” set alarms and timers?"])
         #expect(prompter.messages == ["They ring on this \(DeviceModel.name) even in silent mode and Focus."])
 
         #expect(await call(router, "sleep", "list")["value"] == .array([]))

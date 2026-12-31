@@ -22,7 +22,7 @@ struct SiriPhrases: Equatable {
         }
         self.hobs = hobs.map { hob in
             let name = Self.spoken(hob.hob)
-            return Phrase(id: hob.hob, title: name, say: "Open \(name) in Hobwork")
+            return Phrase(id: hob.hob, title: HobGrid.displayName(hob.hob), say: "Open \(name) in Hobwork")
         }
     }
 

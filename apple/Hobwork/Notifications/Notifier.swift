@@ -34,10 +34,13 @@ final class Notifier: NSObject, CapabilityHandler {
         center.delegate = self
     }
 
-    /// Asks for permission the first time, then registers for pushes either way: the
-    /// token works once the person allows notifications in Settings.
     func requestAuthorization() async {
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
+        register()
+    }
+
+    /// Registering needs no permission: the token works once the person allows notifications.
+    func register() {
         #if os(macOS)
             NSApplication.shared.registerForRemoteNotifications()
         #else

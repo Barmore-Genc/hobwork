@@ -44,6 +44,11 @@ import SwiftUI
             didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil
         ) -> Bool {
             _ = model
+            // At the largest text sizes the search glass would fill its field and touch the edge.
+            UISearchBar.appearance().setImage(
+                UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 17)),
+                for: .search, state: .normal
+            )
             return true
         }
 

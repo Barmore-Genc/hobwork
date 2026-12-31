@@ -17,6 +17,7 @@ struct FavoriteHobsWidget: Widget {
 struct FavoriteHobsEntry: TimelineEntry {
     var date: Date
     var hobs: [String]
+    var icons: [String: Data] = [:]
     /// Shown in place of the tiles.
     var message: String?
 }
@@ -52,7 +53,11 @@ struct FavoriteHobsProvider: TimelineProvider {
             let hobs = try await api.hobs()
             let tiles = HobGrid.favoriteTiles(hobs, limit: 8)
             let message = tiles.isEmpty ? "Star a hob in Hobwork to see it here." : nil
-            return (FavoriteHobsEntry(date: now, hobs: tiles, message: message), now.addingTimeInterval(Self.refreshInterval))
+            var icons: [String: Data] = [:]
+            for hob in tiles {
+                icons[hob] = await api.hobIcon(hob)
+            }
+            return (FavoriteHobsEntry(date: now, hobs: tiles, icons: icons, message: message), now.addingTimeInterval(Self.refreshInterval))
         } catch {
             return (FavoriteHobsEntry(date: now, hobs: [], message: "Couldn't load your hobs."), now.addingTimeInterval(Self.retryInterval))
         }
@@ -78,13 +83,13 @@ struct FavoriteHobsView: View {
                     if let url = HobLink(hob: hob, path: nil)?.url {
                         Link(destination: url) {
                             VStack(spacing: 4) {
-                                Image(systemName: "square.grid.2x2")
-                                    .font(.title2)
-                                    .foregroundStyle(.tint)
+                                icon(hob)
                                     .accessibilityHidden(true)
-                                Text(hob)
+                                Text(HobGrid.displayName(hob))
                                     .font(.caption2)
-                                    .lineLimit(2)
+                                    // One word is drawn smaller, never broken with a hyphen.
+                                    .lineLimit(HobGrid.displayName(hob).contains(" ") ? 2 : 1)
+                                    .minimumScaleFactor(0.6)
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
@@ -95,6 +100,20 @@ struct FavoriteHobsView: View {
                     }
                 }
             }
+        }
+    }
+
+    @ViewBuilder private func icon(_ hob: String) -> some View {
+        if let data = entry.icons[hob], let image = UIImage(data: data) {
+            Image(uiImage: image)
+                .resizable()
+                .scaledToFill()
+                .frame(width: 32, height: 32)
+                .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+        } else {
+            Image(systemName: "square.grid.2x2")
+                .font(.title2)
+                .foregroundStyle(.tint)
         }
     }
 }

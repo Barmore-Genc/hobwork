@@ -62,5 +62,5 @@ Guide ids are relative paths under `/opt/hobwork/docs` without `.md`; `README.md
 - **data**: `data`.
 - **handlers**: `handlers`.
 - **tools**: `tools`.
-- **ui**: `ui`.
+- **ui**: `ui`, `ui-data`.
 - **troubleshooting**: `troubleshooting`.

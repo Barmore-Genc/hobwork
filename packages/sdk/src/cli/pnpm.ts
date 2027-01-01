@@ -35,6 +35,36 @@ export function platformPackagesIn(platformDir: string): Set<string> {
   return names
 }
 
+// What this host's platform set names. The build images are built separately
+// from the host release, so they can be older and lack some of these.
+export const HOST_PLATFORM_PACKAGES: string[] = JSON.parse(readFileSync(new URL('./platform-packages.json', import.meta.url), 'utf8'))
+
+// pnpm makes a linked package's bins executable, which fails on the read-only
+// platform directory when one of them is not.
+function canLink(platformDir: string, name: string): boolean {
+  const dir = join(platformDir, name)
+  let bin: unknown
+  try {
+    bin = (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { bin?: unknown }).bin
+  } catch {
+    return true
+  }
+  const targets = typeof bin === 'string' ? [bin] : Object.values((bin ?? {}) as Record<string, string>)
+  return targets.every((target) => {
+    const stat = statSync(join(dir, target), { throwIfNoEntry: false })
+    return !stat || (stat.mode & 0o111) === 0o111
+  })
+}
+
+// Platform packages that are not linked into the project. The ones the image
+// has still resolve from the platform directory above the project.
+export function unlinkedPlatformPackages(platformDir: string, present: Set<string>): Set<string> {
+  return new Set([
+    ...HOST_PLATFORM_PACKAGES.filter((name) => !present.has(name)),
+    ...[...present].filter((name) => !canLink(platformDir, name)),
+  ])
+}
+
 export function platformOverrides(platformDir: string, platform: Iterable<string>): Record<string, string> {
   return Object.fromEntries(
     [...platform]
@@ -433,6 +463,7 @@ export type PrepareResult =
       args: string[]
       overrides: Record<string, string>
       frozen: boolean
+      omit: string[]
     }
 
 export function prepareInstall(
@@ -457,7 +488,9 @@ export function prepareInstall(
   } catch {
     return { kind: 'pass' }
   }
-  const platform = platformPackagesIn(platformDir)
+  const present = platformPackagesIn(platformDir)
+  const unlinked = unlinkedPlatformPackages(platformDir, present)
+  const platform = new Set([...present, ...unlinked])
   const extras = extrasOf(manifest, platform)
   const hasExtras = Object.keys(extras).length > 0
   const lockfilePath = join(projectRoot, 'pnpm-lock.yaml')
@@ -488,8 +521,8 @@ export function prepareInstall(
     (arg) => arg !== '--frozen-lockfile' && arg !== '--frozen-lockfile=true' && arg !== '--ignore-manifest-check',
   )
   if (!transformed.includes('--no-frozen-lockfile')) transformed.push('--no-frozen-lockfile')
-  const overrides = platformOverrides(platformDir, platform)
-  return { kind: 'run', projectRoot, args: transformed, overrides, frozen }
+  const overrides = platformOverrides(platformDir, [...present].filter((name) => !unlinked.has(name)))
+  return { kind: 'run', projectRoot, args: transformed, overrides, frozen, omit: [...unlinked] }
 }
 
 function linkProjectEntries(projectRoot: string, temp: string): void {
@@ -523,12 +556,21 @@ type StagedRun = {
   projectRoot: string
   platform: Set<string>
   copyBack: boolean
+  // Dependencies left out of the staged package.json.
+  omit?: string[]
+}
+
+function omitDependencies(manifestPath: string, names: string[]): void {
+  const manifest = JSON.parse(readFileSync(manifestPath, 'utf8')) as Manifest
+  for (const section of DEP_SECTIONS) for (const name of names) delete manifest[section]?.[name]
+  writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
 }
 
 function runStaged(real: PnpmInvocation, run: StagedRun): number {
   let temp: string | undefined
   try {
     temp = tempProjectFor(run.projectRoot)
+    if (run.omit?.length) omitDependencies(join(temp, 'package.json'), run.omit)
     const modulesDir = join(run.projectRoot, 'node_modules')
     const env: NodeJS.ProcessEnv = {
       ...process.env,
@@ -659,6 +701,7 @@ function main(): number {
     return runStaged(real, {
       args: prepared.args,
       overrides: prepared.overrides,
+      omit: prepared.omit,
       projectRoot: prepared.projectRoot,
       platform,
       copyBack: false,

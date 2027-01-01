@@ -66,6 +66,7 @@ import {
   type LogLevel,
   type NewLogEntry,
 } from './logs.ts'
+import { takeCrash } from './crash.ts'
 import { defaultResources, memoryMbOf, resolveResources } from '../sandbox/budget.ts'
 import { HostBusyError } from '../sandbox/scheduler.ts'
 import { createLineSplitter } from './line-splitter.ts'
@@ -1360,7 +1361,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       await options.removeImage?.(ref)
     },
     async start(): Promise<void> {
-      failInterruptedInvocations(host)
+      failInterruptedInvocations(host, takeCrash(host.dataDir))
       await prune()
       pruneTimer = setInterval(() => void prune(), PRUNE_INTERVAL_MS)
       pruneTimer.unref()

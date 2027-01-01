@@ -42,7 +42,7 @@ import { homeAssistantClientLogger, triggerRegistryLogger } from './runtime/home
 import { callRoute, jsonBody } from './runtime/http.ts'
 import { runUploadTriggers } from './runtime/uploads.ts'
 import { createRuntime } from './runtime/runtime.ts'
-import { budgetedSandboxFactory, loadMemoryOvercommit } from './sandbox/budget.ts'
+import { budgetedSandboxFactory, loadMemoryOvercommit, overcommittedScheduler } from './sandbox/budget.ts'
 import { configureGuestCpu, guestCpu } from './sandbox/cpu-quota.ts'
 import { createGondolinSandbox } from './sandbox/gondolin.ts'
 import { createVmScheduler } from './sandbox/scheduler.ts'
@@ -52,6 +52,7 @@ import { memoryMergeNotice } from './sandbox/memory-merge.ts'
 import { createOomKiller, hostAvailableMb, loadOomHeadroom } from './sandbox/oom.ts'
 import { createSecretStore, loadSecretKey } from './secrets.ts'
 import { exportLegacyLogs } from './runtime/logs.ts'
+import { recordCrash } from './runtime/crash.ts'
 import { createSshGateway, loadHostKey } from './ssh/gateway.ts'
 import { createStorageUsage } from './storage.ts'
 import { createWorkspaceApi } from './workspace-api.ts'
@@ -59,6 +60,8 @@ import { createWorkspaceManager, type InteractiveWorkspaceVm, type WorkspaceMana
 
 const config = loadConfig()
 configureGuestCpu(config.guestCpus)
+// A monitor only: Node still prints the error and exits as before.
+process.on('uncaughtExceptionMonitor', (error) => recordCrash(config.dataDir, error))
 const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir }
 exportLegacyLogs(host)
 
@@ -123,6 +126,8 @@ const vmScheduler = createVmScheduler({
   reclaim: async ({ kind, project, branch }) =>
     kind === 'workspace' ? branch !== undefined && (await workspaces.stopIfIdle(project, branch)) : runtime.retireIfIdle(project),
 })
+const memoryOvercommit = loadMemoryOvercommit()
+const containerScheduler = overcommittedScheduler(vmScheduler, memoryOvercommit)
 const memoryHeadroomMb = loadOomHeadroom()
 const oomKiller = createOomKiller({
   availableMb: () => hostAvailableMb(),
@@ -147,7 +152,7 @@ const vmOptions: GuestVmOptions | undefined = imageExists(image)
       createSandbox: budgetedSandboxFactory(
         (options) => createGondolinSandbox({ ...options, privateEgress: config.privateEgress }),
         vmScheduler,
-        loadMemoryOvercommit(),
+        memoryOvercommit,
         oomKiller,
       ),
       log: (message) => console.warn(message),
@@ -172,7 +177,7 @@ if (vmOptions) {
 }
 const pipelineVms = vmOptions && pipelineVmBackend(vmOptions)
 const podman = new Podman(undefined, { cgroup: { guest: guestCpu() } })
-const podmanBackend = createPodmanBuildBackend({ podman, scheduler: vmScheduler })
+const podmanBackend = createPodmanBuildBackend({ podman, scheduler: containerScheduler })
 const pipelineBackend = combinePipelineBackends({
   ...(pipelineVms ? { vm: vmPipelineBackend(pipelineVms.start) } : {}),
   container: podmanBackend,
@@ -181,9 +186,9 @@ const pipelineBackend = combinePipelineBackends({
 const containerBackend = createContainerRuntimeBackend({
   podman,
   privateEgress: config.privateEgress,
-  scheduler: vmScheduler,
+  scheduler: containerScheduler,
 })
-const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress, scheduler: vmScheduler })
+const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress, scheduler: containerScheduler })
 void podman
   .ensureAvailable()
   .then((info) => console.log(`rootless Podman${info.version ? ` ${info.version}` : ''} is available for container and Wasm hobs`))

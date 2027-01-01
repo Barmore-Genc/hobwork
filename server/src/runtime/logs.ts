@@ -142,14 +142,15 @@ export function finishInvocation(
 }
 
 // Invocations do not survive a host restart.
-export function failInterruptedInvocations(host: Host): void {
+export function failInterruptedInvocations(host: Host, crash?: string): void {
+  const error = crash ? `Interrupted by a host restart after a crash: ${crash}` : 'Interrupted by a host restart'
   host.db
     .prepare(
-      `UPDATE invocations SET status = 'error', error = 'Interrupted by a host restart',
+      `UPDATE invocations SET status = 'error', error = ?,
          duration_ms = CAST((julianday(${NOW}) - julianday(started_at)) * 86400000 AS INTEGER)
        WHERE status = 'running'`,
     )
-    .run()
+    .run(error)
 }
 
 const SELECT_INVOCATION = `SELECT i.id, p.name AS project, i.version, i.branch, i.kind, i.name, i.manual, i.status, i.http_status,

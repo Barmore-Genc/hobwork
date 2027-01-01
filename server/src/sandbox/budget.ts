@@ -135,6 +135,18 @@ export function loadMemoryOvercommit(env: NodeJS.ProcessEnv = process.env): numb
   return value === undefined ? DEFAULT_MEMORY_OVERCOMMIT : positiveInteger('HOBWORK_VM_MEMORY_OVERCOMMIT', value)
 }
 
+// Containers and Wasm runtimes reserve the same share of their memory as VMs,
+// since they use no more of what they ask for than a guest does. Reserving it in
+// full filled the budget with idle runtimes, and hobs found no room to start.
+export function overcommittedScheduler(
+  scheduler: Pick<VmScheduler, 'acquire'>,
+  memoryOvercommit: number,
+): Pick<VmScheduler, 'acquire'> {
+  return {
+    acquire: (request) => scheduler.acquire({ ...request, memoryMb: Math.ceil(request.memoryMb / memoryOvercommit) }),
+  }
+}
+
 // Reserves the VM's memory and vCPUs before it boots and gives them back when
 // it stops, exits or fails to boot. A share of a core is reserved as that share,
 // since the sandbox weights the VM at it, and a share of the memory by

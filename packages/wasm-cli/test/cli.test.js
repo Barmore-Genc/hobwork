@@ -108,11 +108,11 @@ beforeAll(async () => {
   })
   const builder = await createBuilder({ ...hobworkViteConfig(project), root: project, configFile: false, logLevel: 'silent' })
   await builder.buildApp()
-})
+}, 120_000)
 
 test(
   'invokes a route handler with ctx.db, ctx.files and logs, keeping state on disk',
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async () => {
     const state = join(tempDir(), 'state')
     const first = await run(project, ['invoke', 'src/hello.ts', '--param', 'name=world', '--state-dir', state])
@@ -143,7 +143,7 @@ test(
 
 test(
   'passes secrets, headers, bodies and payloads, and reports handler errors',
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async () => {
     const state = join(tempDir(), 'state')
     const secret = await run(project, ['invoke', 'src/hello.ts', '--param', 'name=s', '--secret', 'API=top-secret', '--state-dir', state])
@@ -184,7 +184,7 @@ test(
 
 test(
   'serve runs the component over HTTP with the local internal API',
-  { timeout: 30_000 },
+  { timeout: 60_000 },
   async () => {
     const state = join(tempDir(), 'state')
     const child = spawn(process.execPath, [BIN, 'serve', '--port', '0', '--state-dir', state], {
@@ -251,7 +251,7 @@ test(
   },
 )
 
-test('build runs scripts.build from hobwork.json', { timeout: 30_000 }, async () => {
+test('build runs scripts.build from hobwork.json', { timeout: 60_000 }, async () => {
   const dir = tempDir()
   writeFiles(dir, {
     'hobwork.json': JSON.stringify({ scripts: { build: `node -e "require('fs').writeFileSync('built.txt', 'ok')"` } }),

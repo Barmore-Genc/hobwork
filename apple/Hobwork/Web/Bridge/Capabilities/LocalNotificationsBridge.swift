@@ -60,6 +60,11 @@ final class LocalNotificationsBridge: BridgeCapability {
         return id
     }
 
+    /// A path on the hob's own origin. `//host` and `/\host` would leave it.
+    static func isPath(_ open: String) -> Bool {
+        open.hasPrefix("/") && !open.hasPrefix("//") && !open.hasPrefix("/\\")
+    }
+
     static func request(_ args: JSONValue, hob: String, now: Date) throws(BridgeError) -> (id: String, request: UNNotificationRequest) {
         let id = try args.string("id").map(Self.id) ?? UUID().uuidString.lowercased()
         let title = try args.requiredString("title")
@@ -73,7 +78,7 @@ final class LocalNotificationsBridge: BridgeCapability {
         let sound = try args.string("sound") ?? "default"
         guard ["default", "none"].contains(sound) else { throw .failed("sound must be default or none") }
         let open = try args.string("open")
-        if let open, !open.hasPrefix("/") { throw .failed("open must be a path such as /spools/42") }
+        if let open, !isPath(open) { throw .failed("open must be a path such as /spools/42") }
         let thread = try args.string("thread")
         var deliverAt: Date?
         if let text = try args.string("deliverAt") {

@@ -24,9 +24,10 @@ struct KeyTextTests {
         #expect(key.apps.isEmpty)
     }
 
-    @Test func theRemoveQuestionCountsTheApps() {
-        #expect(KeyText.removeMessage(appCount: 0) == "No app uses it.")
-        #expect(KeyText.removeMessage(appCount: 2) == "2 apps use it and will stop working.")
-        #expect(KeyText.removeMessage(appCount: 0, everyApp: true) == "Every app uses it and will stop working.")
+    @Test func theRemoveQuestionNamesTheApps() {
+        #expect(KeyText.removeMessage(apps: []) == "No app uses it.")
+        #expect(KeyText.removeMessage(apps: ["Spools"]) == "Spools uses it and will stop working.")
+        #expect(KeyText.removeMessage(apps: ["Spools", "Taproot"]) == "Spools and Taproot use it and will stop working.")
+        #expect(KeyText.removeMessage(apps: [], everyApp: true) == "Every app uses it and will stop working.")
     }
 }

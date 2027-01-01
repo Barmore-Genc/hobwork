@@ -16,3 +16,10 @@ export function loginProblem(username: string, password: string, optional: boole
   if (username.includes(':')) return 'A username cannot contain ":".'
   return null
 }
+
+// `/secrets?key=<id>` opens that secret's form, so the iPhone app's Replace
+// lands on the key it was pressed on.
+export function secretToEdit(search: string): number | null {
+  const id = Number(new URLSearchParams(search).get('key'))
+  return Number.isInteger(id) && id > 0 ? id : null
+}

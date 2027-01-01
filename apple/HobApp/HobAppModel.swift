@@ -107,6 +107,10 @@ final class HobAppModel {
                 Task {
                     await web.reset()
                     SpotlightPages.shared.signedIn(to: nil)
+                    // Signed out: no card or widget keeps the old host's content.
+                    await liveActivitySystem.endAll()
+                    HobAppWidgetData.file(hob: hob).update { $0 = nil }
+                    WidgetCenter.shared.reloadAllTimelines()
                 }
             } else {
                 // Signed out while this app was closed.

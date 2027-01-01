@@ -7,7 +7,7 @@ import { useLoad } from '../useLoad.ts'
 import { kindChanged } from '../live.ts'
 import { projectPath } from './project/names.ts'
 import { ProjectLayout } from './project/ProjectLayout.tsx'
-import { loginProblem, loginValue } from '../secret-value.ts'
+import { loginProblem, loginValue, secretToEdit } from '../secret-value.ts'
 
 const inputClass =
   'min-h-10 w-full rounded-md border border-border bg-surface-raised px-3 text-fg placeholder:text-muted/70 focus:border-accent focus:outline-none'
@@ -612,7 +612,10 @@ function SecretCard({
 export function SecretsPage() {
   const secrets = useLoad(() => api.secrets(), '', kindChanged('secrets'))
   const projects = useLoad(() => api.projects(), '', kindChanged('projects'))
-  const [editing, setEditing] = useState<{ id: number | 'new'; mode: 'secret' | 'assign' } | null>(null)
+  const [editing, setEditing] = useState<{ id: number | 'new'; mode: 'secret' | 'assign' } | null>(() => {
+    const id = secretToEdit(window.location.search)
+    return id === null ? null : { id, mode: 'secret' }
+  })
   const [saved, setSaved] = useState<string | null>(null)
   const deleting = useDelete<Secret>((secret) => api.deleteSecret(secret.id), secrets.reload)
   const unassigning = useDelete<{ project: string; envName: string }>(

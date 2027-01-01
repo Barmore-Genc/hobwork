@@ -58,7 +58,7 @@ struct RunHobIntent: AppIntent {
             } catch let error as HobIntentError {
                 throw error
             } catch {
-                throw HobIntentError.unreachable(error.localizedDescription)
+                throw HobIntentError.unreachable(PlainError.text(error))
             }
         }
         let dialog = IntentDialog("\(outcome.say ?? "Done.")")

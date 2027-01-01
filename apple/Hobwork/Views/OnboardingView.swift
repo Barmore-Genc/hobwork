@@ -10,6 +10,7 @@ struct OnboardingView: View {
     @State private var error: String?
     @State private var pairing = false
     @FocusState private var focused: Bool
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     /// Connect needs a host and a device name, and is off while pairing.
     static func canConnect(host: String, name: String, pairing: Bool) -> Bool {
@@ -27,31 +28,39 @@ struct OnboardingView: View {
     }
 
     #if os(iOS)
+        private var introSection: some View {
+            Section {
+                VStack(spacing: 12) {
+                    if !typeSize.isAccessibilitySize {
+                        RoundedRectangle(cornerRadius: 18, style: .continuous)
+                            .fill(.tint)
+                            .frame(width: 80, height: 80)
+                            .overlay {
+                                Image(systemName: "house.fill")
+                                    .font(.largeTitle)
+                                    .foregroundStyle(Color("OnAccent"))
+                            }
+                            .accessibilityHidden(true)
+                    }
+                    Text("Connect to Hobwork")
+                        .font(.title2.bold())
+                        .multilineTextAlignment(.center)
+                    Text("Connect to your Hobwork host to see your hobs and get their notifications on this device.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 4)
+            }
+            .listRowBackground(Color.clear)
+        }
+
         private var phoneBody: some View {
             NavigationStack {
                 Form {
-                    Section {
-                        VStack(spacing: 12) {
-                            RoundedRectangle(cornerRadius: 18, style: .continuous)
-                                .fill(.tint)
-                                .frame(width: 80, height: 80)
-                                .overlay {
-                                    Image(systemName: "house.fill")
-                                        .font(.largeTitle)
-                                        .foregroundStyle(Color("OnAccent"))
-                                }
-                                .accessibilityHidden(true)
-                            Text("Connect to Hobwork")
-                                .font(.title2.bold())
-                            Text("Connect to your Hobwork host to see your hobs and get their notifications on this device.")
-                                .font(.subheadline)
-                                .foregroundStyle(.secondary)
-                                .multilineTextAlignment(.center)
-                        }
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 4)
-                    }
-                    .listRowBackground(Color.clear)
+                    // At the largest text sizes the fields come first, so the address is on the first screen.
+                    if !typeSize.isAccessibilitySize { introSection }
 
                     if let notice = model.notice {
                         Section {
@@ -193,7 +202,7 @@ struct OnboardingView: View {
         do {
             host = try HostURL.normalize(hostInput)
         } catch {
-            self.error = error.localizedDescription
+            self.error = PlainError.text(error)
             return
         }
         let name = deviceName.trimmingCharacters(in: .whitespaces)
@@ -215,7 +224,7 @@ struct OnboardingView: View {
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 return
             } catch {
-                self.error = error.localizedDescription
+                self.error = PlainError.text(error)
             }
         }
     }

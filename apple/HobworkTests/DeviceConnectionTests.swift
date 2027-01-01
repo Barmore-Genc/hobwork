@@ -218,7 +218,7 @@ import Testing
     }
 
     @Test func mapsUpgradeStatuses() {
-        #expect(DeviceSocketError(upgradeStatus: 401) == .unauthorized)
+        #expect(DeviceSocketError(upgradeStatus: 401) == .upgradeRefused)
         #expect(DeviceSocketError(upgradeStatus: 403) == .ownerNotAllowed)
         #expect(DeviceSocketError(upgradeStatus: 500) == nil)
     }

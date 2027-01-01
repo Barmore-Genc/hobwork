@@ -317,6 +317,7 @@ targets:
       - path: Hobwork/Shared/Time.swift
       - path: Hobwork/Shared/Host/HostAPI.swift
       - path: Hobwork/Shared/Host/HostProbe.swift
+      - path: Hobwork/Shared/PlainError.swift
       - path: Hobwork/Shared/Host/Keychain.swift
       - path: Hobwork/Shared/Push/PushStore.swift
       - path: Hobwork/Shared/Push/PushCrypto.swift
@@ -399,6 +400,7 @@ targets:
       - path: Hobwork/Shared/Time.swift
       - path: Hobwork/Shared/Host/HostAPI.swift
       - path: Hobwork/Shared/Host/HostProbe.swift
+      - path: Hobwork/Shared/PlainError.swift
       - path: Hobwork/Shared/Host/Keychain.swift
       - path: Hobwork/Shared/Push/PushStore.swift
       - path: Hobwork/Shared/Push/PushCrypto.swift
@@ -440,6 +442,7 @@ targets:
       - path: Hobwork/Shared/Time.swift
       - path: Hobwork/Shared/Host/HostAPI.swift
       - path: Hobwork/Shared/Host/HostProbe.swift
+      - path: Hobwork/Shared/PlainError.swift
       - path: Hobwork/Shared/Host/Keychain.swift
       - path: Hobwork/Shared/Push/PushStore.swift
       - path: Hobwork/Shared/Push/PushCrypto.swift

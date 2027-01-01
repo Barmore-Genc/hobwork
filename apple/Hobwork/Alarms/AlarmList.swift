@@ -36,7 +36,7 @@ final class AlarmList {
                 records.update { $0.removeAll { $0.uuid == item.id } }
             }
         } catch {
-            problem = error.localizedDescription
+            problem = PlainError.text(error)
         }
     }
 

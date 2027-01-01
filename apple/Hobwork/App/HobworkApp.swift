@@ -128,7 +128,7 @@ struct HobworkApp: App {
                             delegate.model.openSearchResult(id)
                         }
                     }
-                    .modifier(LockCover())
+                    .modifier(LockCover(model: delegate.model))
                     .appTextSize(TextSizeModel.shared.setting)
                     .preferredColorScheme(HobAppearanceSetting.shared.mode.colorScheme)
             }

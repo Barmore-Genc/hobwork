@@ -3,7 +3,33 @@
     import UIKit
 
     /// The Hobs tab: every hob as an equal tile, favorites first.
-    struct HobsView: View {
+    /// The web pages the Hobs tab's More menu opens.
+enum HobsMenuItem: CaseIterable {
+    case manage, deleted
+
+    var title: String {
+        switch self {
+        case .manage: "Manage on Web"
+        case .deleted: "Deleted Hobs"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .manage: "slider.horizontal.3"
+        case .deleted: "trash"
+        }
+    }
+
+    var path: String {
+        switch self {
+        case .manage: "/"
+        case .deleted: "/deleted"
+        }
+    }
+}
+
+struct HobsView: View {
         let model: AppModel
 
         @State private var query = ""
@@ -52,17 +78,23 @@
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Text Size", systemImage: "textformat.size") { sizingText = true }
+                    Button { sizingText = true } label: {
+                        Label("Text Size", systemImage: "textformat.size").labelStyle(.iconOnly).frame(minWidth: 30, minHeight: 30)
+                    }
+                    .buttonStyle(.glass)
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .primaryAction) {
                     if !model.demo { Menu {
-                        Button("Reorder and Tags", systemImage: "arrow.up.arrow.down") { model.openLink("/") }
-                        Button("Make Apps", systemImage: "square.and.arrow.down") { model.openLink("/") }
-                        Button("Deleted Hobs", systemImage: "trash") { model.openLink("/deleted") }
+                        ForEach(HobsMenuItem.allCases, id: \.self) { item in
+                            Button(item.title, systemImage: item.symbol) { model.openLink(item.path) }
+                        }
                     } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                    } }
+                        Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 30, minHeight: 30)
+                    }
+                    .buttonStyle(.glass) }
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             .sheet(isPresented: $sizingText) {
                 NavigationStack {
@@ -125,7 +157,7 @@
                 }
                 .foregroundStyle(.primary)
                 .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 116, maxHeight: textSize.isAccessibilitySize ? nil : 116, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 128, maxHeight: textSize.isAccessibilitySize ? nil : 128, alignment: .topLeading)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
@@ -158,6 +190,8 @@
                 } else {
                     Image(systemName: (api == nil ? DemoData.symbols[hob] : nil) ?? "square.grid.2x2")
                         .font(.title2)
+                        // The box is a fixed size, so the symbol stops growing before it spills out.
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                         .foregroundStyle(.tint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.accentColor.opacity(0.12))

@@ -7,8 +7,12 @@
             if model.demo {
                 toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Exit Demo") { model.exitDemo() }
+                        Button { model.exitDemo() } label: {
+                            Text("Exit Demo").fixedSize().frame(minHeight: 30)
+                        }
+                        .buttonStyle(.glass)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
             } else {
                 self
@@ -29,7 +33,7 @@
                     Text("This is a demo hob. Connect to your Hobwork host to open real ones.")
                 }
             }
-            .navigationTitle(hob)
+            .navigationTitle(HobGrid.displayName(hob))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(.hidden, for: .tabBar)
         }
@@ -43,7 +47,7 @@
                 List(DemoData.activity) { item in
                     VStack(alignment: .leading, spacing: 2) {
                         Text(item.text)
-                        Text("\(item.hob), \(item.when)")
+                        Text("\(HobGrid.displayName(item.hob)), \(item.when)")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -70,7 +74,6 @@
                     Section {
                         ForEach(DemoData.settingsPreview, id: \.self) { title in
                             Text(title)
-                                .foregroundStyle(.secondary)
                                 .frame(minHeight: 44, alignment: .leading)
                         }
                     } footer: {

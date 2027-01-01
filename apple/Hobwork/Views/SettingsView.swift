@@ -19,6 +19,7 @@ struct SettingsView: View {
     @State private var query = ""
     @State private var copied = false
     @AppStorage("requireFaceID") private var requireFaceID = false
+    @State private var lockProblem: String?
 
     var body: some View {
         NavigationStack {
@@ -145,10 +146,17 @@ struct SettingsView: View {
         case .faceID:
             #if os(iOS)
                 Section {
-                    Toggle("Require Face ID", isOn: $requireFaceID)
-                        .lightTap(onChangeOf: requireFaceID)
+                    Toggle("Require Face ID", isOn: Binding(
+                        get: { requireFaceID },
+                        set: { on in
+                            let result = LockRules.turned(on: on, canUnlock: LockRules.canUnlock())
+                            requireFaceID = result.enabled
+                            lockProblem = result.problem
+                        }
+                    ))
+                    .lightTap(onChangeOf: requireFaceID)
                 } footer: {
-                    Text("Widgets, Siri and notification buttons still work without it.")
+                    Text(lockProblem ?? "Widgets, Siri and notification buttons still work without it.")
                 }
             #endif
         case .hobPermissions:
@@ -213,39 +221,57 @@ struct SettingsView: View {
             if !SettingsItem.support.matches(query) {
                 Section("Help") { helpLink("Privacy policy", AppLinks.privacyPolicy) }
             }
-        case .version:
-            Section {
-                Button {
-                    SettingsView.copy(AppModel.appVersion)
-                    copied = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(2))
-                        copied = false
-                    }
-                } label: {
-                    LabeledContent("Version", value: copied ? "Copied" : AppModel.appVersion)
+        case .whatsNew, .licenses, .exportData, .version:
+            let about = SettingsItem.visible(query: query, paired: model.pairing != nil).filter(SettingsItem.about.contains)
+            if item == about.first {
+                Section("About") {
+                    ForEach(about, id: \.self) { aboutRow($0) }
                 }
-                .foregroundStyle(.primary)
-                .accessibilityHint("Copies the version and build number")
-            } header: {
-                Text("About")
             }
         case .signOut:
-            Section {
-                // On the button, so the iPad popover points at it inside the sheet.
-                Button(SignOutQuestion.action, role: .destructive) { confirmingSignOut = true }
-                    .lightTap(onAsking: confirmingSignOut)
-                    .confirmationDialog(SignOutQuestion.title, isPresented: $confirmingSignOut, titleVisibility: .visible) {
-                        Button(SignOutQuestion.action, role: .destructive) {
-                            Task {
-                                dismiss()
-                                await model.signOut()
-                            }
+            signOutSection
+        }
+    }
+
+    @ViewBuilder private func aboutRow(_ item: SettingsItem) -> some View {
+        switch item {
+        case .whatsNew:
+            NavigationLink { WhatsNewView() } label: { Label("What's New", systemImage: "sparkles") }
+        case .licenses:
+            NavigationLink { LicensesView() } label: { Label("Licenses", systemImage: "doc.text") }
+        case .exportData:
+            ExportDataRow(model: model)
+        default:
+            Button {
+                SettingsView.copy(AppModel.appVersion)
+                copied = true
+                Task {
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
+                }
+            } label: {
+                LabeledContent("Version", value: copied ? "Copied" : AppModel.appVersion)
+            }
+            .foregroundStyle(.primary)
+            .accessibilityHint("Copies the version and build number")
+        }
+    }
+
+    private var signOutSection: some View {
+        Section {
+            // On the button, so the iPad popover points at it inside the sheet.
+            Button(SignOutQuestion.action, role: .destructive) { confirmingSignOut = true }
+                .lightTap(onAsking: confirmingSignOut)
+                .confirmationDialog(SignOutQuestion.title, isPresented: $confirmingSignOut, titleVisibility: .visible) {
+                    Button(SignOutQuestion.action, role: .destructive) {
+                        Task {
+                            dismiss()
+                            await model.signOut()
                         }
                     }
-            } footer: {
-                Text(SignOutQuestion.consequence)
-            }
+                }
+        } footer: {
+            Text(SignOutQuestion.consequence)
         }
     }
 
@@ -366,7 +392,9 @@ struct AppearanceSection: View {
                 ForEach(HobAppearance.choices, id: \.self) { Text($0.title).tag($0) }
             }
             #if os(iOS)
-                .pickerStyle(.segmented)
+                // One full-height row per choice: a segmented control is too short to tap well.
+                .pickerStyle(.inline)
+                .labelsHidden()
             #endif
         } header: {
             Text("Appearance")

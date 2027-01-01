@@ -9,6 +9,8 @@ protocol DeviceSocket: AnyObject, Sendable {
 enum DeviceSocketError: Error, Equatable {
     /// The device was removed: 401 before the upgrade, or close code 4001.
     case unauthorized
+    /// A 401 to the upgrade, which may come from something in front of the host.
+    case upgradeRefused
     /// Another connection of this device took over (close code 4000).
     case replaced
     /// The device's owner may no longer sign in to the host (close code 4004). The
@@ -21,7 +23,7 @@ enum DeviceSocketError: Error, Equatable {
     /// owner may not sign in.
     init?(upgradeStatus: Int) {
         switch upgradeStatus {
-        case 401: self = .unauthorized
+        case 401: self = .upgradeRefused
         case 403: self = .ownerNotAllowed
         default: return nil
         }

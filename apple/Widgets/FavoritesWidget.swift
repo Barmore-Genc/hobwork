@@ -20,6 +20,13 @@ struct FavoriteHobsEntry: TimelineEntry {
     var icons: [String: Data] = [:]
     /// Shown in place of the tiles.
     var message: String?
+    /// Under tiles that could not be loaded again.
+    var updated: String?
+}
+
+struct FavoriteHobsCache: Codable, Sendable {
+    var hobs: [String]
+    var icons: [String: Data]
 }
 
 struct FavoriteHobsProvider: TimelineProvider {
@@ -57,9 +64,19 @@ struct FavoriteHobsProvider: TimelineProvider {
             for hob in tiles {
                 icons[hob] = await api.hobIcon(hob)
             }
+            WidgetCache.save(FavoriteHobsCache(hobs: tiles, icons: icons), as: "favorites", host: api.host, now: now)
             return (FavoriteHobsEntry(date: now, hobs: tiles, icons: icons, message: message), now.addingTimeInterval(Self.refreshInterval))
         } catch {
-            return (FavoriteHobsEntry(date: now, hobs: [], message: "Couldn't load your hobs."), now.addingTimeInterval(Self.retryInterval))
+            let cached: Cached<FavoriteHobsCache>? = WidgetCache.load("favorites", host: api.host)
+            let entry = if let cached, !cached.value.hobs.isEmpty {
+                FavoriteHobsEntry(
+                    date: now, hobs: cached.value.hobs, icons: cached.value.icons,
+                    updated: Cached<String>.updatedText(at: cached.at, now: now)
+                )
+            } else {
+                FavoriteHobsEntry(date: now, hobs: [], message: "Couldn't load your hobs.")
+            }
+            return (entry, now.addingTimeInterval(Self.retryInterval))
         }
     }
 }
@@ -89,7 +106,7 @@ struct FavoriteHobsView: View {
                                     .font(.caption2)
                                     // One word is drawn smaller, never broken with a hyphen.
                                     .lineLimit(HobGrid.displayName(hob).contains(" ") ? 2 : 1)
-                                    .minimumScaleFactor(0.6)
+                                    .minimumScaleFactor(0.8)
                                     .multilineTextAlignment(.center)
                             }
                             .frame(maxWidth: .infinity)
@@ -99,6 +116,11 @@ struct FavoriteHobsView: View {
                         }
                     }
                 }
+            }
+            if let updated = entry.updated {
+                Text(updated)
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
             }
         }
     }

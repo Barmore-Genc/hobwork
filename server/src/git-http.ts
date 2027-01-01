@@ -10,7 +10,16 @@ import { getProject, renamedProject } from './projects.ts'
 
 export const GIT_PREFIX = '/git/'
 
-const MAX_PUSH_BYTES = 512 * 1024 * 1024
+export const MAX_PUSH_BYTES = 512 * 1024 * 1024
+
+// Pushes are checked and limited the same way over HTTP and SSH.
+export const PUSH_CONFIG_ENV: Record<string, string> = {
+  GIT_CONFIG_COUNT: '2',
+  GIT_CONFIG_KEY_0: 'receive.fsckObjects',
+  GIT_CONFIG_VALUE_0: 'true',
+  GIT_CONFIG_KEY_1: 'receive.maxInputSize',
+  GIT_CONFIG_VALUE_1: String(MAX_PUSH_BYTES),
+}
 
 export const GIT_PATH = /^\/git\/([a-z0-9-]+)\.git(\/[A-Za-z0-9._/-]*)$/
 
@@ -135,11 +144,7 @@ export function startGitBackend(host: Host, request: GitBackendRequest) {
     QUERY_STRING: query,
     REMOTE_USER: request.remoteUser,
     REMOTE_ADDR: request.remoteAddress,
-    GIT_CONFIG_COUNT: '2',
-    GIT_CONFIG_KEY_0: 'receive.fsckObjects',
-    GIT_CONFIG_VALUE_0: 'true',
-    GIT_CONFIG_KEY_1: 'receive.maxInputSize',
-    GIT_CONFIG_VALUE_1: String(MAX_PUSH_BYTES),
+    ...PUSH_CONFIG_ENV,
   })
   const optional = {
     CONTENT_TYPE: request.contentType,

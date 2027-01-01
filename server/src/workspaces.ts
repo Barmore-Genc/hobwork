@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Agent } from './agents.ts'
 import { publishChange } from './changes.ts'
@@ -18,11 +18,8 @@ export type Workspace = {
   project: string
   branch: string
   status: WorkspaceStatus
-  // Directory with the branch's files. A workspace VM mounts it read-write.
+  // Directory with the branch's files and its .git. A workspace VM mounts it read-write.
   dir: string
-  // The checkout's git directory. A workspace VM mounts it too. The host never
-  // runs git in it after creating it, since the VM can write to it.
-  gitDir: string
   createdAt: string
   lastUsedAt: string
 }
@@ -97,6 +94,8 @@ export const SESSION_ENV = 'HOBWORK_SESSION'
 // pushing to the workspace's branch.
 export const TOOL_SESSION_ENV = 'HOBWORK_TOOL_SESSION'
 export const SESSION_HEADER = 'x-hobwork-session'
+// How long a token minted for git in a command session stays valid.
+export const GIT_SESSION_TTL_MS = 10 * 60 * 1000
 
 const NO_VMS =
   'Workspace VMs are not available on this Hobwork host, so uncommitted changes cannot be read or changed. Committed files can still be read'
@@ -111,11 +110,10 @@ export type WorkspaceSession = {
 
 export type WorkspaceManager<Vm extends ExecWorkspaceVm> = ReturnType<typeof createWorkspaceManager<Vm>>
 
-// The git directory lives next to the files, not inside them, so the checkout
-// has no .git entry that could point git somewhere else.
+// The checkout is a regular clone: its .git directory lives inside the files.
 function paths(host: Host, project: string, branch: string) {
   const root = workspaceDir(host, project, branch)
-  return { root, files: join(root, 'files'), gitDir: join(root, 'git') }
+  return { root, files: join(root, 'files') }
 }
 
 function toWorkspace(host: Host, row: Record<string, unknown>): Workspace {
@@ -127,7 +125,6 @@ function toWorkspace(host: Host, row: Record<string, unknown>): Workspace {
     branch,
     status: String(row.status) as WorkspaceStatus,
     dir: paths(host, project, branch).files,
-    gitDir: paths(host, project, branch).gitDir,
     createdAt: String(row.created_at),
     lastUsedAt: String(row.last_used_at),
   }
@@ -150,7 +147,10 @@ export function createWorkspaceManager<Vm extends ExecWorkspaceVm>(
 ) {
   const vms = new Map<number, Vm>()
   const queues = new Map<string, Promise<unknown>>()
-  const sessions = new Map<string, { project: string; branch: string; agent: Agent; command: boolean }>()
+  const sessions = new Map<
+    string,
+    { project: string; branch: string; agent: Agent; command: boolean; expiresAt?: number }
+  >()
   // Whether the checkout may have uncommitted changes. Missing means unknown
   // (after a host restart), which counts as dirty until a status check says otherwise.
   const dirty = new Map<string, boolean>()
@@ -217,28 +217,24 @@ export function createWorkspaceManager<Vm extends ExecWorkspaceVm>(
     if (!(await branchExists(host, project, branch))) {
       throw new ProjectError(`Branch "${branch}" does not exist in ${project}`)
     }
-    const { root, files, gitDir } = paths(host, project, branch)
-    if (!existsSync(gitDir)) {
-      rmSync(root, { recursive: true, force: true })
-      mkdirSync(root, { recursive: true })
-      // No hardlinks: the VM can write to the checkout's objects, and a hardlink
-      // would let it reach the ones in the project repo.
-      await git([
-        'clone',
-        '--quiet',
-        '--no-hardlinks',
-        '--branch',
-        branch,
-        '--separate-git-dir',
-        gitDir,
-        repoPath(host, project),
-        files,
-      ])
-      rmSync(join(files, '.git'))
-      // The VM pushes and fetches through hobwork.internal, so the host path stays out of its sight.
-      await git(['--git-dir', gitDir, 'remote', 'remove', 'origin'])
-      await git(['--git-dir', gitDir, 'config', '--unset', 'core.worktree']).catch(() => {})
-      dirty.set(key(project, branch), false)
+    const { root, files } = paths(host, project, branch)
+    const legacyGitDir = join(root, 'git')
+    if (!existsSync(join(files, '.git'))) {
+      if (existsSync(legacyGitDir)) {
+        // Older workspaces kept the git directory next to the files. Moving it
+        // in makes the checkout a regular clone and keeps uncommitted work.
+        mkdirSync(files, { recursive: true })
+        renameSync(legacyGitDir, join(files, '.git'))
+      } else {
+        rmSync(root, { recursive: true, force: true })
+        mkdirSync(root, { recursive: true })
+        // No hardlinks: the VM can write to the checkout's objects, and a hardlink
+        // would let it reach the ones in the project repo.
+        await git(['clone', '--quiet', '--no-hardlinks', '--branch', branch, repoPath(host, project), files])
+        // The VM pushes and fetches through hobwork.internal, so the host path stays out of its sight.
+        await git(['remote', 'set-url', 'origin', remoteUrl(project)], { cwd: files })
+        dirty.set(key(project, branch), false)
+      }
     }
     host.db
       .prepare(
@@ -563,7 +559,18 @@ export function createWorkspaceManager<Vm extends ExecWorkspaceVm>(
   function sessionAgent(project: string, branch: string, token: string, { tool = false } = {}): Agent | undefined {
     const session = sessions.get(token)
     if (!session || session.project !== project || session.branch !== branch) return undefined
+    if (session.expiresAt !== undefined && session.expiresAt <= Date.now()) {
+      sessions.delete(token)
+      return undefined
+    }
     return session.command || tool ? session.agent : undefined
+  }
+
+  // A short-lived token for git in a command, good only for the branch's remote.
+  function gitSession(project: string, branch: string, agent: Agent, ttlMs = GIT_SESSION_TTL_MS): string {
+    const token = randomBytes(32).toString('base64url')
+    sessions.set(token, { project, branch, agent, command: false, expiresAt: Date.now() + ttlMs })
+    return token
   }
 
   // VM handles do not survive a host restart.
@@ -591,6 +598,7 @@ export function createWorkspaceManager<Vm extends ExecWorkspaceVm>(
     isCommitted,
     moveBranch,
     openSession,
+    gitSession,
     sessionAgent,
     resetStatuses,
   }

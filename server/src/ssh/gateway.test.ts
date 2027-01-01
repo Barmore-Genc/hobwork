@@ -1,8 +1,13 @@
 import type { AddressInfo } from 'node:net'
+import { mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import ssh2, { type ClientChannel } from 'ssh2'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { FULL_ACCESS } from '../access.ts'
 import { createAgentToken, ensureAgent, verifyAgentToken, type Agent } from '../agents.ts'
+import { git } from '../git.ts'
+import { repoPath } from '../host.ts'
 import { createProject } from '../projects.ts'
 import { createBranch } from '../repo.ts'
 import { createTestHost } from '../test-host.ts'
@@ -14,7 +19,7 @@ import {
   type SpawnOptions,
   type WorkspaceManager,
 } from '../workspaces.ts'
-import { createSshGateway, parseTarget } from './gateway.ts'
+import { createSshGateway, parseGitCommand, parseTarget } from './gateway.ts'
 import { addSshKey, generateEd25519KeyPair } from './keys.ts'
 
 vi.setConfig({ testTimeout: 30_000 })
@@ -146,6 +151,39 @@ describe('parseTarget', () => {
   })
 })
 
+describe('parseGitCommand', () => {
+  test('reads the service and hob from git service commands', () => {
+    expect(parseGitCommand('git', "git-upload-pack '/filament.git'")).toEqual({
+      project: 'filament',
+      service: 'upload-pack',
+    })
+    expect(parseGitCommand('filament', 'git-receive-pack filament.git')).toEqual({
+      project: 'filament',
+      service: 'receive-pack',
+    })
+    expect(parseGitCommand('git', 'git-upload-pack "/git/filament.git"')).toEqual({
+      project: 'filament',
+      service: 'upload-pack',
+    })
+    expect(parseGitCommand('git', 'git-upload-pack /filament.git')).toEqual({
+      project: 'filament',
+      service: 'upload-pack',
+    })
+  })
+
+  test('ignores commands that are not git services', () => {
+    expect(parseGitCommand('git', 'echo hi')).toBeUndefined()
+    expect(parseGitCommand('filament/spools', 'bash')).toBeUndefined()
+  })
+
+  test('refuses other repositories and user names', () => {
+    expect(() => parseGitCommand('git', "git-upload-pack '/etc/passwd'")).toThrow('.git')
+    expect(() => parseGitCommand('git', "git-upload-pack '/../filament.git'")).toThrow('Invalid hob name')
+    expect(() => parseGitCommand('filament/spools', "git-upload-pack '/filament.git'")).toThrow('Connect for git as git')
+    expect(() => parseGitCommand('garden', "git-upload-pack '/filament.git'")).toThrow('not the hob filament')
+  })
+})
+
 test('a registered key runs a command in the branch workspace with its exit status', async () => {
   const echo = await run('filament/spools', 'echo hi there')
   expect(echo).toEqual({ stdout: 'hi there\n', stderr: 'to stderr\n', code: 0 })
@@ -235,4 +273,74 @@ test('closing the connection kills the command', async () => {
   await vi.waitFor(() => expect(spawned).toHaveLength(1))
   client.end()
   await vi.waitFor(() => expect(spawned[0]?.killed).toBe(true))
+})
+
+const COMMIT_ENV = { GIT_AUTHOR_NAME: 'a', GIT_AUTHOR_EMAIL: 'a@b', GIT_COMMITTER_NAME: 'a', GIT_COMMITTER_EMAIL: 'a@b' }
+
+function sshEnv(keyFile: string): Record<string, string> {
+  return {
+    GIT_SSH_COMMAND: `ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o LogLevel=ERROR -o IdentitiesOnly=yes -i ${keyFile}`,
+  }
+}
+
+function keyFileFor(privateKey: string): string {
+  const file = join(mkdtempSync(join(tmpdir(), 'hobwork-ssh-git-')), 'id_ed25519')
+  writeFileSync(file, `${privateKey}\n`, { mode: 0o600 })
+  return file
+}
+
+test('git over SSH clones and pushes with a registered key', async () => {
+  const env = sshEnv(keyFileFor(key.private))
+  const url = `ssh://git@127.0.0.1:${port}/filament.git`
+  const refs = await git(['-c', 'protocol.version=2', 'ls-remote', url], { env })
+  expect(refs).toContain('refs/heads/spools')
+  expect(refs).toContain('refs/heads/main')
+  const byName = await git(['ls-remote', `ssh://filament@127.0.0.1:${port}/filament.git`], { env })
+  expect(byName).toContain('refs/heads/spools')
+
+  const clone = mkdtempSync(join(tmpdir(), 'hobwork-ssh-clone-'))
+  await git(['clone', '--quiet', '--branch', 'spools', url, clone], { env })
+  writeFileSync(join(clone, 'pushed.txt'), 'pushed\n')
+  await git(['add', '.'], { cwd: clone })
+  await git(['commit', '--quiet', '-m', 'Pushed over SSH'], { cwd: clone, env: COMMIT_ENV })
+  await git(['push', '--quiet', 'origin', 'HEAD:refs/heads/spools'], { cwd: clone, env })
+  const head = (await git(['rev-parse', 'HEAD'], { cwd: clone })).trim()
+  expect((await git(['--git-dir', repoPath(host, 'filament'), 'rev-parse', 'spools'])).trim()).toBe(head)
+
+  await expect(git(['push', 'origin', 'HEAD:refs/heads/main'], { cwd: clone, env })).rejects.toThrow(/Pushing to main/)
+  await expect(git(['push', 'origin', ':refs/heads/spools'], { cwd: clone, env })).rejects.toThrow(
+    /Deleting a branch by a push is not allowed/,
+  )
+  await expect(git(['push', 'origin', 'HEAD:refs/tags/v1'], { cwd: clone, env })).rejects.toThrow(
+    /Hobwork stores only branches/,
+  )
+  expect(spawned).toEqual([])
+})
+
+test('git over SSH refuses a read-only key push and hobs outside its access', async () => {
+  const { token } = createAgentToken(host.db, 'reader', { readOnly: true, projects: null })
+  const reader = verifyAgentToken(host.db, token)!
+  const readerKey = generateEd25519KeyPair()
+  addSshKey(host.db, reader.id, 'reader', readerKey.public, { via: 'agent', credential: reader.credential })
+  const env = sshEnv(keyFileFor(readerKey.private))
+  const url = `ssh://git@127.0.0.1:${port}/filament.git`
+  expect(await git(['ls-remote', url], { env })).toContain('refs/heads/spools')
+
+  const clone = mkdtempSync(join(tmpdir(), 'hobwork-ssh-reader-'))
+  await git(['clone', '--quiet', '--branch', 'spools', url, clone], { env })
+  writeFileSync(join(clone, 'nope.txt'), 'nope\n')
+  await git(['add', '.'], { cwd: clone })
+  await git(['commit', '--quiet', '-m', 'Nope'], { cwd: clone, env: COMMIT_ENV })
+  await expect(git(['push', 'origin', 'HEAD:refs/heads/spools'], { cwd: clone, env })).rejects.toThrow(
+    /can only read, so it cannot push/,
+  )
+
+  host.db.prepare("INSERT INTO projects (name) VALUES ('garden')").run()
+  const limited = createAgentToken(host.db, 'gardener', { readOnly: false, projects: ['garden'] })
+  const gardener = verifyAgentToken(host.db, limited.token)!
+  const gardenKey = generateEd25519KeyPair()
+  addSshKey(host.db, gardener.id, 'garden laptop', gardenKey.public, { via: 'agent', credential: gardener.credential })
+  await expect(
+    git(['ls-remote', url], { env: sshEnv(keyFileFor(gardenKey.private)) }),
+  ).rejects.toThrow(/This key has no access to filament/)
 })

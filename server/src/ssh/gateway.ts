@@ -1,10 +1,14 @@
+import { spawn } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import ssh2, { type ServerChannel, type Session } from 'ssh2'
 import { allowsProject } from '../access.ts'
 import type { AuthenticatedAgent } from '../agents.ts'
-import type { Host } from '../host.ts'
-import { DEFAULT_BRANCH, ProjectError, validateProjectName } from '../projects.ts'
+import { publishChange } from '../changes.ts'
+import { gitEnv } from '../git.ts'
+import { PUSH_CONFIG_ENV } from '../git-http.ts'
+import { repoPath, type Host } from '../host.ts'
+import { DEFAULT_BRANCH, getProject, ProjectError, renamedProject, validateProjectName } from '../projects.ts'
 import { validateBranchName } from '../repo.ts'
 import type { InteractiveWorkspaceVm, WorkspaceManager, WorkspaceProcess } from '../workspaces.ts'
 import { findSshKey, generateEd25519KeyPair, markSshKeyUsed } from './keys.ts'
@@ -26,6 +30,38 @@ export function parseTarget(username: string): SshTarget {
   validateProjectName(project)
   validateBranchName(branch)
   return { project, branch }
+}
+
+export type GitTarget = { project: string; service: 'upload-pack' | 'receive-pack' }
+
+const GIT_COMMAND = /^git-(upload-pack|receive-pack) (?:'([^']*)'|"([^"]*)"|(\S+))$/
+
+// Git clients run `git-upload-pack <path>` or `git-receive-pack <path>` as the
+// remote command. The user is `git` or the hob name, and the path names the hob
+// repository, either as /<hob>.git or <hob>.git. Anything else is not git.
+export function parseGitCommand(username: string, command: string): GitTarget | undefined {
+  const match = GIT_COMMAND.exec(command.trim())
+  if (!match) return undefined
+  const [, name = '', single, double, bare] = match
+  const raw = single ?? double ?? bare ?? ''
+  let path = raw.replace(/^\/+/, '')
+  if (path.startsWith('git/')) path = path.slice(4)
+  if (!path.endsWith('.git')) {
+    throw new ProjectError(`Git connects to a hob's repository, e.g. /<hob>.git. Got "${raw}"`)
+  }
+  const project = path.slice(0, -4)
+  validateProjectName(project)
+  if (username !== 'git') {
+    try {
+      validateProjectName(username)
+    } catch {
+      throw new ProjectError(`Connect for git as git or as the hob name, e.g. git@<host>:${project}.git`)
+    }
+    if (username !== project) {
+      throw new ProjectError(`The user name ${username} is not the hob ${project} in the URL`)
+    }
+  }
+  return { project, service: name === 'upload-pack' ? 'upload-pack' : 'receive-pack' }
 }
 
 export function loadHostKey(dataDir: string): Buffer {
@@ -77,6 +113,7 @@ export function createSshGateway({ host, workspaces, hostKey }: SshGatewayOption
   function handleSession(session: Session, agent: AuthenticatedAgent, username: string): void {
     let pty: { rows: number; cols: number; term: string } | undefined
     let proc: WorkspaceProcess | undefined
+    const env: Record<string, string> = {}
 
     session.on('pty', (accept, _reject, info) => {
       pty = { rows: info.rows, cols: info.cols, term: info.term }
@@ -87,7 +124,12 @@ export function createSshGateway({ host, workspaces, hostKey }: SshGatewayOption
       proc?.resize(info.rows, info.cols)
       accept?.()
     })
-    session.on('env', (_accept, reject) => reject?.())
+    session.on('env', (accept, reject, info) => {
+      if (info.key === 'GIT_PROTOCOL' && /^[A-Za-z0-9=:._,-]{1,64}$/.test(info.val)) {
+        env.GIT_PROTOCOL = info.val
+        accept?.()
+      } else reject?.()
+    })
     session.on('shell', (accept) => {
       void run(accept(), undefined)
     })
@@ -106,12 +148,72 @@ export function createSshGateway({ host, workspaces, hostKey }: SshGatewayOption
       }
       let closed = false
       let exited = false
+      let stop: (() => void) | undefined
       channel.on('close', () => {
         closed = true
-        if (proc && !exited) {
-          proc.kill().catch((err: unknown) => console.error('SSH: killing a command after disconnect failed', err))
-        }
+        if (!exited) stop?.()
       })
+
+      if (command !== undefined) {
+        let git: GitTarget | undefined
+        try {
+          git = parseGitCommand(username, command)
+        } catch (err) {
+          return fail((err as Error).message)
+        }
+        if (git) return runGit(git)
+      }
+
+      async function runGit(git: GitTarget): Promise<void> {
+        const { project, service } = git
+        const push = service === 'receive-pack'
+        if (!getProject(host, project)) {
+          const renamed = renamedProject(host, project)
+          return fail(
+            renamed && allowsProject(agent.access, renamed.name)
+              ? `Hob "${project}" was renamed to "${renamed.name}". Use ${renamed.name}.git instead`
+              : `Hob "${project}" does not exist`,
+          )
+        }
+        if (!allowsProject(agent.access, project)) return fail(`This key has no access to ${project}`)
+        if (push && agent.access.readOnly) return fail('This key can only read, so it cannot push')
+        const child = spawn('git', [service, repoPath(host, project)], {
+          env: gitEnv({ ...PUSH_CONFIG_ENV, ...(env.GIT_PROTOCOL ? { GIT_PROTOCOL: env.GIT_PROTOCOL } : {}) }),
+        })
+        stop = () => child.kill()
+        child.stdin.on('error', () => {})
+        child.stdout.on('data', (data: Buffer) => {
+          if (!closed) channel.write(data)
+        })
+        child.stderr.on('data', (data: Buffer) => {
+          if (!closed) channel.stderr.write(data)
+        })
+        channel.on('data', (data: Buffer) => {
+          try {
+            child.stdin.write(data)
+          } catch {}
+        })
+        channel.on('end', () => {
+          try {
+            child.stdin.end()
+          } catch {}
+        })
+        child.on('error', (err) => {
+          if (exited) return
+          exited = true
+          console.error(`SSH: git ${service} for ${project} failed to start`, err)
+          if (!closed) fail(`Git could not start: ${err.message}`)
+        })
+        child.on('close', (code) => {
+          if (exited) return
+          exited = true
+          if (push) publishChange(host.db, { kind: 'branches', project })
+          if (!closed) {
+            channel.exit(code ?? 1)
+            channel.end()
+          }
+        })
+      }
 
       let target: SshTarget
       try {
@@ -159,6 +261,9 @@ export function createSshGateway({ host, workspaces, hostKey }: SshGatewayOption
           },
         })
         const running = proc
+        stop = () => {
+          running.kill().catch((err: unknown) => console.error('SSH: killing a command after disconnect failed', err))
+        }
         // Input that arrives after the process exited is dropped.
         channel.on('data', (data: Buffer) => {
           try {

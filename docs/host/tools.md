@@ -8,7 +8,7 @@ category: tools
 
 ## Working locally with git
 
-The normal way to change a hob is a local checkout: clone `<Hobwork host>/git/<hob>.git` (the `get_hob` MCP tool returns `gitUrl`), create a branch from `main`, run the checks locally, commit and `git push origin <branch>`. The git password is an agent token. Pushing a new branch creates it; pushes to `main`, pushes that delete a branch and refs other than branches are refused by the pre-receive hook. After pushing, `merge` over MCP (or `hobwork merge` over SSH) runs the pipeline and deploys. The remote MCP tools below are a last resort for clients without a shell or checkout, because every call goes through a workspace VM on the host.
+The normal way to change a hob is a local checkout: clone `<Hobwork host>/git/<hob>.git` (the `get_hob` MCP tool returns `gitUrl`), create a branch from `main`, run the checks locally, commit and `git push origin <branch>`. The git password is an agent token. Or register an SSH key with `add_ssh_key` and clone over SSH (`git clone ssh://git@<host>:<port>/<hob>.git`; `get_hob` returns `gitSshUrl`), which needs no token and lets a read-only key fetch but not push. Pushing a new branch creates it; pushes to `main`, pushes that delete a branch and refs other than branches are refused by the pre-receive hook. After pushing, `merge` over MCP (or `hobwork merge` over SSH) runs the pipeline and deploys. The remote MCP tools below are a last resort for clients without a shell or checkout, because every call goes through a workspace VM on the host.
 
 ## Host docs skill and CLI
 
@@ -23,7 +23,7 @@ Available inside workspace VMs over bash/SSH (installed by host, speaks internal
 ```sh
 hobwork status             # branch head, uncommitted changes, main version, deployed version, last pipeline run, app URLs
 hobwork diff               # uncommitted diff
-hobwork commit "<message>" # commit all changes and push to branch (workspace has no .git)
+hobwork commit "<message>" # commit all changes and push to branch (shortcut for git add, commit and push)
 hobwork merge "<summary>"  # run pipeline, squash-merge into main and deploy
 hobwork build              # canonical build in rootless Podman builder (container/Wasm; uncommitted files included)
 hobwork test               # canonical test in rootless Podman builder (container/Wasm)
@@ -37,7 +37,7 @@ hobwork docs ...
 
 `hobwork build`/`test` reject VM hobs (run configured scripts inside the workspace VM instead). They plan commands from the committed branch head and mount the workspace checkout for uncommitted changes; require host build service, rootless Podman and builder image. `logs`/`invocations` default to deployed version; `-b branch` preview records, `-b '*'` all. Exit codes: failure 1, usage error 2.
 
-SSH: add key with MCP `add_ssh_key` or host CLI, connect with `ssh -p 2222 <hob>/<branch>@<host>` (or `<hob>+<branch>@`). Persistent shell; no git directory in workspace; no port forwarding/SFTP/git-over-SSH.
+SSH: add key with MCP `add_ssh_key` or host CLI, connect with `ssh -p 2222 <hob>/<branch>@<host>` (or `<hob>+<branch>@`). Persistent shell; no port forwarding/SFTP. The checkout at `/workspace` is a regular git clone with origin set for the branch and a credential helper, so `git status`, `git commit`, `git pull` and `git push` work in the shell; `hobwork commit` is a shortcut. Git over SSH uses the same key: clone, fetch and push hob repositories with `git clone ssh://git@<host>:2222/<hob>.git` (or `ssh://<hob>@<host>:2222/<hob>.git`; `get_hob` returns `gitSshUrl`). Read-only keys cannot push, and the pre-receive hook still refuses `main`, branch deletions and non-branch refs.
 
 ## MCP tools (selected groups)
 

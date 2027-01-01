@@ -1,9 +1,8 @@
 import { spawn } from 'node:child_process'
 import { ToolError } from './error.ts'
 
-// Git on the workspace checkout, run inside the VM. The checkout has no .git
-// entry: the git directory is mounted next to it and named explicitly, so
-// nothing the checkout contains changes which repository these commands use.
+// Git on the workspace checkout, run inside the VM. The checkout is a regular
+// clone, with .git inside it.
 
 const MAX_DIFF_BYTES = 1024 * 1024
 const MAX_STATUS_LINES = 1000
@@ -82,10 +81,8 @@ function sessionArgs(): string[] {
 }
 
 export async function runGitRequest(workTree: string, request: GitRequest): Promise<GitResponse> {
-  const gitDir = process.env.HOBWORK_GIT_DIR
-  if (!gitDir) throw new Error('HOBWORK_GIT_DIR is not set')
   // safe.directory: the mounted files can belong to another user than the one running this.
-  const base = ['-c', 'safe.directory=*', '--git-dir', gitDir, '--work-tree', workTree]
+  const base = ['-c', 'safe.directory=*']
 
   async function git(args: string[], options: { input?: string; maxBytes?: number; env?: Record<string, string> } = {}): Promise<Run> {
     const result = await run([...base, ...args], { cwd: workTree, ...options })

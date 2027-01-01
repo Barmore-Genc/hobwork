@@ -27,6 +27,7 @@ import { createWorkspaceManager, type ExecWorkspaceVm, type WorkspaceSession } f
 vi.setConfig({ testTimeout: 30_000 })
 
 const CLI = resolve(import.meta.dirname, '../../packages/sdk/src/cli/main.ts')
+const HELPER = resolve(import.meta.dirname, '../../packages/sdk/src/cli/git-credential.ts')
 
 let host: ReturnType<typeof createTestHost>
 let workspaces: ReturnType<typeof createWorkspaceManager<ExecWorkspaceVm>>
@@ -196,6 +197,71 @@ function gitRemote(dir: string, args: string[], token = session.env.HOBWORK_SESS
     { cwd: dir },
   )
 }
+
+function gitBasic(dir: string, args: string[], token: string): Promise<string> {
+  const authorization = `Basic ${Buffer.from(`hobwork:${token}`).toString('base64')}`
+  return git(
+    ['-c', `http.extraHeader=Authorization: ${authorization}`, ...args.map((arg) => arg.replace('REMOTE', `${internalUrl}/git/filament.git`))],
+    { cwd: dir },
+  )
+}
+
+test('the git credential route mints a token that works as a Basic password', async () => {
+  const response = await handler(
+    new Request('http://hobwork.internal/v1/workspace/git-credential', {
+      method: 'POST',
+      headers: { 'x-hobwork-session': session.env.HOBWORK_SESSION ?? '' },
+    }),
+  )
+  expect(response.status).toBe(200)
+  const { output, ok } = (await response.json()) as { output: string; ok: boolean }
+  expect(ok).toBe(true)
+  expect(output).toMatch(/^[A-Za-z0-9_-]+$/)
+
+  const dir = await clientRepo()
+  await gitBasic(dir, ['push', '--quiet', 'REMOTE', 'HEAD:refs/heads/spools'], output)
+  const head = (await git(['rev-parse', 'HEAD'], { cwd: dir })).trim()
+  expect((await git(['--git-dir', repoPath(host, 'filament'), 'rev-parse', 'spools'])).trim()).toBe(head)
+
+  await expect(gitBasic(dir, ['push', '--quiet', 'REMOTE', 'HEAD:refs/heads/other'], output)).rejects.toThrow(/403/)
+
+  const forged = await handler(
+    new Request('http://hobwork.internal/v1/workspace/git-credential', {
+      method: 'POST',
+      headers: { 'x-hobwork-session': 'forged' },
+    }),
+  )
+  expect(forged.status).toBe(401)
+})
+
+test('the git credential helper asks the host for a token and only for hobwork.internal', async () => {
+  const helper = (input: string, env: Record<string, string>) =>
+    new Promise<CliRun>((done) => {
+      const child = spawn(process.execPath, [HELPER, 'get'], { env: { PATH: process.env.PATH, ...env } })
+      let stdout = ''
+      let stderr = ''
+      child.stdout.on('data', (chunk: Buffer) => (stdout += chunk))
+      child.stderr.on('data', (chunk: Buffer) => (stderr += chunk))
+      child.on('close', (code) => done({ stdout, stderr, code: code ?? 1 }))
+      child.stdin.end(input)
+    })
+  const remoteHost = new URL(internalUrl).host
+  const env = { HOBWORK_INTERNAL_URL: internalUrl, ...session.env }
+  const got = await helper(`protocol=http\nhost=${remoteHost}\npath=git/filament.git\n\n`, env)
+  expect(got).toMatchObject({ code: 0, stdout: expect.stringMatching(/^username=hobwork\npassword=[A-Za-z0-9_-]+\n$/) })
+  const password = got.stdout.split('\n')[1]?.slice('password='.length) ?? ''
+
+  const dir = await clientRepo()
+  await gitBasic(dir, ['push', '--quiet', 'REMOTE', 'HEAD:refs/heads/spools'], password)
+  const head = (await git(['rev-parse', 'HEAD'], { cwd: dir })).trim()
+  expect((await git(['--git-dir', repoPath(host, 'filament'), 'rev-parse', 'spools'])).trim()).toBe(head)
+
+  const other = await helper(`protocol=http\nhost=github.com\npath=git/filament.git\n\n`, env)
+  expect(other).toEqual({ stdout: '', stderr: '', code: 0 })
+  const missing = await helper(`protocol=http\nhost=${remoteHost}\npath=git/filament.git\n\n`, { HOBWORK_INTERNAL_URL: internalUrl })
+  expect(missing.code).toBe(1)
+  expect(missing.stderr).toContain('session helper')
+})
 
 test('the git route takes pushes to the workspace branch only', async () => {
   const dir = await clientRepo()

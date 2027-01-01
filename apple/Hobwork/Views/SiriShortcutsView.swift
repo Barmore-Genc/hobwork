@@ -69,7 +69,7 @@ struct SiriShortcutsView: View {
         } catch let failure as HobIntentError {
             error = String(localized: failure.localizedStringResource)
         } catch {
-            self.error = error.localizedDescription
+            self.error = PlainError.text(error)
         }
     }
 }

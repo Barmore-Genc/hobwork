@@ -24,6 +24,15 @@ enum HobGrid {
         Array(hobs.filter { $0.starred == true }.prefix(limit).map(\.hob))
     }
 
+    /// The closest system symbol to a hob's icon. Quick actions can't show remote pictures.
+    static func symbol(_ hob: String) -> String {
+        [
+            "burner": "flame", "home-assistant": "house", "labels": "tag", "notify": "bell",
+            "seedlink": "arrow.down.circle", "shelver": "books.vertical", "sower": "leaf",
+            "spools": "circle.circle", "taproot": "tree",
+        ][hob] ?? "square.grid.2x2"
+    }
+
     /// The tiles of the Favorite Hobs widget: starred hobs only, in host order, cut to the
     /// widget's size (4 in the medium one, 8 in the large one).
     static func favoriteTiles(_ hobs: [HostHob], limit: Int) -> [String] {

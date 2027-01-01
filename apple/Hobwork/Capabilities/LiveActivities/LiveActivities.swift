@@ -29,6 +29,8 @@ protocol LiveActivitySystem: AnyObject {
     /// Changes every running activity with the host's ID, and returns whether there was one.
     func update(id: String, content: LiveActivityContent) async -> Bool
     func end(id: String, content: LiveActivityContent?, dismissal: LiveActivityDismissal) async -> Bool
+    /// Takes every card off the screen, for signing out.
+    func endAll() async
 }
 
 /// The `liveActivities` capability: the host's `start`, `update` and `end` calls over the
@@ -323,6 +325,13 @@ final class ActivityKitSystem: LiveActivitySystem {
             await activity.end(content.map(Self.content), dismissalPolicy: policy)
         }
         return !matching.isEmpty
+    }
+
+    func endAll() async {
+        for activity in HobActivity.activities {
+            nonisolated(unsafe) let activity = activity
+            await activity.end(nil, dismissalPolicy: .immediate)
+        }
     }
 
     func watch(_ tokens: LiveActivityTokens) {

@@ -63,13 +63,17 @@ struct HobWidgetProvider: AppIntentTimelineProvider {
         }
         do {
             let content = try await api.widget(hob: hob)
+            WidgetCache.save(content, as: "hob-\(hob)", host: api.host, now: now)
             return (HobWidgetEntry(date: now, hob: hob, content: .loaded(content)), content.nextRefresh(after: now))
         } catch HostError.failed(status: 404, _) {
             return (HobWidgetEntry(date: now, hob: hob, content: .message("\(HobGrid.displayName(hob)) has no widget.")), now.addingTimeInterval(WidgetContent.refreshInterval))
         } catch HostError.unauthorized {
             return (HobWidgetEntry(date: now, hob: hob, content: .message("Open Hobwork and connect it to your Hobwork host.")), now.addingTimeInterval(Self.retryInterval))
         } catch {
-            return (HobWidgetEntry(date: now, hob: hob, content: .message("Couldn't load \(HobGrid.displayName(hob)).")), now.addingTimeInterval(Self.retryInterval))
+            let cached: Cached<WidgetContent>? = WidgetCache.load("hob-\(hob)", host: api.host)
+            let content: HobWidgetEntry.Content = cached.map { .loaded($0.value.stale(since: $0.at, now: now)) }
+                ?? .message("Couldn't load \(HobGrid.displayName(hob)).")
+            return (HobWidgetEntry(date: now, hob: hob, content: content), now.addingTimeInterval(Self.retryInterval))
         }
     }
 }

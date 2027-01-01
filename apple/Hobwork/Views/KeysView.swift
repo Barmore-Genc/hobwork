@@ -126,14 +126,14 @@
                             }
                             .disabled(testing)
                         }
-                        Button("Replace") { model.openLink("/secrets") }
+                        Button("Replace") { model.openLink("/secrets?key=\(key.id)") }
                         Button("Remove", role: .destructive) { confirmingRemove = true }
                             .lightTap(onAsking: confirmingRemove)
                             .confirmationDialog("Remove \(key.name)?", isPresented: $confirmingRemove, titleVisibility: .visible) {
                                 Button("Remove", role: .destructive) { Task { await remove() } }
                                 Button("Cancel", role: .cancel) {}
                             } message: {
-                                Text(KeyText.removeMessage(appCount: key.apps.count, everyApp: key.usedByEveryApp))
+                                Text(KeyText.removeMessage(apps: key.apps.map(HobGrid.displayName), everyApp: key.usedByEveryApp))
                             }
                     } footer: {
                         if let problem {
@@ -156,17 +156,21 @@
                 _ = try await model.api?.testKey(id)
                 await model.keys.load(api: model.api)
             } catch {
-                problem = error.localizedDescription
+                problem = PlainError.text(error)
             }
         }
 
         private func remove() async {
             do {
-                try await model.api?.removeKey(id, force: true)
+                // Forced only when the question named who stops working. Otherwise the host
+                // refuses a key that an app has started to use, and says which.
+                let named = key.map { !$0.apps.isEmpty || $0.usedByEveryApp } ?? false
+                try await model.api?.removeKey(id, force: named)
                 await model.keys.load(api: model.api)
                 dismiss()
             } catch {
-                problem = error.localizedDescription
+                problem = PlainError.text(error)
+                await model.keys.load(api: model.api)
             }
         }
     }

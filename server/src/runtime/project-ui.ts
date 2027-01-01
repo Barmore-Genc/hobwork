@@ -76,6 +76,17 @@ function sendIndex(req: IncomingMessage, res: ServerResponse, options: UiOptions
   res.end(req.method === 'HEAD' ? undefined : html)
 }
 
+// The dark neon background of the hobs, shown while a home screen app starts.
+const APP_BACKGROUND = '#050b14'
+
+// `home-automation-health` is installed as "Home Automation Health".
+const manifestName = (project: string) =>
+  project
+    .split('-')
+    .filter(Boolean)
+    .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
+    .join(' ')
+
 // Serves the icons, web manifest and home screen instructions of a stored build.
 // Browsers fetch the manifest without cookies, and the Hobwork app opens the
 // instructions in Safari, which may not be signed in, so these need no app session. They show nothing
@@ -94,8 +105,10 @@ export function serveAppIcons(
     const sizes = build && hasIcons(build) ? [...new Set([192, 512, largeIconSize(build)])] : []
     const manifest = Buffer.from(
       JSON.stringify({
-        name: options.project,
-        short_name: options.project,
+        name: manifestName(options.project),
+        short_name: manifestName(options.project),
+        background_color: APP_BACKGROUND,
+        theme_color: APP_BACKGROUND,
         start_url: '/',
         scope: '/',
         display: 'standalone',

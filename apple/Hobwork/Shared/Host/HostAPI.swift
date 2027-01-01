@@ -36,12 +36,29 @@ enum HostURL {
     }
 
     static func isLocal(_ host: String) -> Bool {
-        let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]"))
+        let host = host.trimmingCharacters(in: CharacterSet(charactersIn: "[]")).lowercased()
         if host == "localhost" || host.hasSuffix(".localhost") || host.hasSuffix(".local") { return true }
-        if host.contains(":") { return true }
+        if host.contains(":") { return isPrivateIPv6(host) }
         if insecureHTTPDomains.contains(where: { host == $0 || host.hasSuffix("." + $0) }) { return true }
         let parts = host.split(separator: ".", omittingEmptySubsequences: false)
-        return parts.count == 4 && parts.allSatisfy { UInt8($0) != nil }
+        let bytes = parts.compactMap { UInt8($0) }
+        return parts.count == 4 && bytes.count == 4 && isPrivateIPv4(bytes)
+    }
+
+    /// Loopback, private, link-local, and the shared range that VPNs such as Tailscale use.
+    private static func isPrivateIPv4(_ bytes: [UInt8]) -> Bool {
+        switch (bytes[0], bytes[1]) {
+        case (10, _), (127, _), (192, 168), (169, 254): true
+        case (172, 16 ... 31), (100, 64 ... 127): true
+        default: false
+        }
+    }
+
+    /// Loopback, link-local (`fe80::/10`) and unique local (`fc00::/7`).
+    private static func isPrivateIPv6(_ host: String) -> Bool {
+        if host == "::1" { return true }
+        guard let first = host.split(separator: ":").first, first.count == 4, let group = UInt16(first, radix: 16) else { return false }
+        return group & 0xFFC0 == 0xFE80 || group & 0xFE00 == 0xFC00
     }
 
     /// Domains App Transport Security lets this build reach over plain http. Debug builds add
@@ -290,11 +307,17 @@ struct HostAPI: Sendable {
         }
     }
 
+    /// Only the host's own answer for a device it does not know. A proxy or sign-in page in
+    /// front of the host also answers 401, and that must not wipe the pairing.
+    static func refusesDevice(_ body: Data) -> Bool {
+        (try? JSONDecoder().decode(JSONValue.self, from: body))?["error"]?.stringValue?.hasPrefix("Send a device token") == true
+    }
+
     func send(_ request: URLRequest) async throws -> Data {
         let (data, response) = try await load(request)
         switch response.statusCode {
         case 200 ..< 300: return data
-        case 401 where token != nil: throw HostError.unauthorized
+        case 401 where token != nil && Self.refusesDevice(data): throw HostError.unauthorized
         default:
             let message = (try? JSONDecoder().decode(JSONValue.self, from: data))?["error"]?.stringValue
             if response.statusCode == 403, message == "not_allowed" { throw HostError.ownerNotAllowed }

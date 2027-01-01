@@ -13,6 +13,12 @@ final class FakeLiveActivitySystem: LiveActivitySystem {
     var updated: [(String, LiveActivityContent)] = []
     var ended: [(String, LiveActivityContent?, LiveActivityDismissal)] = []
     var running: Set<String> = []
+    var endedAll = 0
+
+    func endAll() async {
+        endedAll += 1
+        running = []
+    }
 
     func start(_ attributes: HobworkActivityAttributes, content: LiveActivityContent) throws -> String {
         started.append((attributes, content))

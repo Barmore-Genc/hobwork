@@ -442,7 +442,10 @@ test('app origins serve the icons the build rendered, and a manifest, without a 
   const manifest = await send(`${SLEEP}/_hobwork/manifest.webmanifest`)
   expect(manifest.headers['content-type']).toBe('application/manifest+json')
   expect(JSON.parse(manifest.body)).toMatchObject({
-    name: 'sleep',
+    name: 'Sleep',
+    short_name: 'Sleep',
+    background_color: '#050b14',
+    theme_color: '#050b14',
     start_url: '/',
     display: 'standalone',
     icons: [

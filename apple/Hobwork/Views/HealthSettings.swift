@@ -59,7 +59,7 @@ struct HealthSection: View {
             error = nil
             try await model.connectHealth()
         } catch {
-            self.error = error.localizedDescription
+            self.error = PlainError.text(error)
         }
         await refresh()
     }

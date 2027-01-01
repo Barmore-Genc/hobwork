@@ -534,7 +534,7 @@ final class WebController: NSObject {
             onUnauthorized?()
         } catch {
             if Task.isCancelled { return }
-            loadError = error.localizedDescription
+            loadError = PlainError.text(error)
         }
     }
 
@@ -622,7 +622,7 @@ final class WebController: NSObject {
         // Cancelled loads, and loads the navigation policy handed elsewhere
         // (WebKitErrorFrameLoadInterruptedByPolicyChange), are not failures.
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
-        loadError = error.localizedDescription
+        loadError = PlainError.text(error)
         isBlank = false
     }
 }

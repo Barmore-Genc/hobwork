@@ -68,12 +68,12 @@ enum HostProbeError: Error, Equatable, LocalizedError {
             "The server refused the connection. Check that Hobwork is running and the port is right."
         case .timedOut:
             "The server took too long to answer. Check that it is running and reachable from this network."
-        case let .unreachable(reason):
-            "Couldn't reach the server: \(reason)"
+        case .unreachable:
+            "Couldn't reach the server. Check your connection and try again."
         case .certificate:
             "The server's certificate isn't valid, so the connection isn't secure. Check the certificate on the server."
         case .insecure:
-            "This address needs https. Plain http only works for local addresses such as localhost, .local names and IP addresses."
+            "This address needs https. Plain http only works for local addresses such as localhost, .local names and private network addresses."
         case let .notHobwork(status?):
             "The server answered, but it isn't a Hobwork host (HTTP \(status)). Check the address."
         case .notHobwork(nil):

@@ -192,7 +192,7 @@ struct WebDownloadsTests {
     func expectStillThere(_ web: WebController, _ page: URL) async throws {
         #expect(web.webView.url == page)
         #expect(try await web.webView.evaluateJavaScript("document.getElementById('kept').textContent") as? String == "unsaved work")
-        #expect(web.loadError == nil || web.loadError == URLError(.cannotFindHost).localizedDescription)
+        #expect(web.loadError == nil || web.loadError == PlainError.text(URLError(.cannotFindHost)))
     }
 
     @Test(arguments: [

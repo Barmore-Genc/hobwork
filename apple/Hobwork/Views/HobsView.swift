@@ -3,7 +3,33 @@
     import UIKit
 
     /// The Hobs tab: every hob as an equal tile, favorites first.
-    struct HobsView: View {
+    /// The web pages the Hobs tab's More menu opens.
+enum HobsMenuItem: CaseIterable {
+    case manage, deleted
+
+    var title: String {
+        switch self {
+        case .manage: "Manage on Web"
+        case .deleted: "Deleted Hobs"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .manage: "slider.horizontal.3"
+        case .deleted: "trash"
+        }
+    }
+
+    var path: String {
+        switch self {
+        case .manage: "/"
+        case .deleted: "/deleted"
+        }
+    }
+}
+
+struct HobsView: View {
         let model: AppModel
 
         @State private var query = ""
@@ -56,9 +82,9 @@
                 }
                 ToolbarItem(placement: .primaryAction) {
                     if !model.demo { Menu {
-                        Button("Reorder and Tags", systemImage: "arrow.up.arrow.down") { model.openLink("/") }
-                        Button("Make Apps", systemImage: "square.and.arrow.down") { model.openLink("/") }
-                        Button("Deleted Hobs", systemImage: "trash") { model.openLink("/deleted") }
+                        ForEach(HobsMenuItem.allCases, id: \.self) { item in
+                            Button(item.title, systemImage: item.symbol) { model.openLink(item.path) }
+                        }
                     } label: {
                         Label("More", systemImage: "ellipsis.circle")
                     } }

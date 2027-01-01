@@ -49,7 +49,7 @@ struct MainView: View {
                 Tab("Settings", systemImage: "gearshape", value: AppModel.Tab.settings) {
                     if model.demo { DemoSettingsView(model: model) } else { SettingsView(model: model) }
                 }
-                .badge(model.connection?.state == .connected || model.demo ? nil : Text("!"))
+                .badge(Self.settingsBadge(state: model.connection?.state, everConnected: model.connection?.everConnected ?? false, demo: model.demo))
             }
             .onChange(of: model.sheet) { _, sheet in
                 if sheet == .settings {
@@ -78,6 +78,14 @@ struct MainView: View {
             .signOutQuestion($model.confirmingSignOut, model: model)
         #endif
     }
+
+    #if os(iOS)
+        /// "!" when the host can't be reached. Not during the first connect, which is not a problem yet.
+        static func settingsBadge(state: DeviceConnection.State?, everConnected: Bool, demo: Bool) -> Text? {
+            guard !demo, state != .connected, everConnected || state != .connecting else { return nil }
+            return Text("!").accessibilityLabel("Not connected")
+        }
+    #endif
 
     private var content: some View {
         ZStack {

@@ -24,6 +24,12 @@ final class AppModel {
     var confirmingSignOut = false
     /// Asks the host to forget this device. Tests replace it.
     @ObservationIgnored var removeFromHost: (HostAPI) async throws -> Void = { try await $0.removeDevice() }
+    /// A link opened before this device was paired, opened once it is.
+    @ObservationIgnored private var pendingLink: URL?
+    #if os(iOS)
+        /// Redraws widgets and controls. Tests replace it.
+        @ObservationIgnored var reloadWidgets: () -> Void = WidgetReloader.reloadAll
+    #endif
     #if os(iOS)
         /// Shown over the web view after scanning a tag or opening a tag link.
         var nfcNotice: String?
@@ -240,7 +246,15 @@ final class AppModel {
         notice = nil
         push.hostKeysChanged(host: host, keys: exchange.push)
         activate(Pairing(host: host, credentials: exchange.credentials))
+        #if os(iOS)
+            if let link = pendingLink {
+                pendingLink = nil
+                open(link)
+            }
+        #endif
     }
+
+    static let connectToOpenNotice = "Connect to your host to open that link."
 
     static let stillListedNotice = "This device is still listed on your host. Remove it there."
 
@@ -279,6 +293,9 @@ final class AppModel {
         // After the pages are gone, so none can put an item back.
         #if os(iOS)
             _ = await SpotlightPages.shared.signedIn(to: nil).result
+            await liveActivitySystem.endAll()
+            WidgetCache.clear()
+            reloadWidgets()
         #endif
     }
 
@@ -426,7 +443,13 @@ final class AppModel {
         /// loads in the web view otherwise, and opens in Safari when the hob keeps the path out
         /// of the app.
         func open(_ url: URL) {
-            guard let pairing else { return }
+            guard let pairing else {
+                if HobLink(url: url) != nil || url.scheme?.lowercased() == "https" {
+                    pendingLink = url
+                    notice = Self.connectToOpenNotice
+                }
+                return
+            }
             if let link = HobLink(url: url) {
                 openLink(link.webPath)
                 return
@@ -542,6 +565,16 @@ final class AppModel {
             runner: runner
         )
         connection.onUnauthorized = { [weak self] in Task { await self?.revoked() } }
+        connection.isRemoved = {
+            do {
+                _ = try await api.describeSelf()
+                return false
+            } catch HostError.unauthorized {
+                return true
+            } catch {
+                return false
+            }
+        }
         #if os(iOS)
             connection.onConnected = { [weak self] in Task { await self?.liveActivityTokens.reportStartToken(again: true) } }
         #endif

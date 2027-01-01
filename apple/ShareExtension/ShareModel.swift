@@ -48,7 +48,7 @@ final class ShareModel {
             cache.save(hobs, for: api.host)
             show(hobs)
         } catch {
-            if options.isEmpty { state = .failed("Couldn't reach your Hobwork host: \(error.localizedDescription)") }
+            if options.isEmpty { state = .failed(PlainError.text(error)) }
             return
         }
         if options.isEmpty { state = .failed("None of your hobs take what you're sharing.") }
@@ -79,7 +79,7 @@ final class ShareModel {
             } catch is CancellationError {
                 return
             } catch {
-                state = .failed(error.localizedDescription)
+                state = .failed(PlainError.text(error))
             }
         }
     }

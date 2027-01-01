@@ -27,8 +27,11 @@ final class DeviceConnection {
     }
 
     private(set) var state: State = .stopped
+    private(set) var everConnected = false
 
     @ObservationIgnored var onUnauthorized: (() -> Void)?
+    /// Asked after a refused upgrade: whether the host itself says this device is gone.
+    @ObservationIgnored var isRemoved: () async -> Bool = { true }
     /// After each connect, once `hello` is on its way.
     @ObservationIgnored var onConnected: (() -> Void)?
     /// The host's push keys, sent after every `hello`.
@@ -115,22 +118,24 @@ final class DeviceConnection {
                 attempt = 0
                 unansweredPings = 0
                 state = .connected
+                everConnected = true
                 onConnected?()
                 try await serve(socket)
-            } catch DeviceSocketError.unauthorized {
-                socket.cancel()
-                guard !Task.isCancelled else { return }
-                self.socket = nil
-                runTask = nil
-                state = .unauthorized
-                onUnauthorized?()
-                return
             } catch let error as DeviceSocketError {
                 closedWith = error
             } catch {}
             socket.cancel()
             guard !Task.isCancelled else { return }
             self.socket = nil
+            var removed = closedWith == .unauthorized
+            if closedWith == .upgradeRefused { removed = await isRemoved() }
+            guard !Task.isCancelled else { return }
+            if removed {
+                runTask = nil
+                state = .unauthorized
+                onUnauthorized?()
+                return
+            }
             switch closedWith {
             case .ownerNotAllowed:
                 state = .ownerNotAllowed(retryIn: timing.ownerNotAllowedBackoff)

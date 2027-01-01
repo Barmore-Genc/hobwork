@@ -177,7 +177,7 @@ struct ShareSender: Sendable {
         do {
             return try await transport.send(request, body: body)
         } catch {
-            throw ShareError(message: "Couldn't reach your Hobwork host: \(error.localizedDescription)")
+            throw ShareError(message: PlainError.text(error))
         }
     }
 

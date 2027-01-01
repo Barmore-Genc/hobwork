@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { loginProblem, loginValue } from './secret-value.ts'
+import { loginProblem, loginValue, secretToEdit } from './secret-value.ts'
 
 const decode = (value: string) => new TextDecoder().decode(Uint8Array.from(atob(value.slice('Basic '.length)), (c) => c.charCodeAt(0)))
 
@@ -24,5 +24,15 @@ describe('loginProblem', () => {
   it('refuses a colon in the username', () => {
     expect(loginProblem('a:da', 'x', false)).toContain(':')
     expect(loginProblem('ada', 'x:y', false)).toBeNull()
+  })
+})
+
+describe('secretToEdit', () => {
+  it('opens the secret named in the address', () => {
+    expect(secretToEdit('?key=12')).toBe(12)
+  })
+
+  it('opens nothing without a usable id', () => {
+    for (const search of ['', '?key=', '?key=abc', '?key=-1', '?key=1.5']) expect(secretToEdit(search)).toBeNull()
   })
 })

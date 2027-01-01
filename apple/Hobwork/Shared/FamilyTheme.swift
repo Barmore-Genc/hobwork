@@ -18,6 +18,8 @@ struct FamilyPrimaryButton: ButtonStyle {
         configuration.label
             .font(.headline)
             .foregroundStyle(Color("OnAccent"))
+            // Where the button is only as wide as its words, they keep clear of its edges.
+            .padding(.horizontal, 16)
             .frame(maxWidth: .infinity, minHeight: 50)
             .background(Color.accentColor, in: RoundedRectangle(cornerRadius: Family.buttonRadius, style: .continuous))
             .opacity(isEnabled ? (configuration.isPressed ? 0.8 : 1) : 0.4)

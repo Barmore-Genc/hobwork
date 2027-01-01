@@ -120,7 +120,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
             return file
         } catch {
             refused.insert(id)
-            failed(name, error.localizedDescription)
+            failed(name, PlainError.text(error))
             return nil
         }
     }
@@ -143,7 +143,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
         let file = saving.removeValue(forKey: id)
         if let file { Self.remove(file) }
         if refused.remove(id) != nil || (error as NSError).code == NSURLErrorCancelled { return }
-        failed(file?.lastPathComponent ?? "the file", error.localizedDescription)
+        failed(file?.lastPathComponent ?? "the file", PlainError.text(error))
     }
 
     /// One at a time: a share sheet cannot be put on top of another.
@@ -180,7 +180,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
                         try? FileManager.default.removeItem(at: target)
                         try FileManager.default.copyItem(at: file, to: target)
                     } catch {
-                        failed(file.lastPathComponent, error.localizedDescription)
+                        failed(file.lastPathComponent, PlainError.text(error))
                     }
                 }
                 done()

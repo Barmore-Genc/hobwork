@@ -20,6 +20,7 @@ import { createAuth } from './auth/auth.ts'
 import { createOidcLogin } from './auth/oidc.ts'
 import { createPasskeys } from './auth/passkeys.ts'
 import { createAuthRoutes } from './auth/routes.ts'
+import { DEV_SESSION_EMAIL } from './auth/users.ts'
 import type { Backups } from './backup/backups.ts'
 import { createBackupRoutes } from './backup/routes.ts'
 import { clientAddress, parseTrustedProxies, type TrustedProxies } from './client-address.ts'
@@ -62,6 +63,8 @@ export type WebOptions = {
   appsUrl?: string
   allowlist: Allowlist
   oidc?: OidcConfig
+  // Temporary local development sign-in token; only set for a loopback dev host.
+  devSession?: { token: string }
   webDist?: string
   // Empty when the host is reached directly.
   trustedProxies?: TrustedProxies
@@ -101,8 +104,9 @@ export function createApp(
   const publicHostname = new URL(web.publicUrl).hostname
   const trustedProxies = web.trustedProxies ?? parseTrustedProxies('')
   const addressOf = (req: IncomingMessage) => clientAddress(req, trustedProxies)
-  const auth = createAuth({ db: host.db, publicUrl: web.publicUrl, allowlist: web.allowlist })
-  const devices = options.devices ?? createDevices({ host, allowlist: web.allowlist, publicUrl: web.publicUrl })
+  const allowlist = web.devSession ? { ...web.allowlist, devEmail: DEV_SESSION_EMAIL } : web.allowlist
+  const auth = createAuth({ db: host.db, publicUrl: web.publicUrl, allowlist })
+  const devices = options.devices ?? createDevices({ host, allowlist, publicUrl: web.publicUrl })
   const oauth = createOAuthServer({
     db: host.db,
     publicUrl: web.publicUrl,
@@ -138,10 +142,12 @@ export function createApp(
 
   const handleAuth = createAuthRoutes({
     db: host.db,
-    allowlist: web.allowlist,
+    allowlist,
     auth,
-    passkeys: createPasskeys({ db: host.db, publicUrl: web.publicUrl, allowlist: web.allowlist, auth, now: web.now }),
-    oidc: web.oidc && createOidcLogin({ oidc: web.oidc, publicUrl: web.publicUrl, db: host.db, allowlist: web.allowlist, auth }),
+    passkeys: createPasskeys({ db: host.db, publicUrl: web.publicUrl, allowlist, auth, now: web.now }),
+    oidc: web.oidc && createOidcLogin({ oidc: web.oidc, publicUrl: web.publicUrl, db: host.db, allowlist, auth }),
+    ...(web.devSession ? { devSession: web.devSession } : {}),
+    clientAddress: addressOf,
   })
   const handleApi = createApiRoutes({
     host,
@@ -162,7 +168,7 @@ export function createApp(
   const handleDevices = createDeviceRoutes({
     db: host.db,
     auth,
-    allowlist: web.allowlist,
+    allowlist,
     publicUrl: web.publicUrl,
     devices,
     secrets: options.secrets,
@@ -173,7 +179,7 @@ export function createApp(
       return build && join(build, ICONS_DIR, iconFile(size === LARGE_ICON_SIZE ? largeIconSize(build) : size))
     },
   })
-  const deviceSockets = createDeviceSockets({ db: host.db, allowlist: web.allowlist, devices })
+  const deviceSockets = createDeviceSockets({ db: host.db, allowlist, devices })
   const liveSockets = createLiveSockets({ db: host.db, auth, publicUrl: web.publicUrl })
   const homeScreen = createHomeScreen({ host, publicUrl: web.publicUrl, appOrigin: origins.origin, runtime: options.runtime, now: web.now })
   const handleUserApi = userRoutes(auth, [
@@ -209,7 +215,7 @@ export function createApp(
   const apps = createAppHttp({
     host,
     auth,
-    allowlist: web.allowlist,
+    allowlist,
     origins,
     publicUrl: web.publicUrl,
     runtime: options.runtime,

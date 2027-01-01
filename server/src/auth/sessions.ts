@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { createHash, randomBytes } from 'node:crypto'
-import { getUser, type User } from './users.ts'
+import { DEV_SESSION_EMAIL, getUser, type User } from './users.ts'
 
 export const SESSION_TTL_SECONDS = 30 * 24 * 60 * 60
 
@@ -42,6 +42,11 @@ export function findSessionRecord(db: DatabaseSync, token: string, now = Date.no
 
 export function findSession(db: DatabaseSync, token: string, now = Date.now()): User | undefined {
   return findSessionRecord(db, token, now)?.user
+}
+
+// Dev sessions last only for the host run that printed their temporary link.
+export function deleteDevSessions(db: DatabaseSync): void {
+  db.prepare('DELETE FROM sessions WHERE user_id IN (SELECT id FROM users WHERE lower(email) = ?)').run(DEV_SESSION_EMAIL)
 }
 
 export function deleteSession(db: DatabaseSync, token: string): void {

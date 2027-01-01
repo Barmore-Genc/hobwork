@@ -1,8 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { openRouterCatalog } from './ai/catalog.ts'
 import { createAiGateway } from './ai/gateway.ts'
 import { createApp } from './app.ts'
+import { DEV_SESSION_PATH } from './auth/routes.ts'
+import { deleteDevSessions } from './auth/sessions.ts'
 import { publishChange } from './changes.ts'
 import { createBrowserService } from './browser/service.ts'
 import { loadBrowserSettings } from './browser/settings.ts'
@@ -60,10 +63,12 @@ import { createWorkspaceApi } from './workspace-api.ts'
 import { createWorkspaceManager, type InteractiveWorkspaceVm, type WorkspaceManager } from './workspaces.ts'
 
 const config = loadConfig()
+const devSession = config.devSession ? { token: randomBytes(32).toString('base64url') } : undefined
 configureGuestCpu(config.guestCpus)
 // A monitor only: Node still prints the error and exits as before.
 process.on('uncaughtExceptionMonitor', (error) => recordCrash(config.dataDir, error))
 const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir, publicUrl: config.publicUrl }
+if (devSession) deleteDevSessions(host.db)
 exportLegacyLogs(host)
 
 // Keeps hooks and the platform package setup current in repos created by an older host version.
@@ -259,9 +264,9 @@ const housekeeping = startHousekeeping(host, { runtime, branches: { workspaces, 
 const storage = createStorageUsage(host)
 void storage.measureAll(listProjects(host))
 
-if (!config.allowlist.everyone && !config.allowlist.emails.length && !config.allowlist.subjects.length) {
+if (!devSession && !config.allowlist.everyone && !config.allowlist.emails.length && !config.allowlist.subjects.length) {
   console.warn('HOBWORK_ALLOWED_USERS is empty, so nobody can sign in to the web UI.')
-} else if (!config.oidc) {
+} else if (!devSession && !config.oidc) {
   console.warn(
     'HOBWORK_OIDC_ISSUER is not set, so people sign in with passkeys only. Enroll the first one with "pnpm --filter @hobwork/server sign-in-link <email>".',
   )
@@ -296,6 +301,7 @@ const server = createApp(host, {
     appsUrl: config.appsUrl,
     allowlist: config.allowlist,
     oidc: config.oidc,
+    ...(devSession ? { devSession } : {}),
     webDist: config.webDist,
     appleAppId: config.appleAppId,
     ...(config.hobAppIdPrefix ? { hobAppIdPrefix: config.hobAppIdPrefix } : {}),
@@ -307,6 +313,10 @@ const server = createApp(host, {
 
 server.listen(config.port, config.host, () => {
   console.log(`hobwork host listening on http://${config.host}:${config.port}`)
+  if (devSession) {
+    console.log(`Local dev sign-in: ${config.publicUrl}${DEV_SESSION_PATH}?token=${devSession.token}`)
+    console.log('Open that link in this computer\'s browser while the host is running to sign in as Local developer.')
+  }
 })
 
 const sshPort = config.sshPort

@@ -23,6 +23,7 @@ import { git } from '../git.ts'
 import { repoPath } from '../host.ts'
 import { startHostPipelineVm } from '../pipeline/host-backend.ts'
 import { createProject, DEFAULT_BRANCH } from '../projects.ts'
+import { HostBusyError } from '../sandbox/scheduler.ts'
 import { createTestHost } from '../test-host.ts'
 import { fakePackageJson, seedBranch, seedMain, type Files } from '../test-project.ts'
 import { appSessionCookie, sendTo, signedIn, TEST_APPS_DOMAIN, TEST_PUBLIC_URL } from '../test-web.ts'
@@ -1449,4 +1450,26 @@ test('a VM lost while the runner starts leaves no rejection unhandled', async ()
   } finally {
     process.off('unhandledRejection', record)
   }
+})
+
+test('a merged version that finds no room on the host leaves the old one serving until there is', async () => {
+  let full = false
+  await withDelivery({
+    deployRetryMs: 20,
+    createSandbox: async (options) => {
+      if (full) throw new HostBusyError('Hobwork is busy: there was no room to start a runtime VM for filament')
+      return sandboxes.factory(options)
+    },
+  })
+  const good = await deploy()
+  await runtime.invoke('filament', { kind: 'cron', name: 'tick', manual: true })
+  full = true
+  const next = await deploy(projectFiles({ handlers: { 'handlers/spools.js': `export default async () => 'new'` } }))
+  expect(runtime.status('filament').version).toBe(good)
+  const during = await runtime.invoke('filament', { kind: 'route', name: 'GET /spools', manual: true })
+  expect(during.ok).toBe(true)
+  expect(queryLogs(host, { project: 'filament', limit: 100 }).some((l) => l.event === 'auto-revert')).toBe(false)
+
+  full = false
+  await until(() => runtime.status('filament').version === next)
 })

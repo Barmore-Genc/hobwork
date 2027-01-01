@@ -307,3 +307,26 @@ test('file tools need a workspace VM', async () => {
     createWorkspaceManager(host).files('filament', 'novm', { op: 'write', path: 'a.txt', content: 'x' }),
   ).rejects.toThrow('not available')
 })
+
+test('a workspace running a command is not stopped for room, and does not make the scheduler wait', async () => {
+  let finish = () => {}
+  let running = () => {}
+  const started = new Promise<void>((resolve) => (running = resolve))
+  const { vm, handle } = testVm()
+  const exec: typeof noExec = async () => {
+    running()
+    await new Promise<void>((resolve) => (finish = resolve))
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }
+  const workspaces = createWorkspaceManager(host, { startVm: async () => ({ ...handle, exec }) })
+  await createBranch(host, 'filament', 'vm')
+  await workspaces.start('filament', 'vm')
+
+  const command = workspaces.diff('filament', 'vm').catch(() => {})
+  await started
+  // Resolves while the command still runs, instead of queueing behind it.
+  expect(await workspaces.stopIfIdle('filament', 'vm')).toBe(false)
+  expect(vm.stopped).toBe(false)
+  finish()
+  await command
+})

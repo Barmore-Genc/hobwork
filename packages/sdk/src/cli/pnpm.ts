@@ -559,6 +559,20 @@ function omitDependencies(manifestPath: string, names: string[]): void {
   writeFileSync(manifestPath, JSON.stringify(manifest, null, 2))
 }
 
+function restoreOmitted(staged: string, original: string, names: string[]): string {
+  const updated = JSON.parse(staged) as Manifest
+  const before = JSON.parse(original) as Manifest
+  for (const section of DEP_SECTIONS) {
+    for (const name of names) {
+      const value = before[section]?.[name]
+      if (value === undefined) continue
+      updated[section] ??= {}
+      if (updated[section][name] === undefined) updated[section][name] = value
+    }
+  }
+  return `${JSON.stringify(updated, null, 2)}\n`
+}
+
 function runStaged(real: PnpmInvocation, run: StagedRun): number {
   let temp: string | undefined
   try {
@@ -584,8 +598,10 @@ function runStaged(real: PnpmInvocation, run: StagedRun): number {
       for (const file of ['package.json', 'pnpm-lock.yaml']) {
         const staged = join(temp, file)
         if (!existsSync(staged)) continue
-        const content = file === 'pnpm-lock.yaml' ? cleanLockfile(readFileSync(staged, 'utf8'), run.platform) : readFileSync(staged, 'utf8')
         const target = join(run.projectRoot, file)
+        let content = readFileSync(staged, 'utf8')
+        if (file === 'pnpm-lock.yaml') content = cleanLockfile(content, run.platform)
+        else if (run.omit?.length && existsSync(target)) content = restoreOmitted(content, readFileSync(target, 'utf8'), run.omit)
         if (!existsSync(target) || readFileSync(target, 'utf8') !== content) writeFileSync(target, content)
       }
     }
@@ -670,6 +686,16 @@ function main(): number {
   }
   if (!platformExists) return passThrough()
   const platform = platformPackagesIn(platformDir)
+  const unlinked = unlinkedPlatformPackages(platformDir, platform)
+  const runMutation = (projectRoot: string, mutationArgs: string[]): number =>
+    runStaged(real, {
+      args: mutationArgs,
+      overrides: platformOverrides(platformDir, [...platform].filter((name) => !unlinked.has(name))),
+      omit: [...unlinked],
+      projectRoot,
+      platform: new Set([...platform, ...unlinked]),
+      copyBack: true,
+    })
   if (isInstallCommand(args)) {
     const prepared = prepareInstall(args, process.cwd(), process.env, platformDir)
     if (prepared.kind === 'pass') {
@@ -679,13 +705,7 @@ function main(): number {
         console.error(mutation.message)
         return 1
       }
-      return runStaged(real, {
-        args: mutation.args,
-        overrides: platformOverrides(platformDir, platform),
-        projectRoot: mutation.projectRoot,
-        platform,
-        copyBack: true,
-      })
+      return runMutation(mutation.projectRoot, mutation.args)
     }
     if (prepared.kind === 'error') {
       console.error(prepared.message)
@@ -706,13 +726,7 @@ function main(): number {
     console.error(mutation.message)
     return 1
   }
-  return runStaged(real, {
-    args: mutation.args,
-    overrides: platformOverrides(platformDir, platform),
-    projectRoot: mutation.projectRoot,
-    platform,
-    copyBack: true,
-  })
+  return runMutation(mutation.projectRoot, mutation.args)
 }
 
 if (process.argv[1] !== undefined && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

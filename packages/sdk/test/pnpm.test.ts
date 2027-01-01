@@ -427,7 +427,7 @@ fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ ar
   expect(blocked.stderr).toContain('react is a platform package provided by Hobwork')
 })
 
-test('installs when the image lacks a platform package and has one with a bin', () => {
+test('does not link a platform package with a bin', () => {
   const platformDir = tempDir('hobwork-platform-')
   const project = tempDir('hobwork-project-')
   const tool = join(platformDir, '@bytecodealliance/componentize-js')
@@ -436,7 +436,7 @@ test('installs when the image lacks a platform package and has one with a bin', 
   writeFileSync(join(tool, 'cli.js'), '#!/usr/bin/env node\n', { mode: 0o755 })
   writeFileSync(
     join(project, 'package.json'),
-    JSON.stringify({ name: 'hob', dependencies: { '@bytecodealliance/componentize-js': '0.25.1', zundo: '2.3.0' } }),
+    JSON.stringify({ name: 'hob', dependencies: { '@bytecodealliance/componentize-js': '0.25.1' } }),
   )
   const script = resolve(import.meta.dirname, '../src/cli/pnpm.ts')
   const result = spawnSync(process.execPath, [script, 'install', '--frozen-lockfile'], {
@@ -476,4 +476,15 @@ test('a script runs without pnpm reinstalling the platform packages first', () =
   })
   expect(result.stderr + result.stdout).not.toContain('ERR_')
   expect(result.status).toBe(0)
+})
+
+test('a platform package the image lacks is installed, without needing a lockfile entry', () => {
+  const platformDir = tempDir('hobwork-platform-')
+  const project = tempDir('hobwork-project-')
+  mkdirSync(join(platformDir, 'react'), { recursive: true })
+  writeFileSync(join(platformDir, 'react/package.json'), '{"name":"react"}')
+  writeFileSync(join(project, 'package.json'), JSON.stringify({ name: 'hob', dependencies: { react: '19.3.0', zundo: '2.3.0' } }))
+  const prepared = prepareInstall(['install', '--frozen-lockfile'], project, {}, platformDir)
+  expect(prepared).toMatchObject({ kind: 'run', omit: [] })
+  expect(prepared.kind === 'run' && Object.keys(prepared.overrides)).toEqual(['react'])
 })

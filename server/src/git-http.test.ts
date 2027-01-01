@@ -9,6 +9,7 @@ import { createApp } from './app.ts'
 import { git, GitError, HOBWORK_IDENTITY } from './git.ts'
 import { repoPath } from './host.ts'
 import { createProject } from './projects.ts'
+import { listBranches } from './repo.ts'
 import { createTestHost } from './test-host.ts'
 
 let host: ReturnType<typeof createTestHost>
@@ -66,6 +67,7 @@ test('pushes a branch, including a body larger than one request buffer', async (
 
   const repo = repoPath(host, 'filament')
   expect(await git(['--git-dir', repo, 'log', '--format=%s', '-1', 'feature/big'])).toBe('Add blob\n')
+  expect((await listBranches(host, 'filament')).map((b) => b.name)).toContain('feature/big')
 })
 
 test('rejects pushes to main', async () => {

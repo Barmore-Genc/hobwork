@@ -20,7 +20,12 @@ export type Commit = {
 
 const BRANCH_SEGMENT = '[A-Za-z0-9][A-Za-z0-9._-]*'
 const BRANCH_NAME = new RegExp(`^${BRANCH_SEGMENT}(/${BRANCH_SEGMENT})*$`)
-const MAX_BRANCH_LENGTH = 100
+export const MAX_BRANCH_LENGTH = 100
+
+// Also enforced by the pre-receive hook (PRE_RECEIVE_HOOK in projects.ts), so a
+// push cannot create a branch name the host refuses everywhere else.
+export const BRANCH_NAME_RULES =
+  'letters, digits, ".", "_", "-" and "/" separated segments, each starting with a letter or digit'
 
 export function validateBranchName(name: string): void {
   if (
@@ -30,7 +35,7 @@ export function validateBranchName(name: string): void {
     /(\.lock|\.)(\/|$)/.test(name)
   ) {
     throw new ProjectError(
-      `Invalid branch name "${name}": use letters, digits, ".", "_", "-" and "/" separated segments`,
+      `Invalid branch name "${name}": use ${BRANCH_NAME_RULES}, at most ${MAX_BRANCH_LENGTH} characters`,
     )
   }
 }

@@ -64,16 +64,23 @@ export type McpContext = {
 
 export const INSTRUCTIONS = `Hobwork runs a household's automations: scripts, scheduled jobs, HTTP routes, webhooks and small dashboards. A hob is a project: a git repository with handlers, a DB and an optional UI. The main branch is the deployed version and changes only by merging another branch.
 
-Before changing a hob, read its AGENTS.md (read_file on main or on your branch, or cat AGENTS.md in the workspace). It explains the repo layout and workflow and points to the current host docs. Older hobs may still have stale platform notes copied into their AGENTS.md; the mounted host docs win.
+Before changing a hob, read its AGENTS.md (in the repository, or read_file on main). It explains the repo layout and workflow and points to the current host docs. Older hobs may still have stale platform notes copied into their AGENTS.md; the host docs win.
 
-Every branch has a workspace VM with its checkout at /workspace, Node, pnpm, python3 (with pip), git, Go, Rust, the platform packages and the hobwork CLI. Do the work there:
-- bash runs a shell command in the workspace VM. It is the same checkout as SSH and the file tools, so use it to create and edit files, search, run scripts, install packages and run the checks (pnpm typecheck, pnpm lint, pnpm test). For container/Wasm hobs, use hobwork build and hobwork test for the canonical builder (see the docs). Each call is a fresh shell, cwd picks the working directory and timeout_seconds defaults to 120.
-- If you can run commands on your own machine, add an SSH public key with add_ssh_key and connect with the command it returns (ssh -p <port> <hob>/<branch>@<host>) for a persistent shell in the same VM.
-- Inside the workspace, hobwork status, diff, commit "<message>", merge "<summary>", build, test, logs [-f], invocations, sql "<statement>", ha state|states and docs work over both bash and SSH. The workspace has no .git directory, so commit with hobwork commit or the commit tool.
-- Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, with the agent skill at /opt/hobwork/docs/SKILL.md and offline through the hobwork CLI: hobwork docs list [category], categories, search "<query>", retrieve <id[,id]>, skill and version. Search then retrieve the relevant guide before choosing or switching runtime (vm, container, wasm), app/handler mode, entrypoint/port/health/scripts, language manifests, builds, rootless Podman/Containerfile, Wasm components, secrets/egress, DB/files/migrations/app data, UI/CSP/native features, or when Hobwork's rules or errors seem unclear. They supersede stale platform docs copied into an old repo.
-- read_file, write_file, edit_file, delete_file, list_files and search act on the same workspace files, including uncommitted changes, and are there for clients without a shell or for a quick small edit. Prefer the workspace shell for multi-file work and for iterating with the checks.
+Work in a local checkout when you can. It is the fastest way to change a hob, and it is the expected way whenever you can run git yourself:
+- Clone the hob: git clone <gitUrl> <dir>, where <gitUrl> is get_hob's gitUrl (<Hobwork host>/git/<hob>.git). The git password is an agent token (it starts with hw_): use your own if you have one, otherwise ask the user to create a key for you in Hobwork (Agent access) and give it to you.
+- Create a branch from main, make the change and run the checks in your checkout: pnpm install, pnpm typecheck, pnpm lint, pnpm test. For container and Wasm hobs the canonical builder is hobwork build and hobwork test (see the host docs).
+- Commit and push the branch: git push origin <branch>. Pushing a new branch creates it. main only changes by merging, so a push to main is refused; a push cannot delete a branch (use delete_branch) and only branches are stored. Then merge the branch with the merge tool.
 
-Workflow: create a branch, make the change in its workspace, run the checks there, then commit. File changes stay in the branch workspace until you commit. When the change is done, merge the branch with a summary: this runs the pipeline and deploys the change as a new version, or returns the failing step's output.
+Remote tools are a last resort, for when you cannot check out the repository and run git (for example a chat client with no shell). They work on a workspace VM that holds a checkout of the branch, and every call is much slower than working locally:
+- create_branch creates a branch on the host; a new branch pushed from a clone is the same thing.
+- bash runs a shell command in the branch workspace VM, with the checkout at /workspace, Node, pnpm, python3 (with pip), git, Go, Rust, the platform packages and the hobwork CLI. Each call is a fresh shell: cwd picks the working directory and timeout_seconds defaults to 120. For container and Wasm hobs the canonical builder (hobwork build, hobwork test) runs only on the host, so even from a local checkout run it through the workspace VM.
+- If you can run SSH but not git, add_ssh_key gives a persistent shell in the same workspace VM (ssh -p <port> <hob>/<branch>@<host>).
+- read_file, write_file, edit_file, delete_file, list_files and search act on the same workspace files, including uncommitted changes.
+- The workspace has no .git directory: commit it with the commit tool or hobwork commit. Inside the workspace, hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha and docs work over both bash and SSH.
+
+Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, with the agent skill at /opt/hobwork/docs/SKILL.md, and work offline through the hobwork CLI: hobwork docs list [category], categories, search "<query>", retrieve <id[,id]>, skill and version. Read them (from the workspace over bash or SSH) before choosing or switching runtime (vm, container, wasm), app/handler mode, entrypoint/port/health/scripts, language manifests, builds, rootless Podman/Containerfile, Wasm components, secrets/egress, DB/files/migrations/app data, UI/CSP/native features, or when Hobwork's rules or errors seem unclear. They supersede stale platform docs copied into an old repo.
+
+Workflow: create a branch, make the change, run the checks, commit and push it, then merge the branch with a summary: this runs the pipeline and deploys the change as a new version, or returns the failing step's output. File changes in a remote workspace stay there until you commit.
 
 Rules:
 - Handlers are like AWS Lambda functions. Nothing in memory survives between invocations. Store state in the hob DB through the SDK, and files such as uploads in ctx.files, which hobwork.json can serve under static without running a handler. Branch previews share production's files.
@@ -104,7 +111,7 @@ const branch = z
   .describe(`Branch name. ${DEFAULT_BRANCH} can be read but not changed; make changes on another branch`)
 const writableBranch = z
   .string()
-  .describe(`Branch to change. Must not be ${DEFAULT_BRANCH}; create a branch with create_branch first`)
+  .describe(`Branch to change. Must not be ${DEFAULT_BRANCH}; create one in a local clone and push it, or with create_branch`)
 const filePath = z.string().describe('File path relative to the hob root, e.g. "src/scan.ts"')
 
 function text(value: string): CallToolResult {
@@ -176,6 +183,9 @@ export function createMcpServer({
     }
   }
 
+  // Public URL of the hob's git repository, for cloning and pushing.
+  const gitUrl = (name: string) => new URL(`/git/${name}.git`, publicUrl).href
+
   // hobwork.json's one line about a hob. A hob without a version, or with a
   // hobwork.json that does not read, has none.
   async function descriptionOf(project: string): Promise<string | null> {
@@ -245,7 +255,7 @@ export function createMcpServer({
     'create_hob',
     {
       description:
-        'Create a hob from the Hobwork template (AGENTS.md, hobwork.json with the runtime/mode selector, an example route, cron and test). Then create a branch and read AGENTS.md; current host docs are at /opt/hobwork/docs (hobwork docs).',
+        'Create a hob from the Hobwork template (AGENTS.md, hobwork.json with the runtime/mode selector, an example route, cron and test). Returns gitUrl: clone that repository, create a branch and work locally. Current host docs are at /opt/hobwork/docs in the workspace (hobwork docs).',
       inputSchema: {
         name: z.string().describe('Hob name in kebab-case, e.g. "sleep-alarms"'),
       },
@@ -253,7 +263,7 @@ export function createMcpServer({
     async ({ name }) => {
       const created = await createProject(host, name)
       await runtime?.load(created.name)
-      return json({ name: created.name, defaultBranch: created.defaultBranch })
+      return json({ name: created.name, defaultBranch: created.defaultBranch, gitUrl: gitUrl(created.name) })
     },
   )
 
@@ -272,7 +282,7 @@ export function createMcpServer({
   server.registerTool(
     'get_hob',
     {
-      description: `Show a hob: its entry points and settings from hobwork.json on ${DEFAULT_BRANCH}, the URL of its dashboard, the hosts its handlers can reach, its secrets (names only), hob DB size and slow query warnings, the disk space it uses in bytes (hob DB, branch DB copies, workspace checkouts, repo, builds and log text; measured every few minutes), its branches with their preview URLs, the state of each branch workspace, the Home Assistant services its handlers may call (update_ha_services changes them), and its AI settings and spend: the OpenRouter models Hobwork uses for its requests (models; decisionModel null means check and pick run on model), the ones set for this hob alone (ownModels; null uses the host-wide one, set_ai_model changes them), request and spend limits, and usage in US dollars. Only people change the limits, in the Hobwork web UI.`,
+      description: `Show a hob: its git repository URL (gitUrl, clone it and work locally), its entry points and settings from hobwork.json on ${DEFAULT_BRANCH}, the URL of its dashboard, the hosts its handlers can reach, its secrets (names only), hob DB size and slow query warnings, the disk space it uses in bytes (hob DB, branch DB copies, workspace checkouts, repo, builds and log text; measured every few minutes), its branches with their preview URLs, the state of each branch workspace, the Home Assistant services its handlers may call (update_ha_services changes them), and its AI settings and spend: the OpenRouter models Hobwork uses for its requests (models; decisionModel null means check and pick run on model), the ones set for this hob alone (ownModels; null uses the host-wide one, set_ai_model changes them), request and spend limits, and usage in US dollars. Only people change the limits, in the Hobwork web UI.`,
       inputSchema: { hob },
       annotations: { readOnlyHint: true },
     },
@@ -295,6 +305,7 @@ export function createMcpServer({
       return json({
         name: record.name,
         defaultBranch: record.defaultBranch,
+        gitUrl: gitUrl(name),
         createdAt: record.createdAt,
         appUrl: appOrigin?.({ project: name }) ?? null,
         entryPoints: { routes, crons, webhooks, triggers },
@@ -317,7 +328,7 @@ export function createMcpServer({
   server.registerTool(
     'create_branch',
     {
-      description: `Create a branch to work on. Changes are always made on a branch, never on ${DEFAULT_BRANCH}.`,
+      description: `Create a branch. A new branch pushed from a local clone exists just like one made here, so you rarely need this: use it when you cannot run git locally, or to start from an older commit without a checkout. Changes are always made on a branch, never on ${DEFAULT_BRANCH}.`,
       inputSchema: {
         hob,
         branch: z.string().describe('New branch name, e.g. "add-spool-route". Letters, digits, ".", "_", "-" and "/"'),
@@ -363,7 +374,7 @@ export function createMcpServer({
     'read_file',
     {
       description:
-        'Read a text file on a branch, including uncommitted changes in its workspace (read-only credentials see committed files only). Returns the exact file content, suitable for edit_file. Current host guides are in /opt/hobwork/docs in the workspace (skill: /opt/hobwork/docs/SKILL.md; CLI: hobwork docs list|categories|search|retrieve|skill|version), not in the hob repository; old repo notes may be stale.',
+        'Read a text file on a branch, including uncommitted changes in its workspace (read-only credentials see committed files only). Returns the exact file content, suitable for edit_file. For clients that cannot check out the repository: in a local clone, read the file from your checkout instead. Current host guides are in /opt/hobwork/docs in the workspace (skill: /opt/hobwork/docs/SKILL.md; CLI: hobwork docs list|categories|search|retrieve|skill|version), not in the hob repository; old repo notes may be stale.',
       inputSchema: {
         hob,
         branch,
@@ -384,7 +395,7 @@ export function createMcpServer({
     'write_file',
     {
       description:
-        'Create or overwrite a file on a branch with the given content. Parent directories are created as needed. Prefer edit_file for changes to existing files.',
+        'Create or overwrite a file in the branch workspace. Runs in the workspace VM and is slow: when you can check out the repository, edit the file in your local clone and push the branch instead. Parent directories are created as needed. Prefer edit_file for changes to existing files.',
       inputSchema: {
         hob,
         branch: writableBranch,
@@ -402,7 +413,7 @@ export function createMcpServer({
     'edit_file',
     {
       description:
-        'Replace an exact string in a file on a branch. old_string must match the file exactly (whitespace and indentation included) and must occur once, unless replace_all is set.',
+        'Replace an exact string in a file in the branch workspace. Runs in the workspace VM and is slow: when you can check out the repository, edit the file in your local clone and push the branch instead. old_string must match the file exactly (whitespace and indentation included) and must occur once, unless replace_all is set.',
       inputSchema: {
         hob,
         branch: writableBranch,
@@ -421,7 +432,8 @@ export function createMcpServer({
   server.registerTool(
     'delete_file',
     {
-      description: 'Delete a file on a branch. Directories cannot be deleted directly; delete the files in them.',
+      description:
+        'Delete a file in the branch workspace. When you can check out the repository, delete the file in your local clone and push the branch instead. Directories cannot be deleted directly; delete the files in them.',
       inputSchema: { hob, branch: writableBranch, path: filePath },
       annotations: { destructiveHint: true },
     },
@@ -435,7 +447,7 @@ export function createMcpServer({
     'list_files',
     {
       description:
-        'List files on a branch. Recursive listings return files only and skip .git and node_modules; non-recursive listings also show directories with a trailing "/".',
+        'List files on a branch. When you can check out the repository, list your local clone instead; this reads the branch workspace. Recursive listings return files only and skip .git and node_modules; non-recursive listings also show directories with a trailing "/".',
       inputSchema: {
         hob,
         branch,
@@ -455,7 +467,7 @@ export function createMcpServer({
     'search',
     {
       description:
-        'Search file contents on a branch with a regular expression (JavaScript syntax), line by line. Returns "path:line: text" for each matching line. Skips .git, node_modules, binary files and files over 1 MB.',
+        'Search file contents on a branch with a regular expression (JavaScript syntax), line by line. When you can check out the repository, search your local clone (git grep, rg) instead; this searches the branch workspace remotely. Returns "path:line: text" for each matching line. Skips .git, node_modules, binary files and files over 1 MB.',
       inputSchema: {
         hob,
         branch,
@@ -486,7 +498,7 @@ export function createMcpServer({
     'bash',
     {
       description:
-        'Run a shell command in the branch workspace VM, with the branch checkout at /workspace as the working tree. This is the same VM and checkout as SSH and the file tools. Use it for shell work of any kind: creating and editing files, searching, running scripts, pnpm install, pnpm typecheck, pnpm lint, pnpm test, and the hobwork CLI (hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha, docs). Current host guides are at /opt/hobwork/docs in the VM (skill: /opt/hobwork/docs/SKILL.md); hobwork docs list|categories|search|retrieve|skill|version reads them offline. Each call is a fresh shell: cwd picks the working directory, timeout_seconds defaults to 120 and maxes at 600, and steps in a sequence go in one command with &&. The VM starts on first use. Returns the exit code, stdout and stderr (long output is cut in the middle). For a persistent shell, add an SSH key with add_ssh_key.',
+        'Last resort: run a shell command in the branch workspace VM, with the branch checkout at /workspace as the working tree. Prefer a local git clone and push the branch: every call here is slow. Use it only when you cannot check out the repository and run commands locally (for example a client with no shell), or for what only the host has: the canonical builder for container and Wasm hobs (hobwork build, hobwork test) and the host docs (hobwork docs). It is the same VM and checkout as SSH and the file tools. Otherwise it does shell work of any kind: creating and editing files, searching, running scripts, pnpm install, pnpm typecheck, pnpm lint, pnpm test, and the hobwork CLI (hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha, docs). Current host guides are at /opt/hobwork/docs in the VM (skill: /opt/hobwork/docs/SKILL.md); hobwork docs list|categories|search|retrieve|skill|version reads them offline. Each call is a fresh shell: cwd picks the working directory, timeout_seconds defaults to 120 and maxes at 600, and steps in a sequence go in one command with &&. The VM starts on first use. Returns the exit code, stdout and stderr (long output is cut in the middle). For a persistent shell, add an SSH key with add_ssh_key.',
       inputSchema: {
         hob,
         branch: writableBranch,
@@ -525,7 +537,7 @@ export function createMcpServer({
     'commit',
     {
       description:
-        'Commit all changes in the branch workspace (new, changed and deleted files) and push them to the branch. You are recorded as the author.',
+        'Last resort: commit all changes in the branch workspace (new, changed and deleted files) and push them to the branch. When you can check out the repository, commit and push from your local clone instead. You are recorded as the author.',
       inputSchema: {
         hob,
         branch: writableBranch,

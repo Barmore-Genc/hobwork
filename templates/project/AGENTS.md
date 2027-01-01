@@ -39,7 +39,10 @@ Check the guides before changing `runtime` (`vm` default, `container` or `wasm`)
 
 ## Workflow
 
-1. Create a branch from `main`; `main` is deployed and cannot be pushed to.
-2. Work in the branch workspace (a VM with the checkout at `/workspace`, Node, pnpm, git and the platform packages). Use the `bash` MCP tool, the file tools or SSH (`ssh <hob>/<branch>@<host>`; add a key with `add_ssh_key` first). Run `pnpm typecheck`, `pnpm lint`, `pnpm test` there. For container/Wasm hobs, use `hobwork build` and `hobwork test` for canonical builds/tests with uncommitted changes (see the builds guide).
-3. The workspace has no `.git` directory: commit with `hobwork commit "<message>"` or the `commit` tool, then `merge` (MCP) or `hobwork merge "<summary>"`. Merge builds, migrates, deploys and returns any failing step output. `hobwork status`, `diff`, `logs`, `invocations`, `sql` and `ha` work in the shell too.
-4. Verify with `invoke` (handler mode), branch previews, `list_invocations` and `get_logs`. A merge that fails to start or keeps failing is reverted automatically; check the logs.
+1. Work in a local checkout when you can. Clone the repository with git (`git clone <gitUrl>`; the `get_hob` MCP tool returns `gitUrl`, and the git password is an agent token), create a branch from `main` and stay on it; `main` is deployed and cannot be pushed to.
+2. Make the change and run `pnpm typecheck`, `pnpm lint` and `pnpm test` in your checkout. For container/Wasm hobs, run `hobwork build` and `hobwork test` for canonical builds/tests with uncommitted files visible; they run on Hobwork, so commit and push first and run them in the branch workspace (see the builds guide).
+3. Commit and push the branch: `git push origin <branch>`. Pushing a new branch creates it. Hobwork refuses pushes to `main`, pushes that delete a branch, and anything that is not a branch.
+4. Run the pipeline and deploy with the `merge` MCP tool (or `hobwork merge "<summary>"` in the branch workspace or over SSH). Merge builds, migrates, deploys and returns any failing step output.
+5. Verify with `invoke` (handler mode), branch previews, `list_invocations` and `get_logs`. A merge that fails to start or keeps failing is reverted automatically; check the logs.
+
+Without a local checkout (for example a chat client with no shell), use the remote tools instead: create a branch on Hobwork with `create_branch`, then work in the branch workspace (a VM with the checkout at `/workspace`, Node, pnpm, git and the platform packages) with the `bash` MCP tool, the file tools or SSH (`ssh <hob>/<branch>@<host>`; add a key with `add_ssh_key` first). The workspace has no `.git` directory: commit with `hobwork commit "<message>"` or the `commit` tool. `hobwork status`, `diff`, `logs`, `invocations`, `sql`, `ha` and `docs` work in the shell too. These tools are much slower than a local checkout, so use them only when you cannot run git yourself.

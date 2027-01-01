@@ -195,12 +195,17 @@ test('list_hobs shows the one line each hob declares about itself', async () => 
 })
 
 test('creates a project, edits files on a branch and commits as the agent', async () => {
-  await ok('create_hob', { name: 'filament' })
+  expect(JSON.parse(await ok('create_hob', { name: 'filament' }))).toEqual({
+    name: 'filament',
+    defaultBranch: 'main',
+    gitUrl: 'http://localhost/git/filament.git',
+  })
   expect(JSON.parse(await ok('list_hobs'))).toMatchObject([{ name: 'filament' }])
   const project = JSON.parse(await ok('get_hob', { hob: 'filament' }))
   expect(project.entryPoints.routes).toHaveProperty(['GET /greeting'])
   expect(project.entryPoints.crons).toEqual({})
   expect(project.appUrl).toBe('http://filament.apps.localhost')
+  expect(project.gitUrl).toBe('http://localhost/git/filament.git')
   expect(project.ai).toMatchObject({
     models: { model: 'deepseek/deepseek-v4.1-flash', decisionModel: 'typesafe/jev-1.13', embeddingModel: 'openai/text-embedding-3-small' },
     ownModels: { model: null, decisionModel: null, embeddingModel: null },

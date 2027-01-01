@@ -6,6 +6,10 @@ category: tools
 
 # MCP tools and workspace CLI
 
+## Working locally with git
+
+The normal way to change a hob is a local checkout: clone `<Hobwork host>/git/<hob>.git` (the `get_hob` MCP tool returns `gitUrl`), create a branch from `main`, run the checks locally, commit and `git push origin <branch>`. The git password is an agent token. Pushing a new branch creates it; pushes to `main`, pushes that delete a branch and refs other than branches are refused by the pre-receive hook. After pushing, `merge` over MCP (or `hobwork merge` over SSH) runs the pipeline and deploys. The remote MCP tools below are a last resort for clients without a shell or checkout, because every call goes through a workspace VM on the host.
+
 ## Host docs skill and CLI
 
 - Mounted read-only at `/opt/hobwork/docs` in every workspace; skill file `/opt/hobwork/docs/SKILL.md` (trigger/non-trigger description and search → retrieve → verify workflow).
@@ -37,7 +41,7 @@ SSH: add key with MCP `add_ssh_key` or host CLI, connect with `ssh -p 2222 <hob>
 ## MCP tools (selected groups)
 
 - **Hobs**: `list_hobs` (starred first, `description`, tags, storage; query language `name:`, `tag:`, `is:starred`, `-`), `star_hob`, `tag_hob`, `create_hob` (from template), `get_hob` (entry points, version/status, app URLs, preview URLs, AI models/limits/spend). Only people delete/rename/restore hobs.
-- **Branches & files**: `create_branch`, `list_branches`, `delete_branch`; `read_file`, `write_file`, `edit_file`, `delete_file`, `list_files`, `search` (workspace/git-backed; uncommitted visible to writers; read-only credentials see committed only); `bash` (fresh shell in workspace VM, cwd, 120 s default timeout max 600 s, combined output cut middle); `commit`, `diff`, `log`.
+- **Branches & files**: `create_branch`, `list_branches`, `delete_branch`; `read_file`, `write_file`, `edit_file`, `delete_file`, `list_files`, `search` (workspace/git-backed; uncommitted visible to writers; read-only credentials see committed only); `bash` (fresh shell in workspace VM, cwd, 120 s default timeout max 600 s, combined output cut middle); `commit`, `diff`, `log`. Prefer a local clone and push; these are for clients that cannot check them out.
 - **Delivery**: `merge` (pipeline + deploy), `pipeline_status`, `list_versions`, `restore_version` (no pipeline; deploys old tree). Merge requires committed clean workspace.
 - **Runtime/debug**: `invoke` (handler mode route/cron/webhook/trigger by hand; `branch` preview), `list_invocations`, `get_logs`, `tail_logs` (filter branch/invocation_id), `rotate_webhook_token` (optionally `branch`, `secret`), `rotate_upload_token` (upload token). App-mode hobs cannot be `invoke`d; use preview/app URL and logs.
 - **Secrets**: `list_secrets` (names, hosts, headers, assignments, pendingHosts; never values), `assign_secret`, `unassign_secret`, `request_secret_hosts`. Only users create values/set hosts; webhook tokens are the exception via `rotate_webhook_token` with `secret`.

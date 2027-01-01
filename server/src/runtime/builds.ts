@@ -23,6 +23,7 @@ import { truncateMiddle } from '../mcp/output.ts'
 import { artifactKindForRuntime, planProject, readLanguageInput, type StepResolution } from '../language.ts'
 import { parseProjectConfig, type ProjectConfig } from './config.ts'
 import { checkInstallConfig, explainFrozenInstallFailure } from '../pipeline/pnpm-settings.ts'
+import { hobworkRegistryUrl } from '../platform-setup.ts'
 import { checkout, readBlob, readInstallConfig } from '../pipeline/files.ts'
 import type { PipelineBackend, StartPipelineVm } from '../pipeline/backend.ts'
 import { validateWasmBuild } from './wasm-component.ts'
@@ -144,7 +145,10 @@ export function createBuilder(host: Host, backendOrStartVm: PipelineBackend | St
     const tmp = mkdtempSync(join(tmpdir(), 'hobwork-build-'))
     let vm: Awaited<ReturnType<PipelineBackend['start']>> | undefined
     try {
-      const problems = checkInstallConfig(await readInstallConfig(gitDir, commit))
+      const problems = checkInstallConfig(
+        await readInstallConfig(gitDir, commit),
+        host.publicUrl ? { hobworkRegistry: hobworkRegistryUrl(host.publicUrl) } : {},
+      )
       if (problems.length) throw new BuildError(problems.join('\n'))
       const rawConfig = await readBlob(gitDir, commit, 'hobwork.json')
       let config: ProjectConfig | undefined

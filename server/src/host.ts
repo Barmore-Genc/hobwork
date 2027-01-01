@@ -4,6 +4,9 @@ import { join } from 'node:path'
 export type Host = {
   db: DatabaseSync
   dataDir: string
+  // Origin people and agents use to reach the host, for generated repository
+  // settings like the @hobwork package registry. Absent in some tests.
+  publicUrl?: string
 }
 
 export function reposDir(host: Host): string {

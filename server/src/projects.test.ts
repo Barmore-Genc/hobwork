@@ -12,6 +12,7 @@ import {
   validateProjectName,
 } from './projects.ts'
 import { validateBranchName } from './repo.ts'
+import { platformDependencies } from './platform.ts'
 import { createTestHost } from './test-host.ts'
 
 let host: ReturnType<typeof createTestHost>
@@ -60,9 +61,18 @@ test('creates a bare repo with the template committed on main', async () => {
       'ui/App.tsx',
     ]),
   )
+  expect(files).not.toContain('.npmrc')
   const pkg = JSON.parse(await git(['--git-dir', repo, 'show', 'main:package.json']))
   expect(pkg.name).toBe('filament')
+  expect(pkg.dependencies).toEqual(platformDependencies())
   expect(Object.keys(pkg.scripts)).toEqual(['typecheck', 'lint', 'test', 'build'])
+})
+
+test('creates the template with the host @hobwork registry when the host has a public URL', async () => {
+  host.publicUrl = 'https://hobwork.example'
+  const project = await createProject(host, 'filament')
+  const repo = repoPath(host, project.name)
+  expect(await git(['--git-dir', repo, 'show', 'main:.npmrc'])).toBe('@hobwork:registry=https://hobwork.example/npm/\n')
 })
 
 test('lists and gets projects', async () => {

@@ -53,15 +53,20 @@ function npmrcSettings(raw: string | undefined): Array<[string, string]> {
 // Settings that would undo the image's install protections. The pipeline and
 // builds also run installs with --ignore-pnpmfile, so this is the readable
 // failure for the same thing.
-export function checkInstallConfig(files: InstallConfig): string[] {
+export function checkInstallConfig(files: InstallConfig, options: { hobworkRegistry?: string } = {}): string[] {
   const problems = checkWorkspaceSettings(files.workspace)
   if (files.hasPnpmfile) {
     problems.push('.pnpmfile.cjs and .pnpmfile.mjs are not allowed: a pnpmfile runs code during install. Remove the file')
   }
+  const hobworkRegistry = options.hobworkRegistry?.replace(/\/+$/, '')
   for (const [key, value] of npmrcSettings(files.npmrc)) {
     const name = normalize(key)
     if (PNPMFILE_SETTINGS.includes(name)) {
       problems.push(`.npmrc: ${key} is not allowed: a pnpmfile runs code during install. Remove the setting`)
+    } else if (name === '@hobwork:registry') {
+      if (hobworkRegistry === undefined || value.replace(/\/+$/, '') !== hobworkRegistry) {
+        problems.push(`.npmrc: ${key} is not allowed: it must point at this host's @hobwork package registry. Remove the setting`)
+      }
     } else if (name === 'registry' || name.endsWith('registry')) {
       problems.push(`.npmrc: ${key} is not allowed: packages come from the registry the VM is configured with. Remove the setting`)
     } else if (name.startsWith('minimumreleaseage')) {

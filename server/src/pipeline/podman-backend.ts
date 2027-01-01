@@ -20,6 +20,10 @@ import type { RuntimeName } from '../runtime/config.ts'
 
 const ICONS_DIR = '/opt/hobwork/icons'
 const HOST_ICONS_DIR = resolve(import.meta.dirname, '../../../packages/sdk/src/icons')
+const CLI_DIR = '/opt/hobwork/cli'
+const HOST_CLI_DIR = resolve(import.meta.dirname, '../../../packages/sdk/src/cli')
+const BUILDER_PATH =
+  '/opt/hobwork/cli/bin:/opt/cargo/bin:/usr/local/go/bin:/opt/tinygo/bin:/opt/hobwork/platform/node_modules/.bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin'
 const GUARD_MEMORY_MB = 128
 const GUARD_CPUS = 0.25
 
@@ -31,6 +35,7 @@ function safeName(value: string): string {
 function builderEnv(): Record<string, string> {
   const proxy = 'http://127.0.0.1:3128'
   return {
+    PATH: BUILDER_PATH,
     CI: 'true',
     HOME: '/tmp/home',
     TMPDIR: '/tmp',
@@ -231,6 +236,7 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
         }),
         ...volumeArgs(startOptions.dir, '/workspace', false),
         ...volumeArgs(iconsDir, ICONS_DIR, true),
+        ...volumeArgs(HOST_CLI_DIR, CLI_DIR, true),
         ...volumeArgs(resolvConf, '/etc/resolv.conf', true),
         ...envArgs(builderEnv()),
         images.builder,
@@ -267,7 +273,7 @@ export function createPodmanBuildBackend(options: PodmanBuildBackendOptions = {}
             else bufferedErr += chunk.text
           }
           const proc = podman.spawn(
-            ['exec', '-w', cwd, builderName, '/bin/sh', '-lc', command],
+            ['exec', '-w', cwd, builderName, '/bin/sh', '-c', command],
             {
               ...(execOptions.signal ? { signal: execOptions.signal } : {}),
               onOutput: emit,

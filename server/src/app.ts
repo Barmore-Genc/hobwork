@@ -39,6 +39,7 @@ import { getProject } from './projects.ts'
 import { json, refuseUpgrade } from './http.ts'
 import { createLiveSockets } from './live.ts'
 import { bearerTokenAuth, createMcpHandler, MCP_PATH, mcpAuth, type McpAuthenticator } from './mcp/http.ts'
+import { createNpmRegistry } from './npm-registry.ts'
 import type { FetchedDocument } from './oauth/metadata-fetch.ts'
 import { createOAuthServer } from './oauth/routes.ts'
 import { createRuntimeHttp } from './runtime/http.ts'
@@ -230,6 +231,7 @@ export function createApp(
       appOrigin: (project) => origins.origin({ project }),
     })
   const handleStatic = createStaticRoutes({ webDist: web.webDist, appsUrl: origins.appsUrl })
+  const npmRegistry = createNpmRegistry(host, { publicUrl: web.publicUrl })
 
   // Requests with any other Host header come from a name someone else points at
   // this host (DNS rebinding, a stray record, the apps host itself), and would
@@ -258,6 +260,7 @@ export function createApp(
     if (pathname.startsWith(GIT_PREFIX)) {
       return handleGit(host, req, res, pathname, search.slice(1), addressOf(req))
     }
+    if (npmRegistry.handle(req, res, pathname)) return
     if (pathname === MCP_PATH) {
       return void handleMcp(req, res)
     }

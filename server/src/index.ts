@@ -38,6 +38,7 @@ import { startHousekeeping } from './housekeeping.ts'
 import { recoverInterruptedMerges } from './merge-queue.ts'
 import { failInterruptedRuns } from './pipeline/runner.ts'
 import { installHooks, listProjects } from './projects.ts'
+import { applyPlatformSetup } from './platform-setup.ts'
 import { homeAssistantClientLogger, triggerRegistryLogger } from './runtime/homeassistant.ts'
 import { callRoute, jsonBody } from './runtime/http.ts'
 import { runUploadTriggers } from './runtime/uploads.ts'
@@ -62,11 +63,14 @@ const config = loadConfig()
 configureGuestCpu(config.guestCpus)
 // A monitor only: Node still prints the error and exits as before.
 process.on('uncaughtExceptionMonitor', (error) => recordCrash(config.dataDir, error))
-const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir }
+const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir, publicUrl: config.publicUrl }
 exportLegacyLogs(host)
 
-// Keeps hooks current in repos created by an older host version.
-for (const project of listProjects(host)) installHooks(repoPath(host, project.name))
+// Keeps hooks and the platform package setup current in repos created by an older host version.
+for (const project of listProjects(host)) {
+  installHooks(repoPath(host, project.name))
+  await applyPlatformSetup(host, project.name)
+}
 
 const secretKey = loadSecretKey(config.dataDir, config.secretKey)
 const secrets = createSecretStore(host, secretKey)

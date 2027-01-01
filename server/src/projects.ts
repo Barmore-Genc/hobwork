@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path'
 import { publishChange } from './changes.ts'
 import { git, HOBWORK_IDENTITY } from './git.ts'
 import { repoPath, type Host } from './host.ts'
+import { addPlatformDependencies, hobworkRegistryUrl, setHobworkRegistry } from './platform-setup.ts'
 import { BRANCH_NAME_RULES, MAX_BRANCH_LENGTH } from './repo.ts'
 import { recordVersion } from './versions.ts'
 
@@ -161,7 +162,7 @@ export async function createProject(host: Host, name: string): Promise<Project> 
   try {
     await git(['init', '--bare', '--initial-branch', DEFAULT_BRANCH, repo])
     installHooks(repo)
-    const commit = await commitTemplate(repo, name, staging)
+    const commit = await commitTemplate(repo, name, staging, host)
     const row = host.db
       .prepare(
         'INSERT INTO projects (name, default_branch) VALUES (?, ?) RETURNING id, name, default_branch, created_at',
@@ -184,12 +185,16 @@ export async function createProject(host: Host, name: string): Promise<Project> 
 
 const TEMPLATE_COMMIT_MESSAGE = 'Create hob from template'
 
-async function commitTemplate(repo: string, name: string, staging: string): Promise<string> {
+async function commitTemplate(repo: string, name: string, staging: string, host: Host): Promise<string> {
   const tree = join(staging, 'tree')
   cpSync(templateDir, tree, { recursive: true })
   const packageJson = join(tree, 'package.json')
-  const pkg = JSON.parse(readFileSync(packageJson, 'utf8'))
+  const withDeps = addPlatformDependencies(readFileSync(packageJson, 'utf8')).content
+  const pkg = JSON.parse(withDeps)
   writeFileSync(packageJson, `${JSON.stringify({ ...pkg, name }, null, 2)}\n`)
+  if (host.publicUrl) {
+    writeFileSync(join(tree, '.npmrc'), setHobworkRegistry(undefined, hobworkRegistryUrl(host.publicUrl)).content)
+  }
 
   const env = { ...HOBWORK_IDENTITY, GIT_INDEX_FILE: join(staging, 'index') }
   const base = ['--git-dir', repo, '--work-tree', tree]

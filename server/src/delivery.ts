@@ -19,6 +19,7 @@ import {
   type MergeQueueEntry,
 } from './merge-queue.ts'
 import { allowedBuildsChange } from './pipeline/pnpm-settings.ts'
+import { applyPlatformSetup } from './platform-setup.ts'
 import { readBlob, runPipeline, type PipelineOptions, type PipelineRun } from './pipeline/runner.ts'
 import { ALLOW_MAIN_ENV, DEFAULT_BRANCH, ProjectError, requireProject } from './projects.ts'
 import { assertNotDefaultBranch, branchExists, validateBranchName } from './repo.ts'
@@ -444,6 +445,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
         installScripts: await installScriptChange(repo, main, commit),
       })
       const deployError = await deployVersion({ project, version: version.number, commit, reason: 'restore' })
+      await applyPlatformSetup(host, project)
       return { version, ...(deployError ? { deployError } : {}) }
     })
   }

@@ -151,7 +151,7 @@ struct HobsView: View {
                 }
                 .foregroundStyle(.primary)
                 .padding(12)
-                .frame(maxWidth: .infinity, minHeight: 116, maxHeight: textSize.isAccessibilitySize ? nil : 116, alignment: .topLeading)
+                .frame(maxWidth: .infinity, minHeight: 128, maxHeight: textSize.isAccessibilitySize ? nil : 128, alignment: .topLeading)
                 .background(Color(.secondarySystemBackground), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
                 .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
@@ -184,6 +184,8 @@ struct HobsView: View {
                 } else {
                     Image(systemName: (api == nil ? DemoData.symbols[hob] : nil) ?? "square.grid.2x2")
                         .font(.title2)
+                        // The box is a fixed size, so the symbol stops growing before it spills out.
+                        .dynamicTypeSize(...DynamicTypeSize.xLarge)
                         .foregroundStyle(.tint)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .background(Color.accentColor.opacity(0.12))

@@ -44,7 +44,7 @@ commit=$(git -C "$root" rev-parse HEAD)
 git -C "$root" archive --format=tar HEAD \
   package.json pnpm-lock.yaml pnpm-workspace.yaml vendor/gondolin \
   server/package.json server/src server/migrations \
-  packages/sdk packages/theme templates/project images/platform \
+  packages/sdk packages/theme packages/wasm-cli templates/project images/platform \
   web/package.json docs/host |
   tar -x -C "$stage"
 cp -R "$root/web/dist" "$stage/web/dist"

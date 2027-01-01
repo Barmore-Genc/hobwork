@@ -19,6 +19,7 @@ import {
 import { parseProjectConfig, type ProjectConfig, type ScriptName } from '../runtime/config.ts'
 import { validateWasmBuild } from '../runtime/wasm-component.ts'
 import { checkInstallConfig, describeAllowedBuildsChange, explainFrozenInstallFailure } from './pnpm-settings.ts'
+import { hobworkRegistryUrl } from '../platform-setup.ts'
 import { checkViteConfig, validateHobworkJson } from './validate.ts'
 import { checkout, readBlob, readInstallConfig } from './files.ts'
 import type { PipelineBackend, PipelineVm, StartPipelineVm } from './backend.ts'
@@ -218,7 +219,7 @@ export async function runPipeline(host: Host, options: PipelineOptions, candidat
       if (viteProblem) return { status: 'failed', output: viteProblem }
       const installConfig = await readInstallConfig(gitDir, commit)
       const workspaceFile = installConfig.workspace
-      const pnpmProblems = checkInstallConfig(installConfig)
+      const pnpmProblems = checkInstallConfig(installConfig, host.publicUrl ? { hobworkRegistry: hobworkRegistryUrl(host.publicUrl) } : {})
       if (pnpmProblems.length) return { status: 'failed', output: pnpmProblems.join('\n') }
       // A candidate is a squashed commit on top of main, so its parent is the deployed version.
       const previous = await readBlob(gitDir, `${commit}^`, 'pnpm-workspace.yaml')

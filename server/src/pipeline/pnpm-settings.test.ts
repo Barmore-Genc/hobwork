@@ -94,3 +94,17 @@ test('refuses .npmrc settings that undo install protections', () => {
   expect(checkInstallConfig({ npmrc: '# comment\nignore-scripts=false\nauto-install-peers=true\n' })).toEqual([])
   expect(checkInstallConfig({ npmrc: `minimum-release-age=${MIN_RELEASE_AGE_MINUTES}\n` })).toEqual([])
 })
+
+test('allows only this host as the @hobwork package registry', () => {
+  const host = { hobworkRegistry: 'https://hobwork.example/npm/' }
+  expect(checkInstallConfig({ npmrc: '@hobwork:registry=https://hobwork.example/npm/\n' }, host)).toEqual([])
+  expect(checkInstallConfig({ npmrc: '@hobwork:registry=https://hobwork.example/npm\n' }, host)).toEqual([])
+  for (const line of [
+    '@hobwork:registry=https://evil.example/npm/',
+    '@hobwork:registry=https://hobwork.example/other/',
+    '@hobwork:registry=http://hobwork.example/npm/',
+  ]) {
+    expect(checkInstallConfig({ npmrc: `${line}\n` }, host), line).not.toEqual([])
+    expect(checkInstallConfig({ npmrc: `${line}\n` }), line).not.toEqual([])
+  }
+})

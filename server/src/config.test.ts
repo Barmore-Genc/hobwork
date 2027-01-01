@@ -72,6 +72,15 @@ test('OIDC settings and allowlist', () => {
   expect(() => loadConfig({ HOBWORK_ALLOWED_USERS: '*, kaan@example.com' })).toThrow('either *')
 })
 
+test('local dev sessions need a loopback public URL and a boolean setting', () => {
+  expect(loadConfig({}).devSession).toBe(false)
+  expect(loadConfig({ HOBWORK_DEV_SESSION: '1' }).devSession).toBe(true)
+  expect(loadConfig({ HOBWORK_DEV_SESSION: 'off' }).devSession).toBe(false)
+  expect(loadConfig({ HOBWORK_PUBLIC_URL: 'http://hobwork.localhost:5173', HOBWORK_DEV_SESSION: 'on' }).devSession).toBe(true)
+  expect(() => loadConfig({ HOBWORK_DEV_SESSION: 'maybe' })).toThrow('HOBWORK_DEV_SESSION')
+  expect(() => loadConfig({ HOBWORK_PUBLIC_URL: 'https://hob.example.com', HOBWORK_DEV_SESSION: '1' })).toThrow('loopback')
+})
+
 test('rejects incomplete or invalid Home Assistant settings', () => {
   expect(() => loadConfig({ HOBWORK_HA_URL: 'http://ha.local:8123' })).toThrow('set together')
   expect(() => loadConfig({ HOBWORK_HA_URL: 'ha.local', HOBWORK_HA_TOKEN: 'x' })).toThrow('HOBWORK_HA_URL')

@@ -69,12 +69,14 @@ test('starts a fresh builder pod with guard, checkout mount, egress isolation an
   expect(builder!.args).toContain('--cpu-shares=5220')
   expect(builder!.args.some((arg) => arg.includes(`${checkout}:/workspace:rw`))).toBe(true)
   expect(builder!.args.some((arg) => arg.includes(':/opt/hobwork/icons:ro'))).toBe(true)
+  expect(builder!.args.some((arg) => arg.includes(':/opt/hobwork/cli:ro'))).toBe(true)
   expect(builder!.args.some((arg) => arg.includes(':/etc/resolv.conf:ro'))).toBe(true)
   const env = envMap(builder!.args)
   expect(env.CI).toBe('true')
   expect(env.pnpm_config_minimum_release_age).toBe('4320')
   expect(env.HTTPS_PROXY).toBe('http://127.0.0.1:3128')
   expect(env.HOME).toBe('/tmp/home')
+  expect(env.PATH?.split(':')[0]).toBe('/opt/hobwork/cli/bin')
   expect(vm.iconsCommand).toBe('node /opt/hobwork/icons/main.ts')
 
   await vm.stop()
@@ -86,6 +88,7 @@ test('exec streams output, maps cwd inside the checkout and enforces timeouts', 
   const fake = fakePodmanRunner({
     images: IMAGES,
     onExec: (args, options) => {
+      expect(args.slice(-3)).toEqual(['/bin/sh', '-c', args.at(-1)])
       const command = args.at(-1)!
       commands.push(`${args[2]} ${command}`)
       options.onOutput?.({ stream: 'stdout', text: `running ${command}\n` })

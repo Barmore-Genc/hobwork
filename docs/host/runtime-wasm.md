@@ -6,7 +6,7 @@ category: runtime
 
 # Wasm runtime (`runtime: "wasm"`)
 
-Wasm hobs run a WebAssembly Component Model component targeting `wasi:http/proxy` and exporting `wasi:http/incoming-handler@0.2.x`. One shared native Rust `hobwork-wasm-runtime` sidecar process serves every Wasm runtime instance and branch preview on the host (crate in `wasm-runtime/`, pinned Wasmtime `wasmtime`/`wasmtime-wasi`/`wasmtime-wasi-http`). The host starts it with the first Wasm instance and stops it when the last one stops. It shares one Wasmtime engine and epoch ticker across guests, while each guest keeps its own component instance, store, limits, policy bridge and HTTP Unix socket. Wasm builds also require rootless Podman; Wasm builds never use the VM pipeline path.
+Wasm hobs run a WebAssembly Component Model component targeting `wasi:http/proxy` and exporting `wasi:http/incoming-handler@0.2.x`. One shared native Rust `hobwork-wasm-runtime` sidecar process serves every Wasm runtime instance and branch preview on the host (crate in `wasm-runtime/`, pinned Wasmtime `wasmtime`/`wasmtime-wasi`/`wasmtime-wasi-http`). The host starts it with the first Wasm instance and stops it when the last one stops. It shares one Wasmtime engine and epoch ticker across guests, while each guest keeps its own component instance, store, limits, policy bridge and HTTP Unix socket. Wasm builds also require rootless Podman; Wasm builds never use the VM pipeline path. For quick local runs of a built TypeScript/JavaScript component without Podman or the sidecar, use the installable `hobwork-wasm` CLI (see [local-testing](local-testing.md)).
 
 ## Sidecar binary lookup
 

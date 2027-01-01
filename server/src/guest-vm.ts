@@ -62,6 +62,14 @@ const INSTALL_CLI = [
   `chmod 755 /usr/local/bin/${TOOL_COMMAND}`,
 ].join(' && ')
 
+// The image's pnpm is replaced by a wrapper that links its platform packages
+// into the project's node_modules instead of downloading them. The real binary
+// is kept next to it.
+const PNPM_WRAPPER_SETUP = [
+  'if [ -e /usr/local/bin/pnpm ] && [ ! -e /usr/local/bin/pnpm-real ]; then mv /usr/local/bin/pnpm /usr/local/bin/pnpm-real; fi',
+  `ln -sf ${CLI_DIR}/bin/pnpm /usr/local/bin/pnpm`,
+].join(' && ')
+
 const BROKER_COMMAND = '/usr/local/bin/hobwork-broker'
 const RUN_COMMAND = '/usr/local/bin/hobwork-run'
 const SESSIONS_DIR = '/run/hobwork/sessions'
@@ -366,7 +374,7 @@ export function workspaceVmBackend(
       sandbox,
       label,
       { [BROKER_COMMAND]: BROKER_SCRIPT },
-      workspaceGitSetup(workspace.project),
+      `${workspaceGitSetup(workspace.project)}\n${PNPM_WRAPPER_SETUP}`,
     ).catch(async (err: unknown) => {
       await environments?.stop?.(workspace)
       throw err
@@ -417,11 +425,15 @@ export function pipelineVmBackend(options: GuestVmOptions): { start: StartPipeli
       const base = sandboxOptions(options, dir, egress, kind, { kind, project, resources })
       const sandbox = await options.createSandbox({
         ...base,
-        mounts: { ...base.mounts, [ICONS_DIR]: { hostPath: HOST_ICONS_DIR, readonly: true } },
+        mounts: {
+          ...base.mounts,
+          [ICONS_DIR]: { hostPath: HOST_ICONS_DIR, readonly: true },
+          [CLI_DIR]: { hostPath: HOST_CLI_DIR, readonly: true },
+        },
       })
       running.add(sandbox)
       try {
-        await prepareGuest(sandbox, kind)
+        await prepareGuest(sandbox, kind, {}, PNPM_WRAPPER_SETUP)
       } catch (err) {
         running.delete(sandbox)
         throw err

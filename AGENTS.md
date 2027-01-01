@@ -68,6 +68,8 @@ Without pocket-id, sign in with a one-time link and add a passkey in Settings (t
 pnpm --filter @hobwork/server sign-in-link you@example.com --name "Your Name"
 ```
 
+For local development, `pnpm dev` also prints a temporary sign-in link (`/auth/dev?token=...`) that signs a browser or API client in as `Local developer` while the host runs, without OIDC, a passkey or `HOBWORK_ALLOWED_USERS`. Set `HOBWORK_DEV_SESSION=1` when running the server directly, or `HOBWORK_DEV_SESSION=off` to turn it off. It only works with a loopback `HOBWORK_PUBLIC_URL` and from a loopback client, and old dev sessions end when the host starts again.
+
 Secrets are created by users on the Secrets page and assigned to hobs under an env name (agents can assign over MCP). From a shell on the host: `printf %s "$VALUE" | pnpm --filter @hobwork/server secret create "Spoolman API key" --host api.example.com`, then `secret assign <hob> "Spoolman API key" SPOOLMAN_TOKEN` (also `list`, `update`, `delete`, `unassign`).
 
 `bash` needs a workspace VM backend and `merge` needs a pipeline VM backend. Without them these tools return an error and the other tools still work.

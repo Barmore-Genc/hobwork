@@ -392,7 +392,9 @@ struct AppearanceSection: View {
                 ForEach(HobAppearance.choices, id: \.self) { Text($0.title).tag($0) }
             }
             #if os(iOS)
-                .pickerStyle(.segmented)
+                // One full-height row per choice: a segmented control is too short to tap well.
+                .pickerStyle(.inline)
+                .labelsHidden()
             #endif
         } header: {
             Text("Appearance")

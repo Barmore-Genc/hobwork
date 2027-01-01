@@ -7,8 +7,12 @@
             if model.demo {
                 toolbar {
                     ToolbarItem(placement: .topBarTrailing) {
-                        Button("Exit Demo") { model.exitDemo() }
+                        Button { model.exitDemo() } label: {
+                            Text("Exit Demo").fixedSize().frame(minHeight: 30)
+                        }
+                        .buttonStyle(.glass)
                     }
+                    .sharedBackgroundVisibility(.hidden)
                 }
             } else {
                 self

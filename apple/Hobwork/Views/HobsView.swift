@@ -78,17 +78,23 @@ struct HobsView: View {
             }
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
-                    Button("Text Size", systemImage: "textformat.size") { sizingText = true }
+                    Button { sizingText = true } label: {
+                        Label("Text Size", systemImage: "textformat.size").labelStyle(.iconOnly).frame(minWidth: 30, minHeight: 30)
+                    }
+                    .buttonStyle(.glass)
                 }
+                .sharedBackgroundVisibility(.hidden)
                 ToolbarItem(placement: .primaryAction) {
                     if !model.demo { Menu {
                         ForEach(HobsMenuItem.allCases, id: \.self) { item in
                             Button(item.title, systemImage: item.symbol) { model.openLink(item.path) }
                         }
                     } label: {
-                        Label("More", systemImage: "ellipsis.circle")
-                    } }
+                        Label("More", systemImage: "ellipsis.circle").labelStyle(.iconOnly).frame(minWidth: 30, minHeight: 30)
+                    }
+                    .buttonStyle(.glass) }
                 }
+                .sharedBackgroundVisibility(.hidden)
             }
             .sheet(isPresented: $sizingText) {
                 NavigationStack {

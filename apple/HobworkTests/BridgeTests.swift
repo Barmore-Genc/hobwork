@@ -349,7 +349,7 @@ struct BridgeTests {
         #"{"body":"no title"}"#,
         #"{"title":"x","id":"has space"}"#,
         #"{"title":"x","interruptionLevel":"critical"}"#,
-        #"{"title":"x","sound":"chime"}"#,
+        #"{"title":"x","sound":"siren"}"#,
         #"{"title":"x","open":"https://example.com"}"#,
         #"{"title":"x","deliverAt":"tomorrow"}"#,
     ])

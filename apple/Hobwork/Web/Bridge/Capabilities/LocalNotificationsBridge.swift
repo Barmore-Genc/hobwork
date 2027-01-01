@@ -76,7 +76,9 @@ final class LocalNotificationsBridge: BridgeCapability {
             throw .failed("interruptionLevel must be passive, active or timeSensitive")
         }
         let sound = try args.string("sound") ?? "default"
-        guard ["default", "none"].contains(sound) else { throw .failed("sound must be default or none") }
+        guard (["default", "none"] + AlertSound.names).contains(sound) else {
+            throw .failed("sound must be default, none, \(AlertSound.names.joined(separator: ", "))")
+        }
         let open = try args.string("open")
         if let open, !isPath(open) { throw .failed("open must be a path such as /spools/42") }
         let thread = try args.string("thread")
@@ -93,7 +95,7 @@ final class LocalNotificationsBridge: BridgeCapability {
         let content = UNMutableNotificationContent()
         content.title = notification.title
         if let body { content.body = body }
-        content.sound = sound == "none" || level == "passive" ? nil : .default
+        content.sound = level == "passive" ? nil : AlertSound.sound(sound)
         content.interruptionLevel = notification.level
         content.threadIdentifier = notification.thread ?? hob
         content.userInfo = [NotificationPayload.userInfoKey: notification.payload.userInfoValue]

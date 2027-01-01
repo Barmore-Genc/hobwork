@@ -61,6 +61,10 @@ export type NotificationActionBody = {
 // scheduled summary, for things that need someone now.
 export type InterruptionLevel = 'passive' | 'active' | 'timeSensitive'
 
+// A sound the app carries, besides the system's own. An app too old to have it
+// plays the system sound.
+export type AlertSound = 'chime' | 'bell' | 'pulse'
+
 export type NotificationContent = {
   title: string
   body?: string
@@ -84,8 +88,9 @@ export type Notification = NotificationContent & {
   id?: string
   interruptionLevel?: InterruptionLevel
   // "none" delivers it silently: no sound, still a banner. Passive
-  // notifications never make a sound.
-  sound?: 'default' | 'none'
+  // notifications never make a sound. "chime", "bell" and "pulse" are
+  // Hobwork's own sounds; web push plays the browser's instead.
+  sound?: 'default' | 'none' | AlertSound
   // Groups notifications in Notification Center, e.g. "printer". Default: one
   // group for the hob.
   thread?: string

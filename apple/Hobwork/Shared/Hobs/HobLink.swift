@@ -34,6 +34,10 @@ struct HobLink: Equatable, Sendable {
         return components.url!
     }
 
+    /// Where Wickula's "Light a candle" control goes. The page points at the next candle
+    /// and lights nothing by itself.
+    static let lightCandle = HobLink(hob: "wickula", path: "/?open=light")
+
     /// The page in the Hobwork web UI.
     var webPath: String {
         "/p/\(hob)\(path)"

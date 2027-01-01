@@ -8,7 +8,7 @@ export type LocalNotification = {
   title: string
   body?: string
   interruptionLevel?: 'passive' | 'active' | 'timeSensitive'
-  sound?: 'default' | 'none'
+  sound?: 'default' | 'none' | 'chime' | 'bell' | 'pulse'
   // Groups this hob's notifications in Notification Center.
   thread?: string
   // A path of the hob's UI that a tap opens.

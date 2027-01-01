@@ -5,6 +5,7 @@ import UserNotifications
 @testable import Hobwork
 
 struct HigTests {
+    #if os(iOS)
     @Test func theNarrowIslandShowsAShortValueARingOrNothingMore() {
         let start = Date(timeIntervalSince1970: 0)
         let end = start.addingTimeInterval(60)
@@ -21,6 +22,7 @@ struct HigTests {
         #expect(HobIslandShape(value: nil, progress: 1, start: nil, end: nil, stillRunning: true) == .icon)
         #expect(!HobIslandShape.hasProgress(progress: nil, start: start, end: end, stillRunning: true))
     }
+    #endif
 
     @Test func anAlertWithoutActionsKeepsEveryOtherCategory() {
         let withButtons = NotificationCategories.category(

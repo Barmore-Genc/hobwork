@@ -1,3 +1,4 @@
+#if os(iOS)
 import Foundation
 import Testing
 @testable import Hobwork
@@ -29,3 +30,4 @@ struct DemoDataTests {
         #expect(model.list.isEmpty)
     }
 }
+#endif

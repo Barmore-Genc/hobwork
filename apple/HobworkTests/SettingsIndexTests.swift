@@ -28,13 +28,16 @@ struct SettingsIndexTests {
     }
 
     @Test func searchMatchesLabelsAndCommonWords() {
-        #expect(SettingsItem.visible(query: "face", paired: true).contains(.faceID))
-        #expect(SettingsItem.visible(query: "key", paired: true).contains(.keys))
-        #expect(SettingsItem.visible(query: "alarm", paired: true).contains(.alarms))
-        #expect(SettingsItem.visible(query: "focus", paired: true).contains(.focus))
         #expect(SettingsItem.visible(query: "sign out", paired: true) == [.signOut])
         #expect(SettingsItem.visible(query: "version", paired: true).contains(.version))
+        // Keys, Face ID, alarms and Focus are rows only the iPhone app has.
+        #if os(iOS)
+        #expect(SettingsItem.visible(query: "key", paired: true).contains(.keys))
+        #expect(SettingsItem.visible(query: "face", paired: true).contains(.faceID))
+        #expect(SettingsItem.visible(query: "alarm", paired: true).contains(.alarms))
+        #expect(SettingsItem.visible(query: "focus", paired: true).contains(.focus))
         #expect(SettingsItem.visible(query: "  FACE ", paired: true).contains(.faceID))
+        #endif
     }
 
     @Test func noMatchGivesNothing() {

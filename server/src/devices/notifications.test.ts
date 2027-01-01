@@ -195,6 +195,15 @@ test('lastActive sends to the device the person used last; silent and passive on
   expect(pushes('kaan-mac')[0]!.plaintext.aps).toEqual({ alert: { title: 'This week' }, 'interruption-level': 'passive', 'thread-id': 'filament' })
 })
 
+test('a named sound goes by its name over the socket and by its file name in a push', async () => {
+  const phone = pair('kaan-iphone', { activeAt: clock - 1000 })
+  pair('kaan-mac', { activeAt: clock - 5000 })
+  const calls = connect(phone)
+  await devices.notifyPerson('filament', userId, { title: 'Dryer is done', sound: 'bell' })
+  expect(calls[0]!.args).toMatchObject({ sound: 'bell' })
+  expect(pushes('kaan-mac')[0]!.plaintext.aps).toMatchObject({ sound: 'bell.wav' })
+})
+
 test('sending to a person needs a known person with a device that shows notifications', async () => {
   await expect(devices.notifyPerson('filament', 999, { title: 'Hi' })).rejects.toMatchObject({ code: 'unknown_person' })
   pair('kaan-iphone', { capabilities: ['alarms'] })
@@ -216,7 +225,7 @@ test('a device that fails is reported and the others still get it', async () => 
 test.each([
   [{ title: 'Hi', id: 'has space' }, 'id must be'],
   [{ title: 'Hi', interruptionLevel: 'critical' }, 'interruptionLevel must be'],
-  [{ title: 'Hi', sound: 'chime' }, 'sound must be'],
+  [{ title: 'Hi', sound: 'siren' }, 'sound must be'],
   [{ title: 'Hi', thread: '' }, 'thread must be'],
   [{ title: 'Hi', open: 'tray/3' }, 'open must be a path'],
   [{ title: 'Hi', deliverAt: 'tomorrow' }, 'deliverAt must be an ISO'],

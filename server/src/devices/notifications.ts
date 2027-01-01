@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { randomUUID } from 'node:crypto'
-import type { DeviceDelivery, InterruptionLevel, SentNotification, SentPersonNotification } from '../../../packages/sdk/src/devices.ts'
+import type { AlertSound, DeviceDelivery, InterruptionLevel, SentNotification, SentPersonNotification } from '../../../packages/sdk/src/devices.ts'
 import type { Caller } from '../../../packages/sdk/src/people.ts'
 import type { Host } from '../host.ts'
 import { personOf } from '../people.ts'
@@ -25,6 +25,8 @@ const KEY = /^[A-Za-z0-9_.:-]{1,64}$/
 const PATH = /^\/[^\s#]*$/
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE']
 const LEVELS: InterruptionLevel[] = ['passive', 'active', 'timeSensitive']
+const SOUNDS = ['default', 'none', 'chime', 'bell', 'pulse']
+type Sound = 'default' | 'none' | AlertSound
 // Same length as a real notification ID, for measuring the payload before one exists.
 const SAMPLE_ID = '00000000-0000-0000-0000-000000000000'
 const SAMPLE_REVISION = 999_999
@@ -48,7 +50,7 @@ export type Content = {
   open?: string
   icon?: string
   interruptionLevel: InterruptionLevel
-  sound: 'default' | 'none'
+  sound: Sound
   thread?: string
 }
 
@@ -130,7 +132,7 @@ export function parseNotification(args: unknown, now: number, options: { person?
   if (interruptionLevel !== undefined && !LEVELS.includes(interruptionLevel as InterruptionLevel)) {
     bad(`interruptionLevel must be one of ${LEVELS.join(', ')}`)
   }
-  if (sound !== undefined && sound !== 'default' && sound !== 'none') bad('sound must be "default" or "none"')
+  if (sound !== undefined && !SOUNDS.includes(sound as string)) bad(`sound must be one of ${SOUNDS.join(', ')}`)
   if (thread !== undefined && (typeof thread !== 'string' || !KEY.test(thread))) bad('thread must be letters, digits and "-_.:", at most 64')
   if (icon !== undefined && typeof icon !== 'string') bad('icon must be a string URL or path')
   if (devices !== undefined && (!options.person || (devices !== 'all' && devices !== 'lastActive'))) {
@@ -151,7 +153,7 @@ export function parseNotification(args: unknown, now: number, options: { person?
     ...(open !== undefined ? { open: path(open, 'open') } : {}),
     ...(icon !== undefined ? { icon } : {}),
     interruptionLevel: level,
-    sound: level === 'passive' ? 'none' : ((sound as 'default' | 'none' | undefined) ?? 'default'),
+    sound: level === 'passive' ? 'none' : ((sound as Sound | undefined) ?? 'default'),
     ...(thread !== undefined ? { thread: thread as string } : {}),
     ...(id !== undefined ? { key: id as string } : {}),
     ...(at !== undefined && at > now ? { deliverAt: at } : {}),
@@ -221,7 +223,7 @@ export function appNotification(id: string, project: string, content: Content, r
     actions: appActions(content.actions),
     ...(content.icon !== undefined ? { icon: content.icon } : {}),
     ...(level !== 'active' ? { interruptionLevel: level } : {}),
-    ...(content.sound === 'none' || mode === 'update' ? { sound: 'none' } : {}),
+    ...(mode === 'update' ? { sound: 'none' } : content.sound !== 'default' ? { sound: content.sound } : {}),
     ...(content.thread !== undefined ? { thread: threadOf(project, content) } : {}),
     ...(content.open !== undefined ? { open: content.open } : {}),
     ...revisionField(revision),
@@ -237,7 +239,8 @@ export function pushPayload(id: string, project: string, content: Content, revis
   return {
     aps: {
       alert: { title: content.title, ...(content.body !== undefined ? { body: content.body } : {}) },
-      ...(silent ? {} : { sound: 'default' }),
+      // The app's own sounds are files in its bundle, named by APNs with their extension.
+      ...(silent ? {} : { sound: content.sound === 'default' ? 'default' : `${content.sound}.wav` }),
       ...(level !== 'active' ? { 'interruption-level': APS_LEVEL[level] } : {}),
       'thread-id': threadOf(project, content),
       // Actions differ per notification, so the app's notification service

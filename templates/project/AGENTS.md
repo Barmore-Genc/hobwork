@@ -4,7 +4,7 @@ This is a Hobwork project: a hob with handlers (routes, crons, webhooks, trigger
 
 ## Current host docs
 
-Platform behavior belongs to the running host, not to notes copied into this repo. Before changing Hobwork behavior, use the mounted docs skill:
+Platform behavior belongs to the running host, not to notes copied into this repo. Before changing Hobwork behavior, read the host docs skill. Over MCP, use the `hobwork_docs` tool (actions `list`, `categories`, `search`, `retrieve`, `skill`, `version`) or the resources at `hobwork://docs/<id>`; in a workspace shell or over SSH:
 
 ```sh
 hobwork docs skill                 # /opt/hobwork/docs/SKILL.md
@@ -39,10 +39,10 @@ Check the guides before changing `runtime` (`vm` default, `container` or `wasm`)
 
 ## Workflow
 
-1. Work in a local checkout when you can. Clone the repository with git (`git clone <gitUrl>`; the `get_hob` MCP tool returns `gitUrl`, and the git password is an agent token), create a branch from `main` and stay on it; `main` is deployed and cannot be pushed to.
+1. Work in a local checkout when you can. Clone the repository with git (`git clone <gitUrl>`; the `get_hob` MCP tool returns `gitUrl`, and the git password is an agent token), then start a branch from the latest `main` (`git fetch origin && git switch -c <branch> origin/main`) and stay on it; `main` is deployed and cannot be pushed to.
 2. Make the change and run `pnpm typecheck`, `pnpm lint` and `pnpm test` in your checkout. For container/Wasm hobs, run `hobwork build` and `hobwork test` for canonical builds/tests with uncommitted files visible; they run on Hobwork, so commit and push first and run them in the branch workspace (see the builds guide).
 3. Commit and push the branch: `git push origin <branch>`. Pushing a new branch creates it. Hobwork refuses pushes to `main`, pushes that delete a branch, and anything that is not a branch.
-4. Run the pipeline and deploy with the `merge` MCP tool (or `hobwork merge "<summary>"` in the branch workspace or over SSH). Merge builds, migrates, deploys and returns any failing step output.
+4. Run the pipeline and deploy with the `merge` MCP tool (or `hobwork merge "<summary>"` in the branch workspace or over SSH). Merge builds, migrates, deploys and returns any failing step output. The merge squashes the branch and moves it to the new `main`, so for further work start a new branch from the latest `main` (`git fetch origin && git switch -c <next> origin/main`).
 5. Verify with `invoke` (handler mode), branch previews, `list_invocations` and `get_logs`. A merge that fails to start or keeps failing is reverted automatically; check the logs.
 
 Without a local checkout (for example a chat client with no shell), use the remote tools instead: create a branch on Hobwork with `create_branch`, then work in the branch workspace (a VM with the checkout at `/workspace`, Node, pnpm, git and the platform packages) with the `bash` MCP tool, the file tools or SSH (`ssh <hob>/<branch>@<host>`; add a key with `add_ssh_key` first). The workspace has no `.git` directory: commit with `hobwork commit "<message>"` or the `commit` tool. `hobwork status`, `diff`, `logs`, `invocations`, `sql`, `ha` and `docs` work in the shell too. These tools are much slower than a local checkout, so use them only when you cannot run git yourself.

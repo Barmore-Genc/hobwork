@@ -63,8 +63,9 @@ export function formatMerge(branch: string, result: MergeResult): CallToolResult
     `Merged ${branch} into ${DEFAULT_BRANCH} as version ${result.version.number} (commit ${result.version.commit}). Pipeline run ${result.run.id} passed.`,
     result.branchReset
       ? `${branch} now points at the new ${DEFAULT_BRANCH}. Keep working on it for further changes.`
-      : `${branch} changed while the merge ran and was left as it was. Create a new branch from ${DEFAULT_BRANCH} for further changes.`,
+      : `${branch} changed while the merge ran and was left as it was. Start a new branch from ${DEFAULT_BRANCH} for further changes.`,
   ]
+  lines.push(`For more work, start a new branch from the latest ${DEFAULT_BRANCH} (in a local clone: git fetch origin && git switch -c <branch> origin/${DEFAULT_BRANCH}).`)
   if (result.deployError) lines.push(`Deploying version ${result.version.number} failed: ${result.deployError}`)
   return text(lines.join('\n'), result.deployError !== undefined)
 }

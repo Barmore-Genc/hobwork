@@ -14,6 +14,7 @@ The normal way to change a hob is a local checkout: clone `<Hobwork host>/git/<h
 
 - Mounted read-only at `/opt/hobwork/docs` in every workspace; skill file `/opt/hobwork/docs/SKILL.md` (trigger/non-trigger description and search → retrieve → verify workflow).
 - `hobwork docs list [category]`, `hobwork docs categories`, `hobwork docs search "<query>"`, `hobwork docs retrieve <id[,id]>`, `hobwork docs skill`, `hobwork docs version` (mounted corpus hash + guide count). Offline, no host API or network; works over bash and SSH. Check docs before runtime/mode/entrypoint/build/secrets/data/UI platform decisions. Do not trust stale platform docs copied into old repos; `/opt/hobwork/docs` comes from the running host release.
+- Over MCP the same guides are always available without a workspace VM: the `hobwork_docs` tool (actions `list`, `categories`, `search`, `retrieve`, `skill`, `version`) and resources at `hobwork://docs/<id>` (`hobwork://docs/skill` for SKILL.md). A local checkout can read them there instead of starting a VM.
 
 ## Workspace CLI (`hobwork`)
 

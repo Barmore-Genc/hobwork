@@ -121,6 +121,7 @@ test('lists tools and sends instructions pointing at AGENTS.md', async () => {
       'edit_file',
       'get_logs',
       'get_hob',
+      'hobwork_docs',
       'invoke',
       'list_branches',
       'list_devices',
@@ -161,6 +162,25 @@ test('lists tools and sends instructions pointing at AGENTS.md', async () => {
     expect(tool.description, tool.name).toContain('/opt/hobwork/docs')
     expect(tool.description, tool.name).not.toMatch(/modern[- ]web[- ]guidance/i)
   }
+})
+
+test('serves the host docs as a tool and MCP resources', async () => {
+  expect(await ok('hobwork_docs', { action: 'list' })).toContain('runtime-wasm')
+  expect(await ok('hobwork_docs', { action: 'list', category: 'runtime' })).not.toContain('[workflow]')
+  expect(await ok('hobwork_docs', { action: 'categories' })).toContain('runtime (')
+  expect(await ok('hobwork_docs', { action: 'search', query: 'wasm runtime limits' })).toContain('runtime-wasm')
+  expect(await ok('hobwork_docs', { action: 'retrieve', id: 'workflow' })).toContain('Branch previews')
+  expect(await ok('hobwork_docs', { action: 'retrieve', id: 'workflow,builds' })).toContain('Pipeline steps')
+  expect(await ok('hobwork_docs', { action: 'skill' })).toContain('hobwork-host-docs')
+  expect(await ok('hobwork_docs', { action: 'version' })).toMatch(/^host-docs [0-9a-f]+ \(\d+ guides\)$/)
+  expect(await fails('hobwork_docs', { action: 'retrieve', id: 'no-such-guide' })).toContain('No guide')
+
+  const { resources } = await client.listResources()
+  const uris = resources.map((resource) => resource.uri)
+  expect(uris).toContain('hobwork://docs/skill')
+  expect(uris).toContain('hobwork://docs/workflow')
+  const guide = await client.readResource({ uri: 'hobwork://docs/workflow' })
+  expect(JSON.stringify(guide)).toContain('Development workflow')
 })
 
 test('stars, tags and searches hobs', async () => {

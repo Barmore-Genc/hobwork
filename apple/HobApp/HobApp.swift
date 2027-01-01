@@ -147,8 +147,10 @@ struct HobAppView: View {
                 }
             } else {
                 ZStack {
+                    // Down to the bottom edge, as in the Hobwork app. Still ends above the keyboard, also when
+                    // only its bar shows (a hardware keyboard), so a page's bottom buttons stay in sight.
                     HobWebView(webView: model.web.webView)
-                        .ignoresSafeArea(edges: .bottom)
+                        .ignoresSafeArea(.container, edges: .bottom)
                     if !model.web.hasLoaded || model.web.isBlank, model.web.loadError == nil {
                         HobLoadingView(name: model.name, blank: model.web.isBlank, retry: { Task { await model.web.tryAgain() } })
                             .transition(.opacity)

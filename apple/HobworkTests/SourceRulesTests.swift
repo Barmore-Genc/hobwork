@@ -71,6 +71,14 @@ struct SourceRulesTests {
         }
     }
 
+    /// `.ignoresSafeArea(edges: .bottom)` also ignores the keyboard, which then covers a page's bottom buttons.
+    @Test(arguments: ["HobApp/HobApp.swift", "Hobwork/Views/HobScreen.swift"])
+    func theWebViewEndsAboveTheKeyboard(_ path: String) throws {
+        let text = try String(contentsOf: Self.root.appending(path: path), encoding: .utf8)
+        #expect(text.contains(".ignoresSafeArea(.container, edges: .bottom)"))
+        #expect(!text.contains(".ignoresSafeArea(edges: .bottom)"))
+    }
+
     @Test func theHobAppsMayPostTimeSensitiveNotifications() throws {
         let text = try String(contentsOf: Self.root.appending(path: "HobApp/HobApp.entitlements"), encoding: .utf8)
         #expect(text.contains("<key>com.apple.developer.usernotifications.time-sensitive</key>\n\t<true/>"))

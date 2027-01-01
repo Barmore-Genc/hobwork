@@ -49,13 +49,11 @@ function canLink(platformDir: string, name: string): boolean {
   }
 }
 
-// Platform packages that are not linked into the project. The ones the image
-// has still resolve from the platform directory above the project.
+// Platform packages the image has but which are not linked into the project:
+// they resolve from the platform directory above it. Ones the image lacks are
+// not listed here, so an install fetches their pinned versions from the registry.
 export function unlinkedPlatformPackages(platformDir: string, present: Set<string>): Set<string> {
-  return new Set([
-    ...HOST_PLATFORM_PACKAGES.filter((name) => !present.has(name)),
-    ...[...present].filter((name) => !canLink(platformDir, name)),
-  ])
+  return new Set([...present].filter((name) => !canLink(platformDir, name)))
 }
 
 export function platformOverrides(platformDir: string, platform: Iterable<string>): Record<string, string> {
@@ -483,7 +481,8 @@ export function prepareInstall(
   }
   const present = platformPackagesIn(platformDir)
   const unlinked = unlinkedPlatformPackages(platformDir, present)
-  const platform = new Set([...present, ...unlinked])
+  // A lockfile need not list a platform package, even one the image lacks.
+  const platform = new Set([...present, ...HOST_PLATFORM_PACKAGES])
   const extras = extrasOf(manifest, platform)
   const hasExtras = Object.keys(extras).length > 0
   const lockfilePath = join(projectRoot, 'pnpm-lock.yaml')

@@ -39,21 +39,14 @@ export function platformPackagesIn(platformDir: string): Set<string> {
 // from the host release, so they can be older and lack some of these.
 export const HOST_PLATFORM_PACKAGES: string[] = JSON.parse(readFileSync(new URL('./platform-packages.json', import.meta.url), 'utf8'))
 
-// pnpm makes a linked package's bins executable, which fails on the read-only
-// platform directory when one of them is not.
+// pnpm changes the mode of a linked package's bins, which fails on the
+// read-only platform directory. Their commands are already on PATH.
 function canLink(platformDir: string, name: string): boolean {
-  const dir = join(platformDir, name)
-  let bin: unknown
   try {
-    bin = (JSON.parse(readFileSync(join(dir, 'package.json'), 'utf8')) as { bin?: unknown }).bin
+    return !(JSON.parse(readFileSync(join(platformDir, name, 'package.json'), 'utf8')) as { bin?: unknown }).bin
   } catch {
     return true
   }
-  const targets = typeof bin === 'string' ? [bin] : Object.values((bin ?? {}) as Record<string, string>)
-  return targets.every((target) => {
-    const stat = statSync(join(dir, target), { throwIfNoEntry: false })
-    return !stat || (stat.mode & 0o111) === 0o111
-  })
 }
 
 // Platform packages that are not linked into the project. The ones the image

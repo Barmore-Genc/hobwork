@@ -38,7 +38,7 @@ async function listen(withVms: boolean): Promise<void> {
         }
       : undefined,
   })
-  server = createApp(host, { workspaces })
+  server = createApp(host, { workspaces, sshPort: 2222 })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   url = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`)
 }
@@ -219,6 +219,7 @@ test('creates a project, edits files on a branch and commits as the agent', asyn
     name: 'filament',
     defaultBranch: 'main',
     gitUrl: 'http://localhost/git/filament.git',
+    gitSshUrl: 'ssh://git@localhost:2222/filament.git',
   })
   expect(JSON.parse(await ok('list_hobs'))).toMatchObject([{ name: 'filament' }])
   const project = JSON.parse(await ok('get_hob', { hob: 'filament' }))
@@ -226,6 +227,7 @@ test('creates a project, edits files on a branch and commits as the agent', asyn
   expect(project.entryPoints.crons).toEqual({})
   expect(project.appUrl).toBe('http://filament.apps.localhost')
   expect(project.gitUrl).toBe('http://localhost/git/filament.git')
+  expect(project.gitSshUrl).toBe('ssh://git@localhost:2222/filament.git')
   expect(project.ai).toMatchObject({
     models: { model: 'deepseek/deepseek-v4.1-flash', decisionModel: 'typesafe/jev-1.13', embeddingModel: 'openai/text-embedding-3-small' },
     ownModels: { model: null, decisionModel: null, embeddingModel: null },

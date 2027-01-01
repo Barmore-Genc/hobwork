@@ -68,16 +68,16 @@ export const INSTRUCTIONS = `Hobwork runs a household's automations: scripts, sc
 Before changing a hob, read its AGENTS.md (in the repository, or read_file on main). It explains the repo layout and workflow and points to the current host docs. Older hobs may still have stale platform notes copied into their AGENTS.md; the host docs win.
 
 Work in a local checkout when you can. It is the fastest way to change a hob, and it is the expected way whenever you can run git yourself:
-- Clone the hob: git clone <gitUrl> <dir>, where <gitUrl> is get_hob's gitUrl (<Hobwork host>/git/<hob>.git). The git password is an agent token (it starts with hw_): use your own if you have one, otherwise ask the user to create a key for you in Hobwork (Agent access) and give it to you.
+- Clone the hob: git clone <gitUrl> <dir>, where <gitUrl> is get_hob's gitUrl (<Hobwork host>/git/<hob>.git). The git password is an agent token (it starts with hw_): use your own if you have one, otherwise ask the user to create a key for you in Hobwork (Agent access) and give it to you. Or add an SSH key with add_ssh_key and clone get_hob's gitSshUrl (ssh://git@<host>:<port>/<hob>.git): git uses the key, no token is needed, and a read-only key can fetch but not push.
 - Start every branch from the latest main: git fetch origin && git switch -c <branch> origin/main. Make the change and run the checks in your checkout: pnpm install, pnpm typecheck, pnpm lint, pnpm test. For container and Wasm hobs the canonical builder is hobwork build and hobwork test (see the host docs).
 - Commit and push the branch: git push origin <branch>. Pushing a new branch creates it. main only changes by merging, so a push to main is refused; a push cannot delete a branch (use delete_branch) and only branches are stored. Then merge the branch with the merge tool. Merge squashes the branch and moves it to the new main, so for further work start a new branch from origin/main (git fetch origin && git switch -c <next> origin/main).
 
 Remote tools are a last resort, for when you cannot check out the repository and run git (for example a chat client with no shell). They work on a workspace VM that holds a checkout of the branch, and every call is much slower than working locally:
 - create_branch creates a branch on the host; a new branch pushed from a clone is the same thing.
 - bash runs a shell command in the branch workspace VM, with the checkout at /workspace, Node, pnpm, python3 (with pip), git, Go, Rust, the platform packages and the hobwork CLI. Each call is a fresh shell: cwd picks the working directory and timeout_seconds defaults to 120. For container and Wasm hobs the canonical builder (hobwork build, hobwork test) runs only on the host, so even from a local checkout run it through the workspace VM.
-- If you can run SSH but not git, add_ssh_key gives a persistent shell in the same workspace VM (ssh -p <port> <hob>/<branch>@<host>).
+- If you can run commands but not check out the repository, add_ssh_key gives a persistent shell in the same workspace VM (ssh -p <port> <hob>/<branch>@<host>) and also lets git fetch and push over SSH (gitSshUrl).
 - read_file, write_file, edit_file, delete_file, list_files and search act on the same workspace files, including uncommitted changes.
-- The workspace has no .git directory: commit it with the commit tool or hobwork commit. Inside the workspace, hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha and docs work over both bash and SSH.
+- The workspace checkout is a regular git clone with .git inside it and origin set to the branch remote, so git status, git commit, git pull and git push work in ssh or bash; commit, hobwork commit and the other remote tools still work as shortcuts. Inside the workspace, hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha and docs work over both bash and SSH.
 
 Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, with the agent skill at /opt/hobwork/docs/SKILL.md, and work offline through the hobwork CLI: hobwork docs list [category], categories, search "<query>", retrieve <id[,id]>, skill and version. The same guides are available here without a VM: the hobwork_docs tool (actions list, categories, search, retrieve, skill, version) and MCP resources at hobwork://docs/<id>. Read them before choosing or switching runtime (vm, container, wasm), app/handler mode, entrypoint/port/health/scripts, language manifests, builds, rootless Podman/Containerfile, Wasm components, secrets/egress, DB/files/migrations/app data, UI/CSP/native features, or when Hobwork's rules or errors seem unclear. They supersede stale platform docs copied into an old repo.
 
@@ -186,6 +186,8 @@ export function createMcpServer({
 
   // Public URL of the hob's git repository, for cloning and pushing.
   const gitUrl = (name: string) => new URL(`/git/${name}.git`, publicUrl).href
+  // SSH URL of the hob's git repository, when the SSH gateway is on.
+  const gitSshUrl = (name: string) => (ssh ? `ssh://git@${ssh.host}:${ssh.port}/${name}.git` : undefined)
 
   // hobwork.json's one line about a hob. A hob without a version, or with a
   // hobwork.json that does not read, has none.
@@ -256,7 +258,7 @@ export function createMcpServer({
     'create_hob',
     {
       description:
-        'Create a hob from the Hobwork template (AGENTS.md, hobwork.json with the runtime/mode selector, an example route, cron and test). Returns gitUrl: clone that repository, create a branch and work locally. Current host docs are at /opt/hobwork/docs in the workspace (hobwork docs).',
+        'Create a hob from the Hobwork template (AGENTS.md, hobwork.json with the runtime/mode selector, an example route, cron and test). Returns gitUrl (git over HTTP with an agent token as password) and, when the host has SSH, gitSshUrl (git over SSH with a key added by add_ssh_key): clone one of them, create a branch and work locally. Current host docs are at /opt/hobwork/docs in the workspace (hobwork docs).',
       inputSchema: {
         name: z.string().describe('Hob name in kebab-case, e.g. "sleep-alarms"'),
       },
@@ -264,7 +266,12 @@ export function createMcpServer({
     async ({ name }) => {
       const created = await createProject(host, name)
       await runtime?.load(created.name)
-      return json({ name: created.name, defaultBranch: created.defaultBranch, gitUrl: gitUrl(created.name) })
+      return json({
+        name: created.name,
+        defaultBranch: created.defaultBranch,
+        gitUrl: gitUrl(created.name),
+        ...(ssh ? { gitSshUrl: gitSshUrl(created.name) } : {}),
+      })
     },
   )
 
@@ -283,7 +290,7 @@ export function createMcpServer({
   server.registerTool(
     'get_hob',
     {
-      description: `Show a hob: its git repository URL (gitUrl, clone it and work locally), its entry points and settings from hobwork.json on ${DEFAULT_BRANCH}, the URL of its dashboard, the hosts its handlers can reach, its secrets (names only), hob DB size and slow query warnings, the disk space it uses in bytes (hob DB, branch DB copies, workspace checkouts, repo, builds and log text; measured every few minutes), its branches with their preview URLs, the state of each branch workspace, the Home Assistant services its handlers may call (update_ha_services changes them), and its AI settings and spend: the OpenRouter models Hobwork uses for its requests (models; decisionModel null means check and pick run on model), the ones set for this hob alone (ownModels; null uses the host-wide one, set_ai_model changes them), request and spend limits, and usage in US dollars. Only people change the limits, in the Hobwork web UI.`,
+      description: `Show a hob: its git repository URLs (gitUrl over HTTP with an agent token as password, and gitSshUrl over SSH with your SSH key when the host has SSH; clone one and work locally), its entry points and settings from hobwork.json on ${DEFAULT_BRANCH}, the URL of its dashboard, the hosts its handlers can reach, its secrets (names only), hob DB size and slow query warnings, the disk space it uses in bytes (hob DB, branch DB copies, workspace checkouts, repo, builds and log text; measured every few minutes), its branches with their preview URLs, the state of each branch workspace, the Home Assistant services its handlers may call (update_ha_services changes them), and its AI settings and spend: the OpenRouter models Hobwork uses for its requests (models; decisionModel null means check and pick run on model), the ones set for this hob alone (ownModels; null uses the host-wide one, set_ai_model changes them), request and spend limits, and usage in US dollars. Only people change the limits, in the Hobwork web UI.`,
       inputSchema: { hob },
       annotations: { readOnlyHint: true },
     },
@@ -307,6 +314,7 @@ export function createMcpServer({
         name: record.name,
         defaultBranch: record.defaultBranch,
         gitUrl: gitUrl(name),
+        ...(ssh ? { gitSshUrl: gitSshUrl(name) } : {}),
         createdAt: record.createdAt,
         appUrl: appOrigin?.({ project: name }) ?? null,
         entryPoints: { routes, crons, webhooks, triggers },

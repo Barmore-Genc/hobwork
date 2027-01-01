@@ -10,6 +10,7 @@ import { extraDependencies } from './platform.ts'
 import {
   GUEST_GID,
   GUEST_UID,
+  INTERNAL_HOST,
   type EgressBlocked,
   type Interceptor,
   type InternalHandler,
@@ -48,17 +49,16 @@ const HOST_ICONS_DIR = resolve(import.meta.dirname, '../../packages/sdk/src/icon
 const DOCS_DIR = '/opt/hobwork/docs'
 const HOST_DOCS_DIR = resolve(import.meta.dirname, '../../docs/host')
 
-// The file and git tools the host runs in the VM (see workspace-tools.ts). The
-// checkout's git directory is mounted next to it, since the host never runs git
-// on files the VM can write.
+// The file and git tools the host runs in the VM (see workspace-tools.ts).
 const TOOLS_DIR = '/opt/hobwork/tools'
 const HOST_TOOLS_DIR = resolve(import.meta.dirname, '../../packages/sdk/src/workspace-tools')
-export const GUEST_GIT_DIR = '/opt/hobwork/workspace-git'
 
 const INSTALL_CLI = [
   `printf '#!/bin/sh\\nexec node --disable-warning=ExperimentalWarning ${CLI_DIR}/main.ts "$@"\\n' > /usr/local/bin/hobwork`,
   'chmod 755 /usr/local/bin/hobwork',
-  `printf '#!/bin/sh\\nHOBWORK_GIT_DIR=${GUEST_GIT_DIR} exec node --disable-warning=ExperimentalWarning ${TOOLS_DIR}/main.ts "$@"\\n' > /usr/local/bin/${TOOL_COMMAND}`,
+  `printf '#!/bin/sh\\nexec node --disable-warning=ExperimentalWarning ${CLI_DIR}/git-credential.ts "$@"\\n' > /usr/local/bin/git-credential-hobwork`,
+  'chmod 755 /usr/local/bin/git-credential-hobwork',
+  `printf '#!/bin/sh\\nexec node --disable-warning=ExperimentalWarning ${TOOLS_DIR}/main.ts "$@"\\n' > /usr/local/bin/${TOOL_COMMAND}`,
   `chmod 755 /usr/local/bin/${TOOL_COMMAND}`,
 ].join(' && ')
 
@@ -124,6 +124,25 @@ export async function prepareGuest(
     await sandbox.stop()
     throw err
   }
+}
+
+// Git in a workspace VM talks to the branch's own remote with a token from the
+// credential helper. The checkout can belong to the host user, and a workspace
+// from the older layout or a hob renamed since its checkout was cloned has no
+// origin or an old one.
+function workspaceGitSetup(project: string): string {
+  const origin = shellQuote(`http://${INTERNAL_HOST}/git/${project}.git`)
+  return [
+    'git config --system credential.helper hobwork',
+    `git config --system safe.directory '*'`,
+    `if [ -d ${GUEST_DIR}/.git ]; then`,
+    `  if git -C ${GUEST_DIR} remote get-url origin >/dev/null 2>&1; then`,
+    `    git -C ${GUEST_DIR} remote set-url origin ${origin}`,
+    '  else',
+    `    git -C ${GUEST_DIR} remote add origin ${origin}`,
+    '  fi',
+    'fi',
+  ].join('\n')
 }
 
 // Answered by the workspace environment (the branch DB and Home Assistant);
@@ -324,7 +343,6 @@ export function workspaceVmBackend(
           [CLI_DIR]: { hostPath: HOST_CLI_DIR, readonly: true },
           [TOOLS_DIR]: { hostPath: HOST_TOOLS_DIR, readonly: true },
           [DOCS_DIR]: { hostPath: HOST_DOCS_DIR, readonly: true },
-          [GUEST_GIT_DIR]: { hostPath: workspace.gitDir },
         },
         internal: (request) => {
           if (ENVIRONMENT_PATHS.has(new URL(request.url).pathname)) {
@@ -344,7 +362,12 @@ export function workspaceVmBackend(
       await environments?.stop?.(workspace)
       throw err
     }
-    await prepareGuest(sandbox, label, { [BROKER_COMMAND]: BROKER_SCRIPT }).catch(async (err: unknown) => {
+    await prepareGuest(
+      sandbox,
+      label,
+      { [BROKER_COMMAND]: BROKER_SCRIPT },
+      workspaceGitSetup(workspace.project),
+    ).catch(async (err: unknown) => {
       await environments?.stop?.(workspace)
       throw err
     })

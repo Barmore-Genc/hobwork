@@ -84,6 +84,18 @@ async function* bodyChunks(first: Buffer, reader: ReadableStreamDefaultReader<Ui
   }
 }
 
+// The session comes as a header from the tools and the CLI, or as the Basic
+// password git sends when its credential helper answered with a token.
+function requestToken(request: Request): string {
+  const header = request.headers.get(SESSION_HEADER)
+  if (header) return header
+  const authorization = request.headers.get('authorization') ?? ''
+  if (!authorization.startsWith('Basic ')) return ''
+  const decoded = Buffer.from(authorization.slice('Basic '.length), 'base64').toString('utf8')
+  const colon = decoded.indexOf(':')
+  return colon === -1 ? '' : decoded.slice(colon + 1)
+}
+
 // git smart HTTP for the workspace VM at hobwork.internal/git/<hob>.git. The
 // VM's commit tool pushes here with the session token, and resets fetch from
 // here. It is bound to the VM's hob and only accepts pushes to its branch. The
@@ -96,7 +108,7 @@ export function createWorkspaceGit(options: {
   return ({ project, branch }) =>
     async (request) => {
       const url = new URL(request.url)
-      if (!workspaces.sessionAgent(project, branch, request.headers.get(SESSION_HEADER) ?? '', { tool: true })) {
+      if (!workspaces.sessionAgent(project, branch, requestToken(request), { tool: true })) {
         return plain(401, 'git only works from the tools Hobwork runs in the workspace')
       }
       const match = GIT_PATH.exec(url.pathname)

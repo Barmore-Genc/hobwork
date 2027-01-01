@@ -8,6 +8,7 @@ import { join } from 'node:path'
 import { rootCertificates, TLSSocket, createSecureContext, type SecureContext } from 'node:tls'
 import type { SandboxPolicy } from '../sandbox/policy.ts'
 import { INTERNAL_HOST } from '../sandbox/sandbox.ts'
+import { writeWebResponse } from '../web-response.ts'
 import { buildDnsResponse, dnsAddressesFor, parseDnsQuestion } from './dns.ts'
 import { caBundle, leafCertificate } from './ca.ts'
 
@@ -77,34 +78,6 @@ function headersFromNode(req: IncomingMessage): Headers {
     else headers.set(name, value)
   }
   return headers
-}
-
-function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const headers: Record<string, string | string[]> = {}
-    for (const [name, value] of response.headers) {
-      if (name.toLowerCase() === 'set-cookie') continue
-      headers[name.toLowerCase()] = value
-    }
-    const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
-    if (cookies.length) headers['set-cookie'] = cookies
-    res.writeHead(response.status, headers)
-    if (!response.body) {
-      res.end()
-      return resolve()
-    }
-    const reader = response.body.getReader()
-    const pump = async (): Promise<void> => {
-      for (;;) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (!res.write(Buffer.from(value))) await new Promise<void>((r) => res.once('drain', r))
-      }
-      res.end()
-      resolve()
-    }
-    pump().catch(reject)
-  })
 }
 
 function sendJsonError(res: ServerResponse, status: number, message: string): void {

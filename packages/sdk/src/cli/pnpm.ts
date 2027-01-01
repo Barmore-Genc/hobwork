@@ -669,6 +669,9 @@ function main(): number {
     return result.status ?? (result.error ? 1 : 130)
   }
   if (!platformExists) return passThrough()
+  // The project's node_modules never matches package.json here, since platform
+  // packages come from the image, so the check before `pnpm run` must be off.
+  process.env.pnpm_config_verify_deps_before_run = 'false'
   const platform = platformPackagesIn(platformDir)
   if (isInstallCommand(args)) {
     const prepared = prepareInstall(args, process.cwd(), process.env, platformDir)

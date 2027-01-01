@@ -114,18 +114,27 @@ struct HobAppView: View {
                     .contentShape(.rect)
             }
             .buttonStyle(.plain)
-            HStack(spacing: 20) {
-                Link("Support", destination: AppLinks.support)
-                Link("Privacy policy", destination: AppLinks.privacyPolicy)
+            HStack(spacing: 12) {
+                footerLink("Support", AppLinks.support)
+                footerLink("Privacy policy", AppLinks.privacyPolicy)
             }
             .font(.footnote)
             .foregroundStyle(.white.opacity(0.6))
-            .frame(minHeight: 44)
             .padding(.bottom, 8)
         }
         .padding(.horizontal, 28)
         .frame(maxWidth: 520)
         .frame(maxWidth: .infinity, minHeight: 0)
+    }
+
+    /// A link whose whole 44 point box can be tapped, not only its words.
+    private func footerLink(_ title: String, _ destination: URL) -> some View {
+        Link(destination: destination) {
+            Text(title)
+                .frame(minWidth: 44, minHeight: 44)
+                .padding(.horizontal, 4)
+                .contentShape(.rect)
+        }
     }
 
     var body: some View {

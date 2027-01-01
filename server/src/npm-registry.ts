@@ -29,6 +29,11 @@ export function registryPackages(): RegistryPackage[] {
       dir: join(root, 'packages/theme'),
       entries: ['package.json', 'tailwind.css', 'theme.css'],
     },
+    {
+      name: '@hobwork/wasm-cli',
+      dir: join(root, 'packages/wasm-cli'),
+      entries: ['package.json', 'bin', 'src'],
+    },
   ]
 }
 

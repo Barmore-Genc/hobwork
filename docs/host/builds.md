@@ -42,7 +42,7 @@ hobwork build
 hobwork test
 ```
 
-The host plans install+build or install+test commands from the committed branch head (`hobwork.json` and language manifests; it never reads or runs the workspace checkout), validates `hobwork.json`/Vite config/pnpm settings, then starts a fresh rootless Podman builder pod with the workspace checkout bind-mounted read-write at `/workspace` (uncommitted files visible). Setup, the pnpm wrapper and protections match pipeline builds; output streams and the container is removed afterward. It requires the host build service + rootless Podman + builder image. VM hobs use their workspace VM scripts instead (`hobwork build/test` returns an error explaining that).
+The host plans install+build or install+test commands from the committed branch head (`hobwork.json` and language manifests; it never reads or runs the workspace checkout), validates `hobwork.json`/Vite config/pnpm settings, then starts a fresh rootless Podman builder pod with the workspace checkout bind-mounted read-write at `/workspace` (uncommitted files visible). Setup, the pnpm wrapper and protections match pipeline builds; output streams and the container is removed afterward. It requires the host build service + rootless Podman + builder image. VM hobs use their workspace VM scripts instead (`hobwork build/test` returns an error explaining that). For quick local checks in a checkout, container images can be built and run with Docker and TypeScript/JavaScript Wasm components with `hobwork-wasm`; see [local-testing](local-testing.md).
 
 ## Artifacts and cleanup
 

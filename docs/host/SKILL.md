@@ -2,7 +2,7 @@
 name: hobwork-host-docs
 description: |
   Offline host documentation skill for Hobwork hobs. MANDATORY: check these guides before changing how a hob runs, builds, talks to the network or stores data. Platform rules live with the host, not in old hob repositories.
-  Trigger immediately for: choosing or switching a hob's runtime (vm, container, wasm), app vs handler mode, entrypoint/port/health/scripts, language manifests (package.json, Cargo.toml, go.mod, pyproject.toml), pipeline or workspace builds (hobwork build/test), rootless Podman / Containerfile / network guard, Wasm components / Vite / componentize, secrets or egress policy, ctx.db / files / migrations / app data, handler SDK capabilities, UI/CSP/theme/native bridge, MCP tools or workspace CLI, branch previews/logs/invoke/auto-revert, or Hobwork-specific errors and limitations.
+  Trigger immediately for: choosing or switching a hob's runtime (vm, container, wasm), app vs handler mode, entrypoint/port/health/scripts, language manifests (package.json, Cargo.toml, go.mod, pyproject.toml), pipeline or workspace builds (hobwork build/test), rootless Podman / Containerfile / network guard, Wasm components / Vite / componentize, secrets or egress policy, ctx.db / files / migrations / app data, handler SDK capabilities, UI/CSP/theme/native bridge, MCP tools or workspace CLI, local Docker or hobwork-wasm testing, branch previews/logs/invoke/auto-revert, or Hobwork-specific errors and limitations.
   DO NOT trigger for: ordinary application logic, library APIs, language syntax or general coding questions unrelated to Hobwork; routine edits/tests where no Hobwork platform behavior changes (check the guides if unsure).
 ---
 
@@ -59,7 +59,7 @@ Guide ids are relative paths under `/opt/hobwork/docs` without `.md`; `README.md
 - **general**: `index` — overview and guide map.
 - **runtime**: `runtime`, `modes`, `entrypoints`, `runtime-vm`, `runtime-container`, `runtime-wasm`.
 - **builds**: `builds`.
-- **workflow**: `workflow`.
+- **workflow**: `workflow`, `local-testing`.
 - **security**: `secrets-network`.
 - **data**: `data`.
 - **handlers**: `handlers`.

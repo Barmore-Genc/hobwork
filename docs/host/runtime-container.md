@@ -6,7 +6,7 @@ category: runtime
 
 # Container runtime (`runtime: "container"`)
 
-Container hobs run in rootless Podman pods on the host and build in rootless Podman builder containers. **Rootless Podman is required** (not for VM hobs). Docker/rootful Podman sockets are refused.
+Container hobs run in rootless Podman pods on the host and build in rootless Podman builder containers. **Rootless Podman is required** (not for VM hobs). Docker/rootful Podman sockets are refused. For quick local Docker checks of a Containerfile image and HTTP behavior outside Hobwork, see [local-testing](local-testing.md).
 
 ## Host prerequisites and errors
 

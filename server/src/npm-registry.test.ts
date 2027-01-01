@@ -153,7 +153,36 @@ test('returns 404 for unknown packages, files and uncached versions', async () =
 })
 
 test('the host registry serves the SDK and theme from the repository', () => {
-  expect(registryPackages().map((pkg) => pkg.name)).toEqual(['@hobwork/sdk', '@hobwork/theme'])
+  expect(registryPackages().map((pkg) => pkg.name)).toEqual(['@hobwork/sdk', '@hobwork/theme', '@hobwork/wasm-cli'])
+})
+
+test('serves the local Wasm CLI package with its executable bin', async () => {
+  const host = testHost()
+  const registry = createNpmRegistry(host, { publicUrl: 'https://hobwork.example' })
+  const server = createServer((req, res) => {
+    const pathname = new URL(req.url ?? '/', 'http://localhost').pathname
+    if (!registry.handle(req, res, pathname)) {
+      res.writeHead(404)
+      res.end()
+    }
+  })
+  servers.push(server)
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+  const address = server.address()
+  if (address === null || typeof address === 'string') throw new Error('no test address')
+  const base = `http://127.0.0.1:${address.port}`
+  const metadata = (await (await fetch(`${base}/npm/@hobwork%2Fwasm-cli`)).json()) as {
+    'dist-tags': { latest: string }
+    versions: Record<string, { bin: Record<string, string>; dependencies: Record<string, string>; dist: { tarball: string } }>
+  }
+  const version = metadata['dist-tags'].latest
+  const info = metadata.versions[version]
+  expect(info?.bin).toEqual({ 'hobwork-wasm': './bin/hobwork-wasm.js' })
+  expect(info?.dependencies).toEqual({ '@bytecodealliance/jco': '1.44.0', 'jsonc-parser': '3.3.1' })
+  const tarball = Buffer.from(await (await fetch(info!.dist.tarball.replace('https://hobwork.example', base))).arrayBuffer())
+  const files = parseTar(gunzipSync(tarball))
+  expect(files.has('package/bin/hobwork-wasm.js')).toBe(true)
+  expect(files.has('package/src/main.js')).toBe(true)
 })
 
 test('the app serves the host registry anonymously over HTTP', async () => {

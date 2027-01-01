@@ -234,3 +234,27 @@ test('releasing twice frees the resources once', async () => {
   lease.release()
   expect(scheduler.snapshot().used.memoryMb).toBe(1000)
 })
+
+test('stops the longest idle workspace before other VMs when a runtime needs room', async () => {
+  const time = fakeClock()
+  const stopped: string[] = []
+  const leases = new Map<string, Lease>()
+  const scheduler = createVmScheduler({
+    memoryMb: 3000,
+    cpus: 100,
+    waitMs: 60_000,
+    clock: time.clock,
+    lastUsedAt: ({ project }) => (project === 'old' ? 1 : 2),
+    reclaim: async ({ project }) => {
+      stopped.push(project)
+      leases.get(project)?.release()
+      return true
+    },
+  })
+  // A hob using more memory than either workspace, which used to be picked first.
+  leases.set('big', await scheduler.acquire(vm('runtime', 'big', 1400)))
+  leases.set('new', await scheduler.acquire(vm('workspace', 'new', 800)))
+  leases.set('old', await scheduler.acquire(vm('workspace', 'old', 800)))
+  await scheduler.acquire(vm('runtime', 'live', 500))
+  expect(stopped).toEqual(['old'])
+})

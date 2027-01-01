@@ -132,6 +132,8 @@ checkIsolation()
 const image = imageDir()
 const vmScheduler = createVmScheduler({
   ...config.vmBudget,
+  lastUsedAt: ({ project, branch }) =>
+    branch === undefined ? 0 : Date.parse(workspaces.get(project, branch)?.lastUsedAt ?? '') || 0,
   reclaim: async ({ kind, project, branch }) =>
     kind === 'workspace' ? branch !== undefined && (await workspaces.stopIfIdle(project, branch)) : runtime.retireIfIdle(project),
 })

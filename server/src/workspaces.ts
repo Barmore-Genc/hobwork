@@ -306,6 +306,9 @@ export function createWorkspaceManager<Vm extends ExecWorkspaceVm>(
   // Stops the VM when the VM budget needs the room, unless a command runs in it
   // or it was used a moment ago (a VM that has just started is not idle).
   function stopIfIdle(project: string, branch: string): Promise<boolean> {
+    // A tool call holds the queue until its command ends. Waiting behind it would
+    // make the scheduler count on room that is not coming, and stop nothing else.
+    if (queues.has(key(project, branch)) || hasSession(project, branch)) return Promise.resolve(false)
     return serialized(project, branch, async () => {
       const workspace = get(project, branch)
       const vm = workspace && vms.get(workspace.id)

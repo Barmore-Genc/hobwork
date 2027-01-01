@@ -48,6 +48,8 @@ hobwork docs skill            # print this skill
 hobwork docs version          # corpus hash and guide count
 ```
 
+Over MCP (for chat clients and local checkouts without a workspace VM), the same guides are served by the `hobwork_docs` tool (actions `list`, `categories`, `search`, `retrieve`, `skill`, `version`) and as resources at `hobwork://docs/<id>`, with this skill at `hobwork://docs/skill`.
+
 `hobwork docs version` prints a hash of the mounted guides and this skill, so you can identify which host docs build you are using. The mount comes from the running host release, so it is newer than platform notes copied into an existing hob repository; do not trust stale copied platform rules over `/opt/hobwork/docs`.
 
 Guide ids are relative paths under `/opt/hobwork/docs` without `.md`; `README.md` is `index` and `SKILL.md` is this skill, not a guide.

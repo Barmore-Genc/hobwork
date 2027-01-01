@@ -32,6 +32,7 @@ import { registerBrowserTools } from './browser.ts'
 import { registerBranchHaTools } from './branch-ha.ts'
 import { registerDeliveryTools } from './delivery.ts'
 import { registerDeviceTools } from './devices.ts'
+import { registerDocsTools } from './docs.ts'
 import { registerHobViewTools } from './hob-view.ts'
 import { registerHomeAssistantTools } from './homeassistant.ts'
 import { MAX_OUTPUT_CHARS, truncateMiddle } from './output.ts'
@@ -68,8 +69,8 @@ Before changing a hob, read its AGENTS.md (in the repository, or read_file on ma
 
 Work in a local checkout when you can. It is the fastest way to change a hob, and it is the expected way whenever you can run git yourself:
 - Clone the hob: git clone <gitUrl> <dir>, where <gitUrl> is get_hob's gitUrl (<Hobwork host>/git/<hob>.git). The git password is an agent token (it starts with hw_): use your own if you have one, otherwise ask the user to create a key for you in Hobwork (Agent access) and give it to you.
-- Create a branch from main, make the change and run the checks in your checkout: pnpm install, pnpm typecheck, pnpm lint, pnpm test. For container and Wasm hobs the canonical builder is hobwork build and hobwork test (see the host docs).
-- Commit and push the branch: git push origin <branch>. Pushing a new branch creates it. main only changes by merging, so a push to main is refused; a push cannot delete a branch (use delete_branch) and only branches are stored. Then merge the branch with the merge tool.
+- Start every branch from the latest main: git fetch origin && git switch -c <branch> origin/main. Make the change and run the checks in your checkout: pnpm install, pnpm typecheck, pnpm lint, pnpm test. For container and Wasm hobs the canonical builder is hobwork build and hobwork test (see the host docs).
+- Commit and push the branch: git push origin <branch>. Pushing a new branch creates it. main only changes by merging, so a push to main is refused; a push cannot delete a branch (use delete_branch) and only branches are stored. Then merge the branch with the merge tool. Merge squashes the branch and moves it to the new main, so for further work start a new branch from origin/main (git fetch origin && git switch -c <next> origin/main).
 
 Remote tools are a last resort, for when you cannot check out the repository and run git (for example a chat client with no shell). They work on a workspace VM that holds a checkout of the branch, and every call is much slower than working locally:
 - create_branch creates a branch on the host; a new branch pushed from a clone is the same thing.
@@ -78,7 +79,7 @@ Remote tools are a last resort, for when you cannot check out the repository and
 - read_file, write_file, edit_file, delete_file, list_files and search act on the same workspace files, including uncommitted changes.
 - The workspace has no .git directory: commit it with the commit tool or hobwork commit. Inside the workspace, hobwork status, diff, commit, merge, build, test, logs, invocations, sql, ha and docs work over both bash and SSH.
 
-Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, with the agent skill at /opt/hobwork/docs/SKILL.md, and work offline through the hobwork CLI: hobwork docs list [category], categories, search "<query>", retrieve <id[,id]>, skill and version. Read them (from the workspace over bash or SSH) before choosing or switching runtime (vm, container, wasm), app/handler mode, entrypoint/port/health/scripts, language manifests, builds, rootless Podman/Containerfile, Wasm components, secrets/egress, DB/files/migrations/app data, UI/CSP/native features, or when Hobwork's rules or errors seem unclear. They supersede stale platform docs copied into an old repo.
+Current host docs are mounted read-only at /opt/hobwork/docs in every workspace, with the agent skill at /opt/hobwork/docs/SKILL.md, and work offline through the hobwork CLI: hobwork docs list [category], categories, search "<query>", retrieve <id[,id]>, skill and version. The same guides are available here without a VM: the hobwork_docs tool (actions list, categories, search, retrieve, skill, version) and MCP resources at hobwork://docs/<id>. Read them before choosing or switching runtime (vm, container, wasm), app/handler mode, entrypoint/port/health/scripts, language manifests, builds, rootless Podman/Containerfile, Wasm components, secrets/egress, DB/files/migrations/app data, UI/CSP/native features, or when Hobwork's rules or errors seem unclear. They supersede stale platform docs copied into an old repo.
 
 Workflow: create a branch, make the change, run the checks, commit and push it, then merge the branch with a summary: this runs the pipeline and deploys the change as a new version, or returns the failing step's output. File changes in a remote workspace stay there until you commit.
 
@@ -591,6 +592,7 @@ export function createMcpServer({
   )
 
   registerDeliveryTools(server, { host, delivery, agent })
+  registerDocsTools(server)
   if (homeAssistant) {
     registerHomeAssistantTools(server, homeAssistant)
     registerBranchHaTools(server, { host, agent })

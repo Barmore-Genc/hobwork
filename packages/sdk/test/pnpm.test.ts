@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { afterEach, expect, test } from 'vitest'
@@ -8,6 +8,8 @@ import {
   compareExtras,
   extrasOf,
   findRealPnpm,
+  HOST_PLATFORM_PACKAGES,
+
   isMutatingCommand,
   parseLockfileImporter,
   platformOverrides,
@@ -423,4 +425,32 @@ fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ ar
   })
   expect(blocked.status).toBe(1)
   expect(blocked.stderr).toContain('react is a platform package provided by Hobwork')
+})
+
+test('installs when the image lacks a platform package and has one whose bin cannot be made executable', () => {
+  const platformDir = tempDir('hobwork-platform-')
+  const project = tempDir('hobwork-project-')
+  const tool = join(platformDir, '@bytecodealliance/componentize-js')
+  mkdirSync(tool, { recursive: true })
+  writeFileSync(join(tool, 'package.json'), JSON.stringify({ name: '@bytecodealliance/componentize-js', version: '0.25.1', bin: { tool: 'cli.js' } }))
+  writeFileSync(join(tool, 'cli.js'), '#!/usr/bin/env node\n', { mode: 0o644 })
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({ name: 'hob', dependencies: { '@bytecodealliance/componentize-js': '0.25.1', zundo: '2.3.0' } }),
+  )
+  const script = resolve(import.meta.dirname, '../src/cli/pnpm.ts')
+  const result = spawnSync(process.execPath, [script, 'install', '--frozen-lockfile'], {
+    cwd: project,
+    env: { PATH: process.env.PATH ?? '/usr/bin:/bin', HOME: tempDir('hobwork-home-'), HOBWORK_PNPM_REAL: spawnSync('which', ['pnpm'], { encoding: 'utf8' }).stdout.trim(), HOBWORK_PLATFORM_DIR: platformDir },
+    encoding: 'utf8',
+  })
+  expect(result.stderr + result.stdout).not.toContain('ERR_')
+  expect(result.status).toBe(0)
+  // Left alone, since the image resolves it from the platform directory.
+  expect(statSync(join(tool, 'cli.js')).mode & 0o777).toBe(0o644)
+})
+
+test('the shipped platform list matches the image', () => {
+  const image = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../images/platform/package.json'), 'utf8'))
+  expect(HOST_PLATFORM_PACKAGES).toEqual(Object.keys(image.dependencies).sort())
 })

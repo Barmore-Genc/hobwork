@@ -15,6 +15,7 @@ import {
   platformOverrides,
   platformPackagesIn,
   prepareInstall,
+  unlinkedPlatformPackages,
 } from '../src/cli/pnpm.ts'
 
 const dirs: string[] = []
@@ -352,9 +353,12 @@ test('runs add in a staged project and copies the manifest and cleaned lockfile 
   mkdirSync(project, { recursive: true })
   mkdirSync(join(platformDir, 'react'), { recursive: true })
   mkdirSync(join(platformDir, '@hobwork/sdk'), { recursive: true })
+  mkdirSync(join(platformDir, 'typescript/bin'), { recursive: true })
+  writeFileSync(join(platformDir, 'typescript', 'package.json'), JSON.stringify({ name: 'typescript', version: '6.0.3', bin: { tsc: 'bin/tsc' } }))
+  writeFileSync(join(platformDir, 'typescript/bin/tsc'), '#!/usr/bin/env node\n', { mode: 0o755 })
   writeFileSync(
     join(project, 'package.json'),
-    JSON.stringify({ name: 'hob', dependencies: { react: '19.3.0' } }, null, 2) + '\n',
+    JSON.stringify({ name: 'hob', dependencies: { react: '19.3.0', typescript: '6.0.3' } }, null, 2) + '\n',
   )
   const real = join(root, 'fake-pnpm')
   writeFileSync(
@@ -362,6 +366,7 @@ test('runs add in a staged project and copies the manifest and cleaned lockfile 
     `#!/usr/bin/env node
 const fs = require('node:fs')
 const manifest = JSON.parse(fs.readFileSync('package.json', 'utf8'))
+const staged = { ...manifest.dependencies }
 manifest.dependencies['left-pad'] = '1.3.0'
 fs.writeFileSync('package.json', JSON.stringify(manifest, null, 2) + '\\n')
 fs.writeFileSync('pnpm-lock.yaml', \`lockfileVersion: '9.0'
@@ -384,7 +389,7 @@ packages:
 
   left-pad@1.3.0: {}
 \`)
-fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ args: process.argv.slice(2), overrides: process.env.pnpm_config_overrides, modulesDir: process.env.pnpm_config_modules_dir, virtualStore: process.env.pnpm_config_virtual_store_dir }))
+fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ args: process.argv.slice(2), overrides: process.env.pnpm_config_overrides, modulesDir: process.env.pnpm_config_modules_dir, virtualStore: process.env.pnpm_config_virtual_store_dir, staged }))
 `,
   )
   chmodSync(real, 0o755)
@@ -396,7 +401,7 @@ fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ ar
   })
   expect(result.status, result.stderr).toBe(0)
   expect(JSON.parse(readFileSync(join(project, 'package.json'), 'utf8'))).toMatchObject({
-    dependencies: { 'left-pad': '1.3.0', react: '19.3.0' },
+    dependencies: { 'left-pad': '1.3.0', react: '19.3.0', typescript: '6.0.3' },
   })
   const lockfile = readFileSync(join(project, 'pnpm-lock.yaml'), 'utf8')
   expect(lockfile).not.toContain('overrides:')
@@ -407,12 +412,14 @@ fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ ar
     overrides: string
     modulesDir: string
     virtualStore: string
+    staged: Record<string, string>
   }
   expect(call.args).toEqual(['add', 'left-pad@1.3.0'])
   expect(JSON.parse(call.overrides)).toEqual({
     '@hobwork/sdk': `link:${join(platformDir, '@hobwork/sdk')}`,
     react: `link:${join(platformDir, 'react')}`,
   })
+  expect(call.staged).toEqual({ react: '19.3.0' })
   expect(call.modulesDir).toBe(join(realpathSync(project), 'node_modules'))
   expect(call.virtualStore).toBe(join(realpathSync(project), 'node_modules', '.pnpm'))
   expect(isMutatingCommand(['add', 'x'])).toBe(true)
@@ -425,6 +432,29 @@ fs.writeFileSync(${JSON.stringify(join(root, 'call.json'))}, JSON.stringify({ ar
   })
   expect(blocked.status).toBe(1)
   expect(blocked.stderr).toContain('react is a platform package provided by Hobwork')
+})
+
+test('does not link platform packages with bins, even executable ones', () => {
+  const platformDir = tempDir('hobwork-platform-')
+  const project = tempDir('hobwork-project-')
+  mkdirSync(join(platformDir, 'react'), { recursive: true })
+  writeFileSync(join(platformDir, 'react', 'package.json'), JSON.stringify({ name: 'react', version: '19.3.0' }))
+  mkdirSync(join(platformDir, 'typescript/bin'), { recursive: true })
+  writeFileSync(join(platformDir, 'typescript', 'package.json'), JSON.stringify({ name: 'typescript', version: '6.0.3', bin: { tsc: 'bin/tsc' } }))
+  writeFileSync(join(platformDir, 'typescript/bin/tsc'), '#!/usr/bin/env node\n', { mode: 0o755 })
+  const unlinked = unlinkedPlatformPackages(platformDir, platformPackagesIn(platformDir))
+  expect(unlinked.has('typescript')).toBe(true)
+  expect(unlinked.has('zundo')).toBe(true)
+  expect(unlinked.has('react')).toBe(false)
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({ name: 'hob', dependencies: { react: '19.3.0', typescript: '6.0.3', zundo: '2.3.0' } }),
+  )
+  const prepared = prepareInstall(['install', '--frozen-lockfile'], project, { CI: 'true' }, platformDir)
+  expect(prepared.kind).toBe('run')
+  if (prepared.kind !== 'run') return
+  expect(prepared.overrides).toEqual({ react: `link:${join(platformDir, 'react')}` })
+  expect(prepared.omit.sort()).toEqual(['typescript', ...HOST_PLATFORM_PACKAGES.filter((name) => name !== 'react' && name !== 'typescript')].sort())
 })
 
 test('installs when the image lacks a platform package and has one whose bin cannot be made executable', () => {

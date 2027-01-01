@@ -454,3 +454,26 @@ test('the shipped platform list matches the image', () => {
   const image = JSON.parse(readFileSync(resolve(import.meta.dirname, '../../../images/platform/package.json'), 'utf8'))
   expect(HOST_PLATFORM_PACKAGES).toEqual(Object.keys(image.dependencies).sort())
 })
+
+test('a script runs without pnpm reinstalling the platform packages first', () => {
+  const platformDir = tempDir('hobwork-platform-')
+  const project = tempDir('hobwork-project-')
+  writeFileSync(
+    join(project, 'package.json'),
+    JSON.stringify({ name: 'hob', dependencies: { zundo: '2.3.0' }, scripts: { typecheck: 'echo ran' } }),
+  )
+  const script = resolve(import.meta.dirname, '../src/cli/pnpm.ts')
+  const result = spawnSync(process.execPath, [script, 'run', 'typecheck'], {
+    cwd: project,
+    env: {
+      PATH: process.env.PATH ?? '/usr/bin:/bin',
+      HOME: tempDir('hobwork-home-'),
+      HOBWORK_PNPM_REAL: spawnSync('which', ['pnpm'], { encoding: 'utf8' }).stdout.trim(),
+      HOBWORK_PLATFORM_DIR: platformDir,
+      pnpm_config_verify_deps_before_run: 'error',
+    },
+    encoding: 'utf8',
+  })
+  expect(result.stderr + result.stdout).not.toContain('ERR_')
+  expect(result.status).toBe(0)
+})

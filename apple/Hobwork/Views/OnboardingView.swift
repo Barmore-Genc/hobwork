@@ -121,6 +121,8 @@ struct OnboardingView: View {
                     if addingHost {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel") { dismiss() }
+                                // The bar's tap area is 44 points tall; VoiceOver was told only 36.
+                                .contentShape(.accessibility, Rectangle().inset(by: -4))
                         }
                     }
                 }

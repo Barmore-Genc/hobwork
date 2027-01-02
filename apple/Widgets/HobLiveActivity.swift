@@ -41,7 +41,7 @@ struct HobLiveActivity: Widget {
                         Text(state.title)
                             .font(.headline)
                             .lineLimit(2)
-                            .minimumScaleFactor(0.7)
+                            .minimumScaleFactor(0.8)
                             .frame(maxWidth: .infinity, alignment: .leading)
                         HobActivityProgress(state: state, tint: tint)
                         HobActivityButton(attributes: context.attributes, state: state, tint: tint)

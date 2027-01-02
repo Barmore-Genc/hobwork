@@ -215,8 +215,14 @@ struct AlarmEventReporterTests {
         var reports: [AlarmEventReporter.Report] = []
     }
 
+    final class Clock {
+        var now = Date(timeIntervalSince1970: 1_800_000_000)
+    }
+
+    let clock = Clock()
+
     func reporter(_ sink: Sink) -> AlarmEventReporter {
-        AlarmEventReporter(records: records, states: states) { report in
+        AlarmEventReporter(records: records, states: states, now: { [clock] in clock.now }) { report in
             sink.kinds.append(report.kind)
             sink.reports.append(report)
         }
@@ -277,6 +283,37 @@ struct AlarmEventReporterTests {
         await reporter.observe([])
         await reporter.observe([ScheduledAlarm(id: id, state: .alerting)])
         #expect(sink.kinds == [.fired, .fired])
+    }
+
+    @Test(arguments: [AlarmEventKind.stopped, .repeated])
+    func aLaterRingThatTheAppMissedIsStillAnswered(second: AlarmEventKind) async {
+        let sink = Sink()
+        await reporter(sink).answered(.repeated, id: id)
+        clock.now += 60
+        let relaunched = reporter(sink)
+        await relaunched.observe([])
+        await relaunched.answered(second, id: id)
+        #expect(sink.kinds == [.fired, .repeated, .fired, second])
+    }
+
+    @Test func aStopLongAfterAnUnansweredRingIsANewRing() async {
+        let sink = Sink()
+        let reporter = reporter(sink)
+        await reporter.observe([ScheduledAlarm(id: id, state: .alerting)])
+        await reporter.observe([])
+        clock.now += 60
+        await reporter.answered(.stopped, id: id)
+        #expect(sink.kinds == [.fired, .fired, .stopped])
+    }
+
+    @Test func settingTheAlarmAgainForgetsTheLastRing() async throws {
+        let sink = Sink()
+        let reporter = reporter(sink)
+        await reporter.answered(.stopped, id: id)
+        let capability = AlarmsCapability(scheduler: FakeAlarmScheduler(), records: records, others: { _ in [] }, states: states)
+        _ = try await capability.handle(method: "timer", args: json(#"{"id":"\#(id.uuidString)","title":"Dehydrator","seconds":1,"hob":"filament"}"#))
+        await reporter.answered(.stopped, id: id)
+        #expect(sink.kinds == [.fired, .stopped, .fired, .stopped])
     }
 
     @Test func ignoresAlarmsWithoutAHob() async {

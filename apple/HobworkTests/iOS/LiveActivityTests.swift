@@ -104,6 +104,21 @@ struct LiveLiveStateTests {
         #expect(sent.map { $0.data["which"]?.stringValue } == [nil, "second"])
     }
 
+    @MainActor @Test func aPressSaysWhichPressWhenAndWhichButton() async throws {
+        var sent: [DeviceEvent] = []
+        LiveActivityEvents.send = { sent.append($0) }
+        defer { LiveActivityEvents.send = nil }
+        _ = try await LiveActivityButtonIntent(id: "A", button: "abc").perform()
+        _ = try await LiveActivityButtonIntent(id: "A", button: "abc").perform()
+        #expect(sent.map { $0.data["button"]?.stringValue } == ["abc", "abc"])
+        let presses = sent.compactMap { $0.data["press"]?.stringValue }
+        #expect(Set(presses).count == 2)
+        let at = try #require(sent.first?.data["at"]?.numberValue)
+        #expect(abs(at - Date().timeIntervalSince1970) < 5)
+        let state = try JSONDecoder().decode(LiveState.self, from: Data(#"{"title":"Oven","button":{"title":"Stop","id":"abc"}}"#.utf8))
+        #expect(state.button?.id == "abc")
+    }
+
     @Test func decodesAndEncodesPlainState() throws {
         let text = ##"{"title":"Oven","subtitle":"Bread","swatches":["#AA0000"],"icon":"oven","image":"/9j/4AAQ","tint":"#FF8800","endsAt":1790841900,"startedAt":1790841600,"progress":0.5,"value":"220°","valueLabel":"heating","button":{"title":"Stop","opensApp":true},"open":"/oven","stillRunning":false}"##
         let state = try JSONDecoder().decode(LiveState.self, from: Data(text.utf8))

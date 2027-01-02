@@ -17,6 +17,8 @@ enum AlarmEventKind: String, Sendable {
 /// Lets the alarm intents, which the widget extension also builds, report to the app.
 @MainActor
 enum AlarmEventHook {
+    /// A timer or alarm canceled on its card, set by the app like `report`.
+    static var canceled: ((UUID) -> Void)?
     static var report: ((AlarmEventKind, UUID) async -> Void)?
 }
 

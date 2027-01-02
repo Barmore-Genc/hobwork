@@ -1,4 +1,4 @@
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import type { DatabaseSync } from 'node:sqlite'
 import type { LiveActivityDelivery } from '../../../packages/sdk/src/live-activities.ts'
 import type { Caller } from '../../../packages/sdk/src/people.ts'
@@ -23,6 +23,8 @@ export const PROGRESS_STEP = 0.02
 // would otherwise use up the budget, and iOS then holds everything back.
 export const URGENT_INTERVAL_MS = 60 * 1000
 export const SOCKET_WAIT_MS = 10_000
+// A press older than this is not run: what it was meant for is over.
+const PRESS_KEPT_MS = 12 * 60 * 60 * 1000
 // An app coming to the front asks for its cards' content again, at most this often.
 export const REFRESH_INTERVAL_MS = 10_000
 const ENDED_RETENTION_MS = 24 * 60 * 60 * 1000
@@ -105,8 +107,8 @@ export type DeviceState = {
   progress?: number
   value?: string
   valueLabel?: string
-  button?: { title: string; opensApp?: true }
-  secondButton?: { title: string; opensApp?: true }
+  button?: { title: string; opensApp?: true; id: string }
+  secondButton?: { title: string; opensApp?: true; id: string }
   countsUp?: true
   open?: string
   stillRunning?: true
@@ -257,6 +259,20 @@ export function applyChanges(content: Content, changes: unknown): Content {
 
 const seconds = (iso: string) => Math.floor(Date.parse(iso) / 1000)
 
+// What a press of the button would do. A device sends this back with a press,
+// so one made offline does not run what the button has become since.
+function buttonId(button: Button, content: Content): string {
+  const sent = button.method === 'GET' ? undefined : (button.body ?? content.data)
+  return createHash('sha256')
+    .update(JSON.stringify([button.title, button.method ?? 'POST', button.route, sent ?? null]))
+    .digest('base64url')
+    .slice(0, 12)
+}
+
+function shownButton(button: Button, content: Content) {
+  return { title: button.title, ...(button.opensApp ? { opensApp: true as const } : {}), id: buttonId(button, content) }
+}
+
 export function deviceState(content: Content, stillRunning: boolean): DeviceState {
   const { title, subtitle, swatches, icon, image, tint, endsAt, startedAt, progress, value, valueLabel, button, secondButton, countsUp, open } = content
   return {
@@ -271,8 +287,8 @@ export function deviceState(content: Content, stillRunning: boolean): DeviceStat
     ...(progress !== undefined ? { progress } : {}),
     ...(value !== undefined ? { value } : {}),
     ...(valueLabel !== undefined ? { valueLabel } : {}),
-    ...(button ? { button: { title: button.title, ...(button.opensApp ? { opensApp: true as const } : {}) } } : {}),
-    ...(secondButton ? { secondButton: { title: secondButton.title, ...(secondButton.opensApp ? { opensApp: true as const } : {}) } } : {}),
+    ...(button ? { button: shownButton(button, content) } : {}),
+    ...(secondButton ? { secondButton: shownButton(secondButton, content) } : {}),
     ...(countsUp ? { countsUp: true as const } : {}),
     ...(open !== undefined ? { open } : {}),
     ...(stillRunning ? { stillRunning: true as const } : {}),
@@ -966,6 +982,12 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     else setAppStartToken(db, device.id, from, token)
   }
 
+  // False for a press this device already sent.
+  function takePress(deviceId: number, press: string): boolean {
+    db.prepare('DELETE FROM live_activity_presses WHERE seen_at < ?').run(now() - 2 * PRESS_KEPT_MS)
+    return db.prepare('INSERT OR IGNORE INTO live_activity_presses (device_id, press, seen_at) VALUES (?, ?, ?)').run(deviceId, press, now()).changes > 0
+  }
+
   // The button: runs its route like a notification action. Resolves once the
   // route started, since iOS gives the intent a few seconds.
   function actionEvent(device: Device, data: Record<string, unknown>) {
@@ -976,6 +998,14 @@ export function createLiveActivities(deps: LiveActivitiesDeps) {
     const second = which === 'second'
     const button = second ? row?.content.secondButton : row?.content.button
     if (!current || !row || !button) return
+    // A press waits on a device that is offline and can arrive more than once.
+    const { press, at, button: pressed } = data
+    if (typeof pressed === 'string' && pressed !== buttonId(button, row.content)) {
+      deps.projectLog(row.project, 'info', `${device.name}: a press on Live Activity ${JSON.stringify(row.key)} was dropped, since the button has changed`)
+      return
+    }
+    if (typeof at === 'number' && now() - at * 1000 > PRESS_KEPT_MS) return
+    if (typeof press === 'string' && UUID.test(press) && !takePress(device.id, press)) return
     const request = {
       method: button.method ?? 'POST',
       path: button.route,

@@ -11,6 +11,8 @@ struct HobworkActivityAttributes: ActivityAttributes {
         struct Action: Codable, Hashable, Sendable {
             var title: String
             var opensApp: Bool?
+            /// Names what the button does, sent back with a press.
+            var id: String?
         }
 
         var title: String

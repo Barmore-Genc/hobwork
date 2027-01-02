@@ -159,6 +159,24 @@ struct BlankPageTests {
         try await Task.sleep(for: Self.delay * 4)
     }
 
+    /// The link that signs the web view in works once, so Try Again needs a new one.
+    @Test mutating func tryingAgainAfterAFailedSignInAsksForANewLink() async throws {
+        // Nothing listens on port 1.
+        let host = URL(string: "http://localhost:1")!
+        web.configure(
+            host: host,
+            requestWebSession: { [sessions] path in
+                sessions.paths.append(path)
+                return host.appending(path: "auth/device")
+            },
+            onUnauthorized: {}
+        )
+        try #require(try await eventually { web.loadError != nil })
+        web.refresh()
+        #expect(try await eventually { sessions.paths.count == 2 })
+        #expect(sessions.paths == ["/", "/"])
+    }
+
     @Test mutating func aPageWithoutItsScriptAndStyleSheetIsBlank() async throws {
         _ = try await open(Self.broken)
         #expect(try await eventually { web.isBlank })

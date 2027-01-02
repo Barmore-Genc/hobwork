@@ -383,7 +383,7 @@ final class WebController: NSObject {
     func loadAgain() {
         signInAttempts = 0
         opening?.cancel()
-        if let url = webView.url, url.absoluteString != "about:blank" {
+        if let url = webView.url, url.absoluteString != "about:blank", !isSignInStep(url) {
             webView.stopLoading()
             webView.load(URLRequest(url: url))
         } else {
@@ -552,8 +552,14 @@ final class WebController: NSObject {
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }
 
+    /// A one-time sign-in link or the sign-in page. Asking for one again only goes round:
+    /// what to retry is the page that was wanted, with a new link.
+    private func isSignInStep(_ url: URL) -> Bool {
+        policy?.isSignInStep(url) ?? false
+    }
+
     private var currentPath: String? {
-        guard let url = webView.url, let policy, url.host == policy.host.host else { return nil }
+        guard let url = webView.url, let policy, url.host == policy.host.host, !isSignInStep(url) else { return nil }
         return pathAndQuery(of: url)
     }
 
@@ -684,7 +690,7 @@ final class WebController: NSObject {
         // Cancelled loads, and loads the navigation policy handed elsewhere
         // (WebKitErrorFrameLoadInterruptedByPolicyChange), are not failures.
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
-        if let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL { requested = url }
+        if let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL, !isSignInStep(url) { requested = url }
         couldNotOpen(PlainError.text(error))
     }
 

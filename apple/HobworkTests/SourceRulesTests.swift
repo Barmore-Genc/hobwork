@@ -194,4 +194,13 @@ struct HobAppWiringTests {
         #expect(try source("HobApp/HobShortcuts+Intents.swift").contains("HobPageOpener.open(link)"))
         #expect(try source("HobApp/HobApp.swift").contains("linkErrorAlert"))
     }
+
+    /// The app folders are not all in the tests, so their wiring is read from the source.
+    @Test(arguments: ["HobApp/HobAppModel.swift", "Hobwork/App/AppModel.swift"])
+    func alarmsAreTidiedWhenTheAppComesToTheFront(file: String) throws {
+        let text = try source(file)
+        let front = try #require(text.range(of: "func sceneBecameActive() {"))
+        #expect(text[front.upperBound...].prefix(600).contains("AlarmsCapability(scheduler: alarms).prune()"))
+        #expect(text.contains("AlarmEventHook.canceled = { AlarmsCapability.forget($0) }"))
+    }
 }

@@ -15,15 +15,19 @@ struct LiveActivityButtonIntent: LiveActivityIntent {
     @Parameter(title: "Second button", default: false)
     var second: Bool
 
+    @Parameter(title: "Button")
+    var button: String?
+
     init() {}
 
-    init(id: String, second: Bool = false) {
+    init(id: String, second: Bool = false, button: String? = nil) {
         self.id = id
         self.second = second
+        self.button = button
     }
 
     func perform() async throws -> some IntentResult {
-        await LiveActivityEvents.action(id: id, second: second)
+        await LiveActivityEvents.action(id: id, second: second, button: button)
         return .result()
     }
 }
@@ -47,9 +51,13 @@ struct LiveActivityOpenButtonIntent: LiveActivityIntent {
     @Parameter(title: "Second button", default: false)
     var second: Bool
 
+    @Parameter(title: "Button")
+    var button: String?
+
     init() {}
 
-    init(id: String, hob: String, path: String?, second: Bool = false) {
+    init(id: String, hob: String, path: String?, second: Bool = false, button: String? = nil) {
+        self.button = button
         self.id = id
         self.hob = hob
         self.path = path
@@ -59,7 +67,7 @@ struct LiveActivityOpenButtonIntent: LiveActivityIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         if let link = HobLink(hob: hob, path: path) { HobPageOpener.open(link) }
-        await LiveActivityEvents.action(id: id, second: second)
+        await LiveActivityEvents.action(id: id, second: second, button: button)
         return .result()
     }
 }
@@ -72,9 +80,16 @@ enum LiveActivityEvents {
     /// builds the intents too, and posts to the host directly.
     static var send: ((DeviceEvent) async -> Void)?
 
-    static func action(id: String, second: Bool = false) async {
-        var data: [String: JSONValue] = ["id": .string(id)]
+    /// The press carries its own ID and time: it can wait offline and be sent more than
+    /// once, and the host runs it once and only while the button still does the same.
+    static func action(id: String, second: Bool = false, button: String? = nil) async {
+        var data: [String: JSONValue] = [
+            "id": .string(id),
+            "press": .string(UUID().uuidString.lowercased()),
+            "at": .number(Date().timeIntervalSince1970.rounded()),
+        ]
         if second { data["which"] = .string("second") }
+        if let button { data["button"] = .string(button) }
         let event = DeviceEvent(capability: capability, name: "action", data: .object(data))
         if let send {
             await send(event)

@@ -301,6 +301,11 @@ struct HuntFixTests {
         #expect(ShareMatch.leftOut(for: target, items: SharedItems(files: [file("a.3mf", "model/3mf")])).isEmpty)
     }
 
+    @Test func theLastMessageCountsWhatWentAndNamesWhatDidNot() {
+        #expect(ShareMatch.sentMessage(say: nil, title: "Queue", files: 1, leftOut: ["b.png"]) == "Sent to Queue.\n1 file sent.\nNot sent: b.png.")
+        #expect(ShareMatch.sentMessage(say: "Queued.", title: "Queue", files: 0, leftOut: []) == "Queued.")
+    }
+
     @MainActor
     @Test func theHobAppShowsTheTimerCard() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()

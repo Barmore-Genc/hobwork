@@ -47,6 +47,29 @@ enum HobGrid {
             .joined(separator: " ")
     }
 
+    /// One plain line about a hob for search results, so a search for what it does finds it.
+    static func summary(_ hob: String) -> String? {
+        [
+            "burner": "Your candles and wax melts",
+            "frame-shift": "Turn discs into video files",
+            "home-assistant": "Lights and other things at home",
+            "home-automation-health": "Smart home problems that need attention",
+            "labels": "Design and print labels",
+            "lawn": "When to mow the lawn",
+            "mam": "Books to download, wishlist and points",
+            "notify": "Alerts from your hobs",
+            "print-center": "Print pages and envelopes",
+            "rhizome": "All your file apps in one place",
+            "seedlink": "Copy finished downloads to Plex so you can watch them",
+            "shelver": "Put audiobooks, ebooks and comics into your library",
+            "sower": "Movies and TV shows: find one and download it",
+            "spools": "3D printer filament",
+            "taproot": "Seedbox health and space used",
+            "unclesamurott": "Get a file ready to upload",
+            "wickula": "Your candles and wax melts",
+        ][hob]
+    }
+
     /// The Spotlight identifier of a hob, and the hob an identifier names.
     static func spotlightIdentifier(_ hob: String) -> String { "hob:\(hob)" }
 

@@ -63,6 +63,8 @@ final class NotificationService: UNNotificationServiceExtension {
             deliver(content)
             return
         }
+        AlertRefresh.afterPush(content.userInfo)
+        content.badge = NSNumber(value: UnreadAlerts().arrived(payload.id))
         let hob = HobSender.hob(icon: payload.icon, project: payload.project)
         Task {
             let (service, content) = pending.value

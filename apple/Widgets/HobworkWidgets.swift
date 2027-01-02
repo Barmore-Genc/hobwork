@@ -13,6 +13,7 @@ struct HobworkWidgets: WidgetBundle {
         FavoriteHobsWidget()
         HobActionControl()
         HobPageControl()
+        HobStatusControl()
     }
 }
 

@@ -3,7 +3,11 @@ import SwiftUI
 
 struct OnboardingView: View {
     let model: AppModel
+    /// Shown as a sheet over Settings, to sign in to one more host.
+    var addingHost = false
 
+    @Environment(\.dismiss) private var dismiss
+    @State private var newHostInput = ""
     @Environment(\.webAuthenticationSession) private var webAuthenticationSession
     @AppStorage("lastHostInput") private var hostInput = ""
     @State private var deviceName = Self.defaultDeviceName
@@ -17,7 +21,10 @@ struct OnboardingView: View {
         !pairing && !host.trimmingCharacters(in: .whitespaces).isEmpty && !name.trimmingCharacters(in: .whitespaces).isEmpty
     }
 
-    private var canConnect: Bool { Self.canConnect(host: hostInput, name: deviceName, pairing: pairing) }
+    private var canConnect: Bool { Self.canConnect(host: address.wrappedValue, name: deviceName, pairing: pairing) }
+
+    /// Adding a host starts empty, and the first screen keeps what was last typed.
+    private var address: Binding<String> { addingHost ? $newHostInput : $hostInput }
 
     var body: some View {
         #if os(iOS)
@@ -60,22 +67,22 @@ struct OnboardingView: View {
             NavigationStack {
                 Form {
                     // At the largest text sizes the fields come first, so the address is on the first screen.
-                    if !typeSize.isAccessibilitySize { introSection }
+                    if !typeSize.isAccessibilitySize, !addingHost { introSection }
 
-                    if let notice = model.notice {
+                    if let notice = model.notice, !addingHost {
                         Section {
                             Label(notice, systemImage: "exclamationmark.triangle")
                         }
                     }
 
                     Section {
-                        TextField("hobwork.example.com", text: $hostInput, prompt: Text("hobwork.example.com"))
+                        TextField("hobwork.example.com", text: address, prompt: Text("hobwork.example.com"))
                             .addressInput()
                             .focused($focused)
                             .submitLabel(.go)
                             .onSubmit(pair)
                         PasteControl { text in
-                            hostInput = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            address.wrappedValue = text.trimmingCharacters(in: .whitespacesAndNewlines)
                         }
                         .frame(minHeight: 44)
                     } header: {
@@ -97,15 +104,26 @@ struct OnboardingView: View {
                         Text("Hobs reach this device by this name.")
                     }
 
-                    Section {
-                        Button("Try the Demo") { model.enterDemo() }
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                    } footer: {
-                        Text("Made-up hobs, no host needed.")
+                    if !addingHost {
+                        Section {
+                            Button("Try the Demo") { model.enterDemo() }
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                        } footer: {
+                            Text("Made-up hobs, no host needed.")
+                        }
                     }
                 }
                 .formStyle(.grouped)
-                .onChange(of: hostInput) { error = nil }
+                .onChange(of: address.wrappedValue) { error = nil }
+                .navigationTitle(addingHost ? "Add Host" : "")
+                .navigationBarTitleDisplayMode(.inline)
+                .toolbar {
+                    if addingHost {
+                        ToolbarItem(placement: .cancellationAction) {
+                            Button("Cancel") { dismiss() }
+                        }
+                    }
+                }
                 .safeAreaInset(edge: .bottom) {
                     Button(action: pair) {
                         HStack(spacing: 8) {
@@ -126,25 +144,27 @@ struct OnboardingView: View {
     private var macBody: some View {
         NavigationStack {
             Form {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Image(systemName: "house.fill")
-                            .font(.largeTitle)
-                            .foregroundStyle(.tint)
-                        Text("Connect to your Hobwork host to see your hobs and get their notifications on this device.")
-                            .foregroundStyle(.secondary)
+                if !addingHost {
+                    Section {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Image(systemName: "house.fill")
+                                .font(.largeTitle)
+                                .foregroundStyle(.tint)
+                            Text("Connect to your Hobwork host to see your hobs and get their notifications on this device.")
+                                .foregroundStyle(.secondary)
+                        }
+                        .padding(.vertical, 4)
                     }
-                    .padding(.vertical, 4)
                 }
 
-                if let notice = model.notice {
+                if let notice = model.notice, !addingHost {
                     Section {
                         Label(notice, systemImage: "exclamationmark.triangle")
                     }
                 }
 
                 Section {
-                    TextField("hobwork.example.com", text: $hostInput, prompt: Text("hobwork.example.com"))
+                    TextField("hobwork.example.com", text: address, prompt: Text("hobwork.example.com"))
                         .addressInput()
                         .focused($focused)
                         .submitLabel(.go)
@@ -182,7 +202,14 @@ struct OnboardingView: View {
                 }
             }
             .formStyle(.grouped)
-            .navigationTitle("Hobwork")
+            .navigationTitle(addingHost ? "Add Host" : "Hobwork")
+            .toolbar {
+                if addingHost {
+                    ToolbarItem(placement: .cancellationAction) {
+                        Button("Cancel") { dismiss() }
+                    }
+                }
+            }
         }
     }
 
@@ -200,9 +227,17 @@ struct OnboardingView: View {
         error = nil
         let host: URL
         do {
-            host = try HostURL.normalize(hostInput)
+            host = try HostURL.normalize(address.wrappedValue)
         } catch {
             self.error = PlainError.text(error)
+            return
+        }
+        // Already signed in there: a second pairing would list this device twice.
+        if addingHost, model.hosts.contains(host) {
+            Task {
+                dismiss()
+                await model.switchHost(to: host)
+            }
             return
         }
         let name = deviceName.trimmingCharacters(in: .whitespaces)
@@ -220,7 +255,8 @@ struct OnboardingView: View {
                 )
                 let code = try request.code(from: callback)
                 let exchange = try await HostAPI(host: host).exchange(code: code, verifier: request.pkce.verifier)
-                try model.completePairing(host: host, exchange: exchange)
+                if addingHost { dismiss() }
+                try await model.completePairing(host: host, exchange: exchange)
             } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
                 return
             } catch {

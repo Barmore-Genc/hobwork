@@ -14,14 +14,14 @@ struct HostIntegrationTests {
     let cookie = ProcessInfo.processInfo.environment["HOBWORK_TEST_COOKIE"] ?? ""
 
     /// What the web pairing page does when the person taps "Connect device".
-    func approve(_ pairing: Pairing, name: String) async throws -> URL {
+    func approve(_ pairing: Pairing, name: String, cookie session: String? = nil) async throws -> URL {
         let query = Dictionary(uniqueKeysWithValues: (URLComponents(url: pairing.url, resolvingAgainstBaseURL: false)?.queryItems ?? [])
             .map { ($0.name, JSONValue.string($0.value ?? "")) })
-        var request = URLRequest(url: host.appending(path: "api/devices/pairing/approve"))
+        var request = URLRequest(url: pairing.host.appending(path: "api/devices/pairing/approve"))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("1", forHTTPHeaderField: "x-hobwork-csrf")
-        request.setValue(cookie, forHTTPHeaderField: "Cookie")
+        request.setValue(session ?? cookie, forHTTPHeaderField: "Cookie")
         request.httpBody = try JSONEncoder().encode(JSONValue.object(["request": .object(query), "name": .string(name)]))
         let (data, response) = try await URLSession.shared.data(for: request)
         #expect((response as? HTTPURLResponse)?.statusCode == 200, "\(String(decoding: data, as: UTF8.self))")
@@ -81,6 +81,36 @@ struct HostIntegrationTests {
         let api = HostAPI(host: host, token: credentials.token)
         try await api.removeDevice()
         await #expect(throws: HostError.unauthorized) { try await api.removeDevice() }
+    }
+
+    /// Two real hosts: sign in to both, switch there and back. `HOBWORK_TEST_KEEP` leaves the
+    /// device signed in afterwards, to look at the screens.
+    @Test(.enabled(if: ProcessInfo.processInfo.environment["HOBWORK_TEST_HOST2"] != nil))
+    func switchesBetweenTwoHosts() async throws {
+        let environment = ProcessInfo.processInfo.environment
+        let second = try #require(environment["HOBWORK_TEST_HOST2"].flatMap(URL.init(string:)))
+        let model = AppModel()
+        while model.pairing != nil { await model.signOut() }
+
+        for (address, session) in [(host, cookie), (second, environment["HOBWORK_TEST_COOKIE2"] ?? "")] {
+            let pairing = Pairing(host: address, deviceName: "iOS test")
+            let code = try await pairing.code(from: approve(pairing, name: "ios-switch-\(Int.random(in: 1000 ... 9999))", cookie: session))
+            let exchange = try await HostAPI(host: address).exchange(code: code, verifier: pairing.pkce.verifier)
+            try await model.completePairing(host: address, exchange: exchange)
+            try await eventually("connected", timeout: .seconds(10)) { model.connection?.state == .connected }
+        }
+        #expect(model.hosts == [host, second])
+
+        for address in [host, second, host] {
+            await model.switchHost(to: address)
+            try await eventually("connected to \(address)", timeout: .seconds(10)) { model.connection?.state == .connected }
+            #expect(model.pairing?.host == address)
+            _ = try await #require(model.api).describeSelf()
+        }
+
+        if environment["HOBWORK_TEST_KEEP"] == nil {
+            while model.pairing != nil { await model.signOut() }
+        }
     }
 
     @Test func refusesAnUnknownToken() async throws {

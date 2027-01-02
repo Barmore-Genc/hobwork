@@ -68,10 +68,10 @@ struct WebSignOutTests {
 @MainActor
 @Suite(.serialized)
 struct SignOutTests {
-    func pairedModel(removal: @escaping () throws -> Void) throws -> AppModel {
+    func pairedModel(removal: @escaping () throws -> Void) async throws -> AppModel {
         let model = AppModel()
         model.removeFromHost = { _ in try removal() }
-        try model.completePairing(
+        try await model.completePairing(
             host: #require(URL(string: "https://hobwork.invalid")),
             exchange: PairingExchange(credentials: DeviceCredentials(deviceId: 1, name: "test", token: "test-token"), push: nil)
         )
@@ -79,7 +79,7 @@ struct SignOutTests {
     }
 
     @Test func aHostThatCannotBeReachedIsMentioned() async throws {
-        let model = try pairedModel { throw URLError(.notConnectedToInternet) }
+        let model = try await pairedModel { throw URLError(.notConnectedToInternet) }
         await model.signOut()
         #expect(model.pairing == nil)
         #expect(model.notice == "This device is still listed on your host. Remove it there.")
@@ -87,7 +87,7 @@ struct SignOutTests {
 
     @Test func nothingIsSaidWhenTheHostNoLongerHasTheDevice() async throws {
         for removal in [{}, { throw HostError.unauthorized }, { throw HostError.failed(status: 404, message: "") }] as [() throws -> Void] {
-            let model = try pairedModel(removal: removal)
+            let model = try await pairedModel(removal: removal)
             await model.signOut()
             #expect(model.pairing == nil)
             #expect(model.notice == nil)
@@ -96,7 +96,7 @@ struct SignOutTests {
 
     @Test func theWebSignOutAsksFirst() async throws {
         var removed = 0
-        let model = try pairedModel { removed += 1 }
+        let model = try await pairedModel { removed += 1 }
         #expect(model.web.handleWebSignOut(isMainFrame: true, scheme: "https", host: "hobwork.invalid", port: 0))
         #expect(model.confirmingSignOut)
         #expect(model.pairing != nil && removed == 0)

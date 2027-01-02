@@ -143,7 +143,7 @@ struct KeptLinkTests {
         model.open(try #require(HobLink(hob: "spools", path: nil)?.url))
         #expect(model.notice == AppModel.connectToOpenNotice)
         #expect(model.hobPath.isEmpty)
-        try model.completePairing(
+        try await model.completePairing(
             host: #require(URL(string: "https://hobwork.invalid")),
             exchange: PairingExchange(credentials: DeviceCredentials(deviceId: 1, name: "test", token: "test-token"), push: nil)
         )

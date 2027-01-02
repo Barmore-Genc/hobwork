@@ -51,6 +51,19 @@ final class StoredEventQueue: EventQueue {
         save()
     }
 
+    /// Reads the queue again, after `HostStash` put another host's in its place.
+    func reload() {
+        events = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode([DeviceEvent].self, from: $0) } ?? []
+    }
+
+    /// For an event whose host stopped being the selected one while it was being sent.
+    func keep(_ event: DeviceEvent, for host: URL) {
+        let stash = HostStash.name(key, host)
+        var waiting = defaults.data(forKey: stash).flatMap { try? JSONDecoder().decode([DeviceEvent].self, from: $0) } ?? []
+        waiting.append(event)
+        defaults.set(try? JSONEncoder().encode(Array(waiting.suffix(Self.limit))), forKey: stash)
+    }
+
     private func save() {
         defaults.set(try? JSONEncoder().encode(events), forKey: key)
     }

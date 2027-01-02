@@ -20,6 +20,7 @@ struct SettingsView: View {
     @State private var copied = false
     @AppStorage("requireFaceID") private var requireFaceID = false
     @State private var lockProblem: String?
+    @State private var addingHost = false
 
     var body: some View {
         NavigationStack {
@@ -52,7 +53,13 @@ struct SettingsView: View {
             #if os(macOS)
                 .navigationTitle("Settings")
             #endif
-            .task {
+            .sheet(isPresented: $addingHost) {
+                OnboardingView(model: model, addingHost: true)
+                #if os(macOS)
+                    .frame(minWidth: 420, minHeight: 360)
+                #endif
+            }
+            .task(id: model.pairing?.host) {
                 #if os(iOS)
                     await model.keys.load(api: model.api)
                 #endif
@@ -171,8 +178,19 @@ struct SettingsView: View {
             }
         case .connection:
             if let pairing = model.pairing {
+                Section {
+                    ForEach(model.hosts, id: \.self) { host in
+                        hostRow(host, selected: host == pairing.host)
+                    }
+                    Button("Add Host", systemImage: "plus") { addingHost = true }
+                } header: {
+                    Text("Host")
+                } footer: {
+                    if model.hosts.count > 1 {
+                        Text("Notifications, widgets and hob apps use the selected host.")
+                    }
+                }
                 Section("Connection") {
-                    LabeledContent("Address", value: pairing.host.absoluteString)
                     LabeledContent("Device name", value: pairing.credentials.name)
                     LabeledContent("Connection") {
                         HStack(spacing: 6) {
@@ -233,6 +251,25 @@ struct SettingsView: View {
         }
     }
 
+    private func hostRow(_ host: URL, selected: Bool) -> some View {
+        Button {
+            Task { await model.switchHost(to: host) }
+        } label: {
+            HStack {
+                Text(HostURL.name(host))
+                    .foregroundStyle(Color.primary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                Image(systemName: "checkmark")
+                    .fontWeight(.semibold)
+                    .opacity(selected ? 1 : 0)
+                    .accessibilityHidden(true)
+            }
+            .contentShape(Rectangle())
+        }
+        .accessibilityAddTraits(selected ? .isSelected : [])
+        .lightTap(onChangeOf: selected)
+    }
+
     @ViewBuilder private func aboutRow(_ item: SettingsItem) -> some View {
         switch item {
         case .whatsNew:
@@ -271,7 +308,11 @@ struct SettingsView: View {
                     }
                 }
         } footer: {
-            Text(SignOutQuestion.consequence)
+            if let host = model.pairing?.host, model.hosts.count > 1 {
+                Text("Removes this device from \(HostURL.name(host)). Your other hosts stay.")
+            } else {
+                Text(SignOutQuestion.consequence)
+            }
         }
     }
 

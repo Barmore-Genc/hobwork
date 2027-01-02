@@ -52,6 +52,7 @@ final class HobAppModel {
             return (try? await api.send(event)) != nil
         }
     )
+    @ObservationIgnored private let events = StoredEventQueue()
     /// Button presses, alarm answers and scans, kept until the host has them.
     @ObservationIgnored private lazy var outbox: EventOutbox = makeOutbox()
     @ObservationIgnored private let pushSetup = RetryOnActive()
@@ -122,10 +123,20 @@ final class HobAppModel {
         }
         // Signed out or on another host: no card or widget keeps the old one's content.
         pushSetup.cancel()
-        outbox.clear()
+        // A host the Hobwork app still has is one it only switched away from.
+        let kept = left.old.flatMap { StoredPairing.hosts.contains($0) ? $0 : nil }
+        if let next {
+            if kept == nil { outbox.clear() }
+            if left.old != nil {
+                HostStash.swap(from: kept, to: next.host)
+                events.reload()
+            }
+        } else {
+            outbox.clear()
+        }
         if let old = left.old { push.forget(host: old) }
         Task {
-            await web.reset()
+            await web.reset(keepData: kept != nil)
             _ = await SpotlightPages.shared.signedIn(to: nil).result
             await liveActivitySystem.endAll()
             HobAppWidgetData.file(hob: hob).update { $0 = nil }
@@ -290,7 +301,7 @@ final class HobAppModel {
 
     private func makeOutbox() -> EventOutbox {
         EventOutbox(
-            queue: StoredEventQueue(),
+            queue: events,
             deliver: { [weak self] event in
                 guard let api = self?.api else { throw HostError.unreachable("Signed out") }
                 try await api.send(event)

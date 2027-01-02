@@ -110,7 +110,7 @@ struct HobsView: View {
                 }
                 .presentationDetents([.height(240), .large])
             }
-            .task {
+            .task(id: model.pairing?.host) {
                 await model.hobs.load(api: model.api)
                 await offerAlerts()
             }

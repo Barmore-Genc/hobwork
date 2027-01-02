@@ -80,8 +80,7 @@ final class ShareModel {
                         if case .sending = self.state { self.state = .sending(progress) }
                     }
                 }
-                let note = missing.isEmpty ? "" : "\nNot sent: \(missing.formatted(.list(type: .and)))."
-                state = .sent((say ?? "Sent to \(option.target.title).") + note)
+                state = .sent(ShareMatch.sentMessage(say: say, title: option.target.title, files: payload.files.count, leftOut: missing))
                 cleanUp()
             } catch is CancellationError {
                 return

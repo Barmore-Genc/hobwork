@@ -93,6 +93,14 @@ enum ShareMatch {
         return names + items.skipped
     }
 
+    /// The last message: the hob's own words, how many files went, and what did not.
+    static func sentMessage(say: String?, title: String, files: Int, leftOut: [String]) -> String {
+        var lines = [say ?? "Sent to \(title)."]
+        if files > 0 { lines.append("\(files) \(files == 1 ? "file" : "files") sent.") }
+        if !leftOut.isEmpty { lines.append("Not sent: \(leftOut.formatted(.list(type: .and))).") }
+        return lines.joined(separator: "\n")
+    }
+
     /// Why the target cannot take the files, worded for the person sharing.
     static func problem(for target: HostShareTarget, payload: SharePayload) -> String? {
         guard let max = target.maxBytes, let big = payload.files.first(where: { $0.size > max }) else { return nil }

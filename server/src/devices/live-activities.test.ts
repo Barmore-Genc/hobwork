@@ -693,6 +693,26 @@ test("updates and ends go to the app that runs the card, with that app's grant",
   expect(pushes('kaan-iphone')).toEqual([])
 })
 
+// A card started by push has no update token until the person taps Allow on the
+// Lock Screen, so all of a short run can happen before the host can reach it.
+test('a run that finished before the card could be reached ends it with the final content', async () => {
+  const phone = pair('kaan-iphone')
+  await hobApp(phone)
+  await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', { id: 'copy', title: 'A book', progress: 0, value: '0%' })
+  const id = (appPushes('kaan-iphone')[0]?.plaintext.hobwork.liveActivity as { id: string } | undefined)?.id
+  const ended = await devices.liveActivities.end('filament', 'copy', { content: { title: 'Import finished', progress: 1, value: 'Done' } }, 'all')
+  expect(ended.devices).toEqual([{ device: 'kaan-iphone', delivery: 'queued', hobApp: 'filament' }])
+
+  // Hours later, long after the run: Allow was tapped, or the app was opened.
+  clock += 3 * 60 * 60 * 1000
+  await devices.liveActivities.tick()
+  await reportFromApp(phone, { id, activity: 'ak-app', state: 'active', token: 'update-app' })
+
+  const end = appPushes('kaan-iphone')[1]
+  expect(end?.body).toMatchObject({ event: 'end', activity: 'update-app' })
+  expect((end!.plaintext.hobwork.liveActivity as { state: unknown }).state).toMatchObject({ title: 'Import finished', progress: 1, value: 'Done' })
+})
+
 test('when the hob app cannot start the card, the Hobwork app does, and the log says why', async () => {
   const phone = pair('kaan-iphone')
   await hobApp(phone)

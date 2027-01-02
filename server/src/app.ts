@@ -20,6 +20,7 @@ import { createAuth } from './auth/auth.ts'
 import { createOidcLogin } from './auth/oidc.ts'
 import { createPasskeys } from './auth/passkeys.ts'
 import { createAuthRoutes } from './auth/routes.ts'
+import { DEV_SESSION_EMAIL } from './auth/users.ts'
 import type { Backups } from './backup/backups.ts'
 import { createBackupRoutes } from './backup/routes.ts'
 import { clientAddress, parseTrustedProxies, type TrustedProxies } from './client-address.ts'
@@ -39,6 +40,7 @@ import { getProject } from './projects.ts'
 import { json, refuseUpgrade } from './http.ts'
 import { createLiveSockets } from './live.ts'
 import { bearerTokenAuth, createMcpHandler, MCP_PATH, mcpAuth, type McpAuthenticator } from './mcp/http.ts'
+import { createNpmRegistry } from './npm-registry.ts'
 import type { FetchedDocument } from './oauth/metadata-fetch.ts'
 import { createOAuthServer } from './oauth/routes.ts'
 import { createRuntimeHttp } from './runtime/http.ts'
@@ -61,6 +63,8 @@ export type WebOptions = {
   appsUrl?: string
   allowlist: Allowlist
   oidc?: OidcConfig
+  // Temporary local development sign-in token; only set for a loopback dev host.
+  devSession?: { token: string }
   webDist?: string
   // Empty when the host is reached directly.
   trustedProxies?: TrustedProxies
@@ -100,8 +104,9 @@ export function createApp(
   const publicHostname = new URL(web.publicUrl).hostname
   const trustedProxies = web.trustedProxies ?? parseTrustedProxies('')
   const addressOf = (req: IncomingMessage) => clientAddress(req, trustedProxies)
-  const auth = createAuth({ db: host.db, publicUrl: web.publicUrl, allowlist: web.allowlist })
-  const devices = options.devices ?? createDevices({ host, allowlist: web.allowlist, publicUrl: web.publicUrl })
+  const allowlist = web.devSession ? { ...web.allowlist, devEmail: DEV_SESSION_EMAIL } : web.allowlist
+  const auth = createAuth({ db: host.db, publicUrl: web.publicUrl, allowlist })
+  const devices = options.devices ?? createDevices({ host, allowlist, publicUrl: web.publicUrl })
   const oauth = createOAuthServer({
     db: host.db,
     publicUrl: web.publicUrl,
@@ -137,10 +142,12 @@ export function createApp(
 
   const handleAuth = createAuthRoutes({
     db: host.db,
-    allowlist: web.allowlist,
+    allowlist,
     auth,
-    passkeys: createPasskeys({ db: host.db, publicUrl: web.publicUrl, allowlist: web.allowlist, auth, now: web.now }),
-    oidc: web.oidc && createOidcLogin({ oidc: web.oidc, publicUrl: web.publicUrl, db: host.db, allowlist: web.allowlist, auth }),
+    passkeys: createPasskeys({ db: host.db, publicUrl: web.publicUrl, allowlist, auth, now: web.now }),
+    oidc: web.oidc && createOidcLogin({ oidc: web.oidc, publicUrl: web.publicUrl, db: host.db, allowlist, auth }),
+    ...(web.devSession ? { devSession: web.devSession } : {}),
+    clientAddress: addressOf,
   })
   const handleApi = createApiRoutes({
     host,
@@ -161,7 +168,7 @@ export function createApp(
   const handleDevices = createDeviceRoutes({
     db: host.db,
     auth,
-    allowlist: web.allowlist,
+    allowlist,
     publicUrl: web.publicUrl,
     devices,
     secrets: options.secrets,
@@ -172,7 +179,7 @@ export function createApp(
       return build && join(build, ICONS_DIR, iconFile(size === LARGE_ICON_SIZE ? largeIconSize(build) : size))
     },
   })
-  const deviceSockets = createDeviceSockets({ db: host.db, allowlist: web.allowlist, devices })
+  const deviceSockets = createDeviceSockets({ db: host.db, allowlist, devices })
   const liveSockets = createLiveSockets({ db: host.db, auth, publicUrl: web.publicUrl })
   const homeScreen = createHomeScreen({ host, publicUrl: web.publicUrl, appOrigin: origins.origin, runtime: options.runtime, now: web.now })
   const handleUserApi = userRoutes(auth, [
@@ -208,7 +215,7 @@ export function createApp(
   const apps = createAppHttp({
     host,
     auth,
-    allowlist: web.allowlist,
+    allowlist,
     origins,
     publicUrl: web.publicUrl,
     runtime: options.runtime,
@@ -230,6 +237,7 @@ export function createApp(
       appOrigin: (project) => origins.origin({ project }),
     })
   const handleStatic = createStaticRoutes({ webDist: web.webDist, appsUrl: origins.appsUrl })
+  const npmRegistry = createNpmRegistry(host, { publicUrl: web.publicUrl })
 
   // Requests with any other Host header come from a name someone else points at
   // this host (DNS rebinding, a stray record, the apps host itself), and would
@@ -258,6 +266,7 @@ export function createApp(
     if (pathname.startsWith(GIT_PREFIX)) {
       return handleGit(host, req, res, pathname, search.slice(1), addressOf(req))
     }
+    if (npmRegistry.handle(req, res, pathname)) return
     if (pathname === MCP_PATH) {
       return void handleMcp(req, res)
     }

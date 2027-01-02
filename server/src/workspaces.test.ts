@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { workspaceDir } from './host.ts'
@@ -65,8 +65,8 @@ test('checks out a branch, commits, and shows diff and log', async () => {
   const workspace = await workspaces.open('filament', 'spools')
   expect(workspace).toMatchObject({ project: 'filament', branch: 'spools', status: 'stopped' })
   expect(readFileSync(join(workspace.dir, 'hobwork.json'), 'utf8')).toContain('routes')
-  expect(existsSync(join(workspace.dir, '.git'))).toBe(false)
-  expect(readFileSync(join(workspace.gitDir, 'config'), 'utf8')).not.toContain('origin')
+  expect(existsSync(join(workspace.dir, '.git', 'HEAD'))).toBe(true)
+  expect(readFileSync(join(workspace.dir, '.git', 'config'), 'utf8')).toContain('http://hobwork.internal/git/filament.git')
 
   expect(await workspaces.commit('filament', 'spools', 'Nothing', agent)).toBeUndefined()
 
@@ -91,6 +91,22 @@ test('checks out a branch, commits, and shows diff and log', async () => {
 
 test('opening a missing branch fails', async () => {
   await expect(createWorkspaceManager(host).open('filament', 'nope')).rejects.toThrow('does not exist')
+})
+
+test('moves a legacy workspace git directory into the checkout and keeps its files', async () => {
+  const workspaces = createWorkspaceManager(host, { startVm: startHostWorkspaceVm(host) })
+  await createBranch(host, 'filament', 'legacy')
+  const workspace = await workspaces.open('filament', 'legacy')
+  writeFileSync(join(workspace.dir, 'notes.txt'), 'kept\n')
+  const root = workspaceDir(host, 'filament', 'legacy')
+  renameSync(join(workspace.dir, '.git'), join(root, 'git'))
+  expect(existsSync(join(workspace.dir, '.git'))).toBe(false)
+
+  await workspaces.open('filament', 'legacy')
+  expect(existsSync(join(workspace.dir, '.git', 'HEAD'))).toBe(true)
+  expect(existsSync(join(root, 'git'))).toBe(false)
+  expect(readFileSync(join(workspace.dir, 'notes.txt'), 'utf8')).toBe('kept\n')
+  expect(await workspaces.changes('filament', 'legacy')).toEqual(['?? notes.txt'])
 })
 
 test('starts and stops a workspace VM through the seam', async () => {
@@ -262,6 +278,18 @@ test('tools the host runs get a token that only works for pushes', async () => {
   expect(workspaces.sessionAgent('filament', 'tokens', token)).toBeUndefined()
 })
 
+test('git session tokens only work for the branch remote and expire', async () => {
+  const workspaces = createWorkspaceManager(host)
+  const agent = ensureAgent(host.db, 'Agent')
+  await createBranch(host, 'filament', 'git')
+  const token = workspaces.gitSession('filament', 'git', agent)
+  expect(workspaces.sessionAgent('filament', 'git', token, { tool: true })).toMatchObject({ name: 'Agent' })
+  expect(workspaces.sessionAgent('filament', 'git', token)).toBeUndefined()
+  expect(workspaces.sessionAgent('filament', 'other', token, { tool: true })).toBeUndefined()
+  const expired = workspaces.gitSession('filament', 'git', agent, 0)
+  expect(workspaces.sessionAgent('filament', 'git', expired, { tool: true })).toBeUndefined()
+})
+
 test('commits without a workspace do nothing and do not start a VM', async () => {
   const startVm = vi.fn(async (workspace: Workspace) => ({ workspace, stop: async () => {}, exec: noExec }))
   const workspaces = createWorkspaceManager(host, { startVm })
@@ -278,4 +306,27 @@ test('file tools need a workspace VM', async () => {
   await expect(
     createWorkspaceManager(host).files('filament', 'novm', { op: 'write', path: 'a.txt', content: 'x' }),
   ).rejects.toThrow('not available')
+})
+
+test('a workspace running a command is not stopped for room, and does not make the scheduler wait', async () => {
+  let finish = () => {}
+  let running = () => {}
+  const started = new Promise<void>((resolve) => (running = resolve))
+  const { vm, handle } = testVm()
+  const exec: typeof noExec = async () => {
+    running()
+    await new Promise<void>((resolve) => (finish = resolve))
+    return { exitCode: 0, stdout: '', stderr: '' }
+  }
+  const workspaces = createWorkspaceManager(host, { startVm: async () => ({ ...handle, exec }) })
+  await createBranch(host, 'filament', 'vm')
+  await workspaces.start('filament', 'vm')
+
+  const command = workspaces.diff('filament', 'vm').catch(() => {})
+  await started
+  // Resolves while the command still runs, instead of queueing behind it.
+  expect(await workspaces.stopIfIdle('filament', 'vm')).toBe(false)
+  expect(vm.stopped).toBe(false)
+  finish()
+  await command
 })

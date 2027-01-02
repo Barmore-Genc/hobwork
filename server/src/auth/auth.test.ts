@@ -65,6 +65,13 @@ test('removing someone from the allowlist ends their sessions', () => {
   ).toBeUndefined()
 })
 
+test('the local dev email is allowed only when a dev session is configured', () => {
+  const user = { id: 1, name: 'Local developer', email: 'dev@hobwork.local' }
+  expect(isAllowed(host.db, { emails: [], subjects: [] }, user)).toBe(false)
+  expect(isAllowed(host.db, { emails: [], subjects: [], devEmail: 'dev@hobwork.local' }, user)).toBe(true)
+  expect(isAllowed(host.db, { emails: [], subjects: [], devEmail: 'dev@hobwork.local' }, { ...user, email: 'other@example.com' })).toBe(false)
+})
+
 test('subjects on the allowlist match any identity of the user', () => {
   const user = signInOidcUser(host.db, allowlist, { ...kaan, subject: 'sub-guest', email: null })!
   expect(isAllowed(host.db, { emails: [], subjects: ['sub-guest'] }, user)).toBe(true)

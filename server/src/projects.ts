@@ -4,6 +4,8 @@ import { join, resolve } from 'node:path'
 import { publishChange } from './changes.ts'
 import { git, HOBWORK_IDENTITY } from './git.ts'
 import { repoPath, type Host } from './host.ts'
+import { addPlatformDependencies, hobworkRegistryUrl, setHobworkRegistry } from './platform-setup.ts'
+import { BRANCH_NAME_RULES, MAX_BRANCH_LENGTH } from './repo.ts'
 import { recordVersion } from './versions.ts'
 
 export const templateDir = resolve(import.meta.dirname, '../../templates/project')
@@ -36,21 +38,61 @@ export function validateProjectName(name: string): void {
 // sets it explicitly (merge, restore) can update main.
 export const ALLOW_MAIN_ENV = { HOBWORK_ALLOW_MAIN: '1' }
 
-const PRE_RECEIVE_HOOK = `#!/bin/sh
+// Pushing a branch creates it, like on GitHub. The hook refuses what a push
+// would otherwise do without the host's cleanup: update main, delete a branch,
+// write refs that are not branches, or create a name the host cannot use.
+function preReceiveHook(): string {
+  return `#!/bin/sh
 [ "$HOBWORK_ALLOW_MAIN" = 1 ] && exit 0
+LC_ALL=C
+set -f
 status=0
+valid_branch() {
+  case "$1" in
+    ''|*..*|*[!A-Za-z0-9._/-]*|/*|*/|*//*) return 1 ;;
+  esac
+  [ "\${#1}" -le ${MAX_BRANCH_LENGTH} ] || return 1
+  saved_ifs=$IFS
+  IFS=/
+  for segment in $1; do
+    case "$segment" in
+      [!A-Za-z0-9]*|*.lock|*.) IFS=$saved_ifs; return 1 ;;
+    esac
+  done
+  IFS=$saved_ifs
+  return 0
+}
 while read -r old new ref; do
+  case "$ref" in
+    refs/heads/*) branch=\${ref#refs/heads/} ;;
+    *)
+      echo "Hobwork stores only branches: push refs/heads/<branch>." >&2
+      status=1
+      continue
+      ;;
+  esac
   if [ "$ref" = "refs/heads/${DEFAULT_BRANCH}" ]; then
     echo "Pushing to ${DEFAULT_BRANCH} is not allowed. Push a branch and merge it with the merge tool." >&2
+    status=1
+    continue
+  fi
+  if [ "$new" = "0000000000000000000000000000000000000000" ]; then
+    echo "Deleting a branch by a push is not allowed. Delete it with the delete_branch tool." >&2
+    status=1
+    continue
+  fi
+  if ! valid_branch "$branch"; then
+    echo "Invalid branch name \\"$branch\\": use ${BRANCH_NAME_RULES}, at most ${MAX_BRANCH_LENGTH} characters." >&2
     status=1
   fi
 done
 exit $status
 `
+}
 
 export function installHooks(repo: string): void {
   const hook = join(repo, 'hooks', 'pre-receive')
-  writeFileSync(hook, PRE_RECEIVE_HOOK)
+  writeFileSync(hook, preReceiveHook())
   chmodSync(hook, 0o755)
 }
 
@@ -120,7 +162,7 @@ export async function createProject(host: Host, name: string): Promise<Project> 
   try {
     await git(['init', '--bare', '--initial-branch', DEFAULT_BRANCH, repo])
     installHooks(repo)
-    const commit = await commitTemplate(repo, name, staging)
+    const commit = await commitTemplate(repo, name, staging, host)
     const row = host.db
       .prepare(
         'INSERT INTO projects (name, default_branch) VALUES (?, ?) RETURNING id, name, default_branch, created_at',
@@ -143,12 +185,16 @@ export async function createProject(host: Host, name: string): Promise<Project> 
 
 const TEMPLATE_COMMIT_MESSAGE = 'Create hob from template'
 
-async function commitTemplate(repo: string, name: string, staging: string): Promise<string> {
+async function commitTemplate(repo: string, name: string, staging: string, host: Host): Promise<string> {
   const tree = join(staging, 'tree')
   cpSync(templateDir, tree, { recursive: true })
   const packageJson = join(tree, 'package.json')
-  const pkg = JSON.parse(readFileSync(packageJson, 'utf8'))
+  const withDeps = addPlatformDependencies(readFileSync(packageJson, 'utf8')).content
+  const pkg = JSON.parse(withDeps)
   writeFileSync(packageJson, `${JSON.stringify({ ...pkg, name }, null, 2)}\n`)
+  if (host.publicUrl) {
+    writeFileSync(join(tree, '.npmrc'), setHobworkRegistry(undefined, hobworkRegistryUrl(host.publicUrl)).content)
+  }
 
   const env = { ...HOBWORK_IDENTITY, GIT_INDEX_FILE: join(staging, 'index') }
   const base = ['--git-dir', repo, '--work-tree', tree]

@@ -4,6 +4,7 @@ import { checkInstallConfig, explainFrozenInstallFailure } from './pipeline/pnpm
 import { workspaceBuildCommands, type PodmanBuildBackend } from './pipeline/podman-backend.ts'
 import { readBlob, readInstallConfig } from './pipeline/files.ts'
 import { checkViteConfig, validateHobworkJson } from './pipeline/validate.ts'
+import { hobworkRegistryUrl } from './platform-setup.ts'
 import { branchHead } from './repo.ts'
 import { parseProjectConfig } from './runtime/config.ts'
 import type { WorkspaceManager, Workspace } from './workspaces.ts'
@@ -57,7 +58,7 @@ export function createWorkspaceBuildService(options: WorkspaceBuildServiceOption
     if (problems.length) return { ok: false, output: `hobwork.json is invalid:\n${problems.join('\n')}` }
     const viteProblem = checkViteConfig(raw, await readBlob(repo, commit, 'vite.config.ts'))
     if (viteProblem) return { ok: false, output: viteProblem }
-    const pnpmProblems = checkInstallConfig(await readInstallConfig(repo, commit))
+    const pnpmProblems = checkInstallConfig(await readInstallConfig(repo, commit), host.publicUrl ? { hobworkRegistry: hobworkRegistryUrl(host.publicUrl) } : {})
     if (pnpmProblems.length) return { ok: false, output: pnpmProblems.join('\n') }
     const plan = planProject(
       await readLanguageInput(repo, commit, config?.scripts, config?.mode, runtime),

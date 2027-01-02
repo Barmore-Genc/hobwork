@@ -22,7 +22,7 @@ export type OidcConfig = {
 
 // Who may sign in: verified email addresses and OIDC subjects.
 // `everyone` leaves the decision to the identity provider, e.g. a Pocket ID client limited to a group.
-export type Allowlist = { emails: string[]; subjects: string[]; everyone?: boolean }
+export type Allowlist = { emails: string[]; subjects: string[]; everyone?: boolean; devEmail?: string }
 
 export type Config = {
   dataDir: string
@@ -37,6 +37,9 @@ export type Config = {
   appsUrl: string
   oidc?: OidcConfig
   allowlist: Allowlist
+  // When true, the host prints a temporary link that signs in a local developer
+  // user from this computer, without OIDC or a passkey.
+  devSession: boolean
   webDist: string
   homeAssistant?: HomeAssistantConnection
   workspaceIdleTimeoutMs: number
@@ -225,6 +228,20 @@ function loadPrivateEgress(env: NodeJS.ProcessEnv): PrivateEgressRule[] {
   }
 }
 
+function loadDevSession(env: NodeJS.ProcessEnv, publicUrl: string): boolean {
+  const value = (env.HOBWORK_DEV_SESSION ?? '').trim().toLowerCase()
+  if (!value || value === '0' || value === 'false' || value === 'off') return false
+  if (value !== '1' && value !== 'true' && value !== 'on') {
+    throw new Error(`HOBWORK_DEV_SESSION must be 1/on or 0/off, got "${env.HOBWORK_DEV_SESSION}"`)
+  }
+  if (!isLoopbackHost(new URL(publicUrl).hostname)) {
+    throw new Error(
+      `HOBWORK_DEV_SESSION needs a loopback HOBWORK_PUBLIC_URL (localhost, *.localhost, 127.0.0.0/8 or [::1]), got "${publicUrl}"`,
+    )
+  }
+  return true
+}
+
 function loadAllowlist(env: NodeJS.ProcessEnv): Allowlist {
   const entries = (env.HOBWORK_ALLOWED_USERS ?? '')
     .split(',')
@@ -277,6 +294,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appsUrl: loadAppsUrl(env, publicUrl),
     oidc: loadOidc(env),
     allowlist: loadAllowlist(env),
+    devSession: loadDevSession(env, publicUrl),
     webDist: resolve(repoRoot, 'web/dist'),
     homeAssistant: loadHomeAssistant(env),
     workspaceIdleTimeoutMs: idleMinutes * 60_000,

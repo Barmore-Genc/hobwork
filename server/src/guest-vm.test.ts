@@ -107,7 +107,6 @@ function workspace(): Workspace {
     branch: 'spools',
     status: 'starting',
     dir,
-    gitDir: join(dir, '..', 'git'),
     createdAt: '',
     lastUsedAt: '',
   }
@@ -144,6 +143,8 @@ test('workspace VMs mount the checkout with node_modules on the VM disk', async 
   expect(sandbox?.commands).toEqual([])
   expect(sandbox?.rootCommands).toEqual([expect.stringContaining('hidepid=2'), expect.stringContaining('/usr/local/bin/hobwork ')])
   expect(sandbox?.rootCommands[0]).toContain('kernel/yama/ptrace_scope')
+  expect(sandbox?.rootCommands[0]).toContain('mv /usr/local/bin/pnpm /usr/local/bin/pnpm-real')
+  expect(sandbox?.rootCommands[0]).toContain('ln -sf /opt/hobwork/cli/bin/pnpm /usr/local/bin/pnpm')
 
   await vm.stop()
   expect(sandbox?.stopped).toBe(true)
@@ -414,6 +415,10 @@ test('pipeline VMs only reach the registry and are stopped on shutdown', async (
   const icons = sandboxes[0]?.options.mounts?.['/opt/hobwork/icons']
   expect(icons).toMatchObject({ readonly: true })
   expect(existsSync(join(icons!.hostPath, 'main.ts'))).toBe(true)
+  const cli = sandboxes[0]?.options.mounts?.['/opt/hobwork/cli']
+  expect(cli).toMatchObject({ readonly: true })
+  expect(existsSync(join(cli!.hostPath, 'bin/pnpm'))).toBe(true)
+  expect(sandboxes[0]?.rootCommands[0]).toContain('ln -sf /opt/hobwork/cli/bin/pnpm /usr/local/bin/pnpm')
   expect(first.iconsCommand).toBe('node /opt/hobwork/icons/main.ts')
 
   expect(await first.exec('false', { cwd: '.', timeoutMs: 1000 })).toMatchObject({ exitCode: 1 })

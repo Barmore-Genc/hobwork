@@ -18,6 +18,7 @@ import { rootCertificates } from 'node:tls'
 import { dirname } from 'node:path'
 import type { SandboxPolicy } from '../sandbox/policy.ts'
 import { INTERNAL_HOST } from '../sandbox/sandbox.ts'
+import { writeWebResponse } from '../web-response.ts'
 
 export const MAX_BRIDGE_REQUEST_BODY_BYTES = 64 * 1024 * 1024
 const UPSTREAM_TIMEOUT_MS = 5 * 60 * 1000
@@ -67,40 +68,6 @@ function requestHeaders(req: IncomingMessage): Headers {
     else headers.set(name, value)
   }
   return headers
-}
-
-function writeWebResponse(res: ServerResponse, response: Response): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const headers: Record<string, string | string[]> = {}
-    for (const [name, value] of response.headers) {
-      if (name.toLowerCase() === 'set-cookie') continue
-      headers[name.toLowerCase()] = value
-    }
-    const cookies = typeof response.headers.getSetCookie === 'function' ? response.headers.getSetCookie() : []
-    if (cookies.length) headers['set-cookie'] = cookies
-    res.writeHead(response.status, headers)
-    if (!response.body) {
-      res.end()
-      resolve()
-      return
-    }
-    const reader = response.body.getReader()
-    const pump = async (): Promise<void> => {
-      try {
-        for (;;) {
-          const { done, value } = await reader.read()
-          if (done) break
-          if (!res.write(Buffer.from(value))) await new Promise<void>((resolveDrain) => res.once('drain', resolveDrain))
-        }
-        res.end()
-        resolve()
-      } catch (err) {
-        res.destroy(err instanceof Error ? err : undefined)
-        reject(err)
-      }
-    }
-    void pump()
-  })
 }
 
 function sendJsonError(res: ServerResponse, status: number, message: string): void {

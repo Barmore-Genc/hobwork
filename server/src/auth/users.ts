@@ -24,6 +24,7 @@ export function getUser(db: DatabaseSync, id: number): User | undefined {
 
 export function isAllowed(db: DatabaseSync, allowlist: Allowlist, user: User): boolean {
   if (allowlist.everyone) return true
+  if (allowlist.devEmail && user.email?.toLowerCase() === allowlist.devEmail.toLowerCase()) return true
   if (user.email && allowlist.emails.includes(user.email.toLowerCase())) return true
   if (allowlist.subjects.length === 0) return false
   return db
@@ -110,6 +111,22 @@ function linkIdentityByEmail(db: DatabaseSync, identity: OidcIdentity): { user_i
     identity.subject,
   )
   return { user_id: user.id }
+}
+
+export const DEV_SESSION_EMAIL = 'dev@hobwork.local'
+export const DEV_SESSION_NAME = 'Local developer'
+
+// The local developer user that the temporary dev-session link signs in.
+export function findOrCreateDevUser(db: DatabaseSync): User {
+  const existing = findUserByEmail(db, DEV_SESSION_EMAIL)
+  if (existing) return existing
+  const row = db
+    .prepare('INSERT INTO users (name, email) VALUES (?, ?) RETURNING id, name, email')
+    .get(DEV_SESSION_NAME, DEV_SESSION_EMAIL)
+  if (!row) throw new Error('User insert returned no row')
+  const user = toUser(row)
+  publishChange(db, { kind: 'people' })
+  return user
 }
 
 // For people without an identity provider: the sign-in-link command vouches

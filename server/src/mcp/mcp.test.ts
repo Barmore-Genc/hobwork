@@ -38,7 +38,7 @@ async function listen(withVms: boolean): Promise<void> {
         }
       : undefined,
   })
-  server = createApp(host, { workspaces })
+  server = createApp(host, { workspaces, sshPort: 2222 })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
   url = new URL(`http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`)
 }
@@ -121,6 +121,7 @@ test('lists tools and sends instructions pointing at AGENTS.md', async () => {
       'edit_file',
       'get_logs',
       'get_hob',
+      'hobwork_docs',
       'invoke',
       'list_branches',
       'list_devices',
@@ -163,6 +164,25 @@ test('lists tools and sends instructions pointing at AGENTS.md', async () => {
   }
 })
 
+test('serves the host docs as a tool and MCP resources', async () => {
+  expect(await ok('hobwork_docs', { action: 'list' })).toContain('runtime-wasm')
+  expect(await ok('hobwork_docs', { action: 'list', category: 'runtime' })).not.toContain('[workflow]')
+  expect(await ok('hobwork_docs', { action: 'categories' })).toContain('runtime (')
+  expect(await ok('hobwork_docs', { action: 'search', query: 'wasm runtime limits' })).toContain('runtime-wasm')
+  expect(await ok('hobwork_docs', { action: 'retrieve', id: 'workflow' })).toContain('Branch previews')
+  expect(await ok('hobwork_docs', { action: 'retrieve', id: 'workflow,builds' })).toContain('Pipeline steps')
+  expect(await ok('hobwork_docs', { action: 'skill' })).toContain('hobwork-host-docs')
+  expect(await ok('hobwork_docs', { action: 'version' })).toMatch(/^host-docs [0-9a-f]+ \(\d+ guides\)$/)
+  expect(await fails('hobwork_docs', { action: 'retrieve', id: 'no-such-guide' })).toContain('No guide')
+
+  const { resources } = await client.listResources()
+  const uris = resources.map((resource) => resource.uri)
+  expect(uris).toContain('hobwork://docs/skill')
+  expect(uris).toContain('hobwork://docs/workflow')
+  const guide = await client.readResource({ uri: 'hobwork://docs/workflow' })
+  expect(JSON.stringify(guide)).toContain('Development workflow')
+})
+
 test('stars, tags and searches hobs', async () => {
   for (const name of ['alarms', 'bins']) await ok('create_hob', { name })
   expect(JSON.parse(await ok('star_hob', { hob: 'bins', starred: true }))).toEqual({ hob: 'bins', starred: true })
@@ -195,12 +215,19 @@ test('list_hobs shows the one line each hob declares about itself', async () => 
 })
 
 test('creates a project, edits files on a branch and commits as the agent', async () => {
-  await ok('create_hob', { name: 'filament' })
+  expect(JSON.parse(await ok('create_hob', { name: 'filament' }))).toEqual({
+    name: 'filament',
+    defaultBranch: 'main',
+    gitUrl: 'http://localhost/git/filament.git',
+    gitSshUrl: 'ssh://git@localhost:2222/filament.git',
+  })
   expect(JSON.parse(await ok('list_hobs'))).toMatchObject([{ name: 'filament' }])
   const project = JSON.parse(await ok('get_hob', { hob: 'filament' }))
   expect(project.entryPoints.routes).toHaveProperty(['GET /greeting'])
   expect(project.entryPoints.crons).toEqual({})
   expect(project.appUrl).toBe('http://filament.apps.localhost')
+  expect(project.gitUrl).toBe('http://localhost/git/filament.git')
+  expect(project.gitSshUrl).toBe('ssh://git@localhost:2222/filament.git')
   expect(project.ai).toMatchObject({
     models: { model: 'deepseek/deepseek-v4.1-flash', decisionModel: 'typesafe/jev-1.13', embeddingModel: 'openai/text-embedding-3-small' },
     ownModels: { model: null, decisionModel: null, embeddingModel: null },

@@ -12,7 +12,7 @@ if (!name) {
 const config = loadConfig()
 const db = openHostDb(join(config.dataDir, 'hobwork.db'))
 try {
-  const project = await createProject({ db, dataDir: config.dataDir }, name)
+  const project = await createProject({ db, dataDir: config.dataDir, publicUrl: config.publicUrl }, name)
   console.log(`Created ${project.name}: http://${config.host}:${config.port}/git/${project.name}.git`)
 } finally {
   db.close()

@@ -1,8 +1,11 @@
+import { randomBytes } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { openRouterCatalog } from './ai/catalog.ts'
 import { createAiGateway } from './ai/gateway.ts'
 import { createApp } from './app.ts'
+import { DEV_SESSION_PATH } from './auth/routes.ts'
+import { deleteDevSessions } from './auth/sessions.ts'
 import { publishChange } from './changes.ts'
 import { createBrowserService } from './browser/service.ts'
 import { loadBrowserSettings } from './browser/settings.ts'
@@ -38,11 +41,12 @@ import { startHousekeeping } from './housekeeping.ts'
 import { recoverInterruptedMerges } from './merge-queue.ts'
 import { failInterruptedRuns } from './pipeline/runner.ts'
 import { installHooks, listProjects } from './projects.ts'
+import { applyPlatformSetup } from './platform-setup.ts'
 import { homeAssistantClientLogger, triggerRegistryLogger } from './runtime/homeassistant.ts'
 import { callRoute, jsonBody } from './runtime/http.ts'
 import { runUploadTriggers } from './runtime/uploads.ts'
 import { createRuntime } from './runtime/runtime.ts'
-import { budgetedSandboxFactory, loadMemoryOvercommit } from './sandbox/budget.ts'
+import { budgetedSandboxFactory, loadMemoryOvercommit, overcommittedScheduler } from './sandbox/budget.ts'
 import { configureGuestCpu, guestCpu } from './sandbox/cpu-quota.ts'
 import { createGondolinSandbox } from './sandbox/gondolin.ts'
 import { createVmScheduler } from './sandbox/scheduler.ts'
@@ -52,18 +56,26 @@ import { memoryMergeNotice } from './sandbox/memory-merge.ts'
 import { createOomKiller, hostAvailableMb, loadOomHeadroom } from './sandbox/oom.ts'
 import { createSecretStore, loadSecretKey } from './secrets.ts'
 import { exportLegacyLogs } from './runtime/logs.ts'
+import { recordCrash } from './runtime/crash.ts'
 import { createSshGateway, loadHostKey } from './ssh/gateway.ts'
 import { createStorageUsage } from './storage.ts'
 import { createWorkspaceApi } from './workspace-api.ts'
 import { createWorkspaceManager, type InteractiveWorkspaceVm, type WorkspaceManager } from './workspaces.ts'
 
 const config = loadConfig()
+const devSession = config.devSession ? { token: randomBytes(32).toString('base64url') } : undefined
 configureGuestCpu(config.guestCpus)
-const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir }
+// A monitor only: Node still prints the error and exits as before.
+process.on('uncaughtExceptionMonitor', (error) => recordCrash(config.dataDir, error))
+const host: Host = { db: openHostDb(join(config.dataDir, 'hobwork.db')), dataDir: config.dataDir, publicUrl: config.publicUrl }
+if (devSession) deleteDevSessions(host.db)
 exportLegacyLogs(host)
 
-// Keeps hooks current in repos created by an older host version.
-for (const project of listProjects(host)) installHooks(repoPath(host, project.name))
+// Keeps hooks and the platform package setup current in repos created by an older host version.
+for (const project of listProjects(host)) {
+  installHooks(repoPath(host, project.name))
+  await applyPlatformSetup(host, project.name)
+}
 
 const secretKey = loadSecretKey(config.dataDir, config.secretKey)
 const secrets = createSecretStore(host, secretKey)
@@ -120,9 +132,13 @@ checkIsolation()
 const image = imageDir()
 const vmScheduler = createVmScheduler({
   ...config.vmBudget,
+  lastUsedAt: ({ project, branch }) =>
+    branch === undefined ? 0 : Date.parse(workspaces.get(project, branch)?.lastUsedAt ?? '') || 0,
   reclaim: async ({ kind, project, branch }) =>
     kind === 'workspace' ? branch !== undefined && (await workspaces.stopIfIdle(project, branch)) : runtime.retireIfIdle(project),
 })
+const memoryOvercommit = loadMemoryOvercommit()
+const containerScheduler = overcommittedScheduler(vmScheduler, memoryOvercommit)
 const memoryHeadroomMb = loadOomHeadroom()
 const oomKiller = createOomKiller({
   availableMb: () => hostAvailableMb(),
@@ -147,7 +163,7 @@ const vmOptions: GuestVmOptions | undefined = imageExists(image)
       createSandbox: budgetedSandboxFactory(
         (options) => createGondolinSandbox({ ...options, privateEgress: config.privateEgress }),
         vmScheduler,
-        loadMemoryOvercommit(),
+        memoryOvercommit,
         oomKiller,
       ),
       log: (message) => console.warn(message),
@@ -172,7 +188,7 @@ if (vmOptions) {
 }
 const pipelineVms = vmOptions && pipelineVmBackend(vmOptions)
 const podman = new Podman(undefined, { cgroup: { guest: guestCpu() } })
-const podmanBackend = createPodmanBuildBackend({ podman, scheduler: vmScheduler })
+const podmanBackend = createPodmanBuildBackend({ podman, scheduler: containerScheduler })
 const pipelineBackend = combinePipelineBackends({
   ...(pipelineVms ? { vm: vmPipelineBackend(pipelineVms.start) } : {}),
   container: podmanBackend,
@@ -181,9 +197,9 @@ const pipelineBackend = combinePipelineBackends({
 const containerBackend = createContainerRuntimeBackend({
   podman,
   privateEgress: config.privateEgress,
-  scheduler: vmScheduler,
+  scheduler: containerScheduler,
 })
-const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress, scheduler: vmScheduler })
+const wasmBackend = createWasmRuntimeBackend({ privateEgress: config.privateEgress, scheduler: containerScheduler })
 void podman
   .ensureAvailable()
   .then((info) => console.log(`rootless Podman${info.version ? ` ${info.version}` : ''} is available for container and Wasm hobs`))
@@ -250,9 +266,9 @@ const housekeeping = startHousekeeping(host, { runtime, branches: { workspaces, 
 const storage = createStorageUsage(host)
 void storage.measureAll(listProjects(host))
 
-if (!config.allowlist.everyone && !config.allowlist.emails.length && !config.allowlist.subjects.length) {
+if (!devSession && !config.allowlist.everyone && !config.allowlist.emails.length && !config.allowlist.subjects.length) {
   console.warn('HOBWORK_ALLOWED_USERS is empty, so nobody can sign in to the web UI.')
-} else if (!config.oidc) {
+} else if (!devSession && !config.oidc) {
   console.warn(
     'HOBWORK_OIDC_ISSUER is not set, so people sign in with passkeys only. Enroll the first one with "pnpm --filter @hobwork/server sign-in-link <email>".',
   )
@@ -287,6 +303,7 @@ const server = createApp(host, {
     appsUrl: config.appsUrl,
     allowlist: config.allowlist,
     oidc: config.oidc,
+    ...(devSession ? { devSession } : {}),
     webDist: config.webDist,
     appleAppId: config.appleAppId,
     ...(config.hobAppIdPrefix ? { hobAppIdPrefix: config.hobAppIdPrefix } : {}),
@@ -298,6 +315,10 @@ const server = createApp(host, {
 
 server.listen(config.port, config.host, () => {
   console.log(`hobwork host listening on http://${config.host}:${config.port}`)
+  if (devSession) {
+    console.log(`Local dev sign-in: ${config.publicUrl}${DEV_SESSION_PATH}?token=${devSession.token}`)
+    console.log('Open that link in this computer\'s browser while the host is running to sign in as Local developer.')
+  }
 })
 
 const sshPort = config.sshPort

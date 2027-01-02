@@ -44,6 +44,8 @@ export type SchedulerOptions = {
   // command does and a runtime when no invocation does. Resolves to whether it
   // did; a stopped VM gives its lease back by itself.
   reclaim?: (lease: Readonly<VmRequest>) => Promise<boolean>
+  // When a workspace VM was last used, to stop the longest idle one first.
+  lastUsedAt?: (lease: Readonly<VmRequest>) => number
   clock?: Clock
 }
 
@@ -76,7 +78,7 @@ type Waiter = {
 // among equals the hob using the least memory, so every active hob gets an equal
 // share over time. For the request that is next, idle VMs are stopped to make
 // room, a workspace when no command runs in it and a runtime when no invocation
-// does: any of them for a runtime, build or preview, and only those of other
+// does, workspaces first and the longest idle of them before the others: any of them for a runtime, build or preview, and only those of other
 // hobs that are over their equal share for a workspace. A hob that loses one
 // pays a cold start the next time it is used.
 export function createVmScheduler(options: SchedulerOptions) {
@@ -164,7 +166,18 @@ export function createVmScheduler(options: SchedulerOptions) {
         if (waiter.priority < 2) return true
         return request.project !== waiter.request.project && usageOf(request.project) > share
       })
-      .sort((a, b) => usageOf(b.request.project) - usageOf(a.request.project) || a.request.memoryMb - b.request.memoryMb)
+      .sort(
+        (a, b) =>
+          Number(b.request.kind === 'workspace') - Number(a.request.kind === 'workspace') ||
+          lastUsed(a.request) - lastUsed(b.request) ||
+          usageOf(b.request.project) - usageOf(a.request.project) ||
+          a.request.memoryMb - b.request.memoryMb,
+      )
+  }
+
+  // Only workspaces are ranked by idle time; others keep the order by usage.
+  function lastUsed(request: VmRequest): number {
+    return request.kind === 'workspace' ? (options.lastUsedAt?.(request) ?? 0) : 0
   }
 
   function reclaimFor(waiter: Waiter) {

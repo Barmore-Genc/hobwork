@@ -36,6 +36,14 @@ export function normalizeAddress(value: string): string | undefined {
   return unmapped(address)
 }
 
+export function isLoopbackAddress(value: string | undefined): boolean {
+  if (!value) return false
+  const address = normalizeAddress(value)
+  if (!address) return false
+  if (isIPv4(address)) return address.split('.')[0] === '127'
+  return address === '::1'
+}
+
 export function parseTrustedProxies(value: string | undefined): TrustedProxies {
   const list = new BlockList()
   for (const raw of (value ?? '').split(',')) {

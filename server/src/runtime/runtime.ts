@@ -66,6 +66,7 @@ import {
   type LogLevel,
   type NewLogEntry,
 } from './logs.ts'
+import { takeCrash } from './crash.ts'
 import { defaultResources, memoryMbOf, resolveResources } from '../sandbox/budget.ts'
 import { HostBusyError } from '../sandbox/scheduler.ts'
 import { createLineSplitter } from './line-splitter.ts'
@@ -135,6 +136,8 @@ export type RuntimeOptions = {
   readyTimeoutMs?: number
   pendingTriggerGraceMs?: number
   maxLifetimeMs?: number
+  // How long a version that found no room on the host waits before trying again.
+  deployRetryMs?: number
   memory?: string
 }
 
@@ -200,6 +203,9 @@ type ProjectState = {
   deployed?: Deployed
   loading?: Promise<Deployed>
   instance?: Instance
+  // The newest deploy, and the timer for one that still waits for room.
+  next?: Deployed
+  retry?: NodeJS.Timeout
   starting?: { deployed: Deployed; secretsFingerprint: string; promise: Promise<Instance> }
 }
 
@@ -223,6 +229,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   const pendingTriggerGraceMs = options.pendingTriggerGraceMs ?? DEFAULT_PENDING_TRIGGER_GRACE_MS
   const pendingTriggerTimers = new Set<NodeJS.Timeout>()
   const maxLifetimeMs = options.maxLifetimeMs ?? DEFAULT_MAX_LIFETIME_MS
+  const deployRetryMs = options.deployRetryMs ?? 10_000
   const policy = options.autoRevert ?? DEFAULT_AUTO_REVERT_POLICY
   const builder = createBuilder(host, options.buildBackend ?? options.startBuildVm)
   const vmBackend = createVmRuntimeBackend({ ...(options.createSandbox ? { createSandbox: options.createSandbox } : {}), ...(options.image ? { image: options.image } : {}) })
@@ -1167,6 +1174,21 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     return run(project, deployed, input, entry.handler)
   }
 
+  // The version before `version`, which keeps serving while a newer one waits
+  // for room on the host.
+  async function versionBefore(project: string, version: number): Promise<Deployed | undefined> {
+    const earlier = listVersions(host, project, 2).find((v) => v.number < version)
+    if (!earlier) return undefined
+    const config = await readProjectConfig(host, project, earlier.commit)
+    return {
+      version: earlier.number,
+      commit: earlier.commit,
+      config,
+      routes: parseRoutes(config.routes),
+      reason: 'current',
+    }
+  }
+
   async function deploy(deployment: Deployment): Promise<void> {
     const { project, version, commit, reason } = deployment
     event(project, 'info', 'deploy', `Deploying version ${version} (${reason})`)
@@ -1186,6 +1208,8 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       health: createDeployHealth(policy, Date.now()),
     }
     const s = state(project)
+    clearTimeout(s.retry)
+    s.next = deployed
     try {
       await options.data?.migrate(project, commit)
     } catch (err) {
@@ -1198,18 +1222,63 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       const target = scheduleAutoRevert(project, deployed, 'could not migrate the hob DB')
       throw new Error(target ? `${message}\nRestoring version ${target} automatically.` : message)
     }
-    s.deployed = deployed
+    if (!backendConfigured(deployed.config.runtime)) return switchTo(project, deployed)
+    s.deployed ??= await versionBefore(project, version)
+    await bringUp(project, deployed)
+  }
+
+  async function switchTo(project: string, deployed: Deployed): Promise<void> {
+    state(project).deployed = deployed
     changed(project, undefined)
     await applyEntryPoints(project, deployed)
-    if (!backendConfigured(deployed.config.runtime)) return
+  }
+
+  // Starts the VM of a new version and only then switches to it, so that a full
+  // host leaves the old version serving. It tries again until there is room or
+  // a newer version arrives.
+  async function bringUp(project: string, deployed: Deployed): Promise<void> {
+    const s = state(project)
+    const { version } = deployed
+    const previous = s.deployed
+    const fingerprint = secretsFingerprint(project)
+    let inst: Instance
     try {
-      await ensureInstance(project, deployed)
+      inst = await startInstance(project, deployed, fingerprint)
     } catch (err) {
+      if (s.next !== deployed || removing.has(project)) return
+      if (err instanceof HostBusyError && previous) {
+        event(
+          project,
+          'warn',
+          'deploy',
+          `Version ${version} waits for room on the host, version ${previous.version} keeps serving: ${errorMessage(err)}`,
+        )
+        s.retry = setTimeout(() => {
+          void bringUp(project, deployed).catch((retryErr: unknown) =>
+            console.error(`Deploying version ${version} of ${project} failed`, retryErr),
+          )
+        }, deployRetryMs)
+        s.retry.unref()
+        return
+      }
+      await switchTo(project, deployed)
       const message = `Version ${version} did not start: ${errorMessage(err)}`
       event(project, 'error', 'crash', message)
       const target = scheduleAutoRevert(project, deployed, `did not start`)
       throw new Error(target ? `${message}\nRestoring version ${target} automatically.` : message)
     }
+    if (s.next !== deployed || removing.has(project)) {
+      await retire(project, inst, 'a newer version was deployed while it started')
+      return
+    }
+    // The minutes the health check watches start when the version starts to serve.
+    deployed.health = createDeployHealth(policy, Date.now())
+    const old = s.instance
+    s.instance = inst
+    await switchTo(project, deployed)
+    event(project, 'info', 'start', `Runtime of ${describe(deployed)} started`)
+    if (old) void retire(project, old, `replaced by ${describe(deployed)}`)
+    armIdle(project, inst)
     event(project, 'info', 'deploy', `Version ${version} is live`)
     await removeOldBuilds(project)
   }
@@ -1218,7 +1287,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
   function inUseCommits(project: string): string[] {
     return statesOf(project).flatMap(([, s]) =>
       // A preview without a VM starts from its branch again, building it if needed.
-      [s.branch === undefined ? s.deployed?.commit : undefined, s.instance?.deployed.commit, s.starting?.deployed.commit].filter(
+      [s.branch === undefined ? s.deployed?.commit : undefined, s.next?.commit, s.instance?.deployed.commit, s.starting?.deployed.commit].filter(
         (commit): commit is string => commit !== undefined,
       ),
     )
@@ -1243,7 +1312,10 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
     scheduler.remove(project)
     await options.triggers?.removeProject(project)
     const states = statesOf(project)
-    for (const [key] of states) projects.delete(key)
+    for (const [key, s] of states) {
+      clearTimeout(s.retry)
+      projects.delete(key)
+    }
     const instances = (
       await Promise.all(states.map(async ([, s]) => [s.instance, await s.starting?.promise.catch(() => undefined)]))
     )
@@ -1360,7 +1432,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       await options.removeImage?.(ref)
     },
     async start(): Promise<void> {
-      failInterruptedInvocations(host)
+      failInterruptedInvocations(host, takeCrash(host.dataDir))
       await prune()
       pruneTimer = setInterval(() => void prune(), PRUNE_INTERVAL_MS)
       pruneTimer.unref()
@@ -1374,6 +1446,7 @@ export function createRuntime(host: Host, options: RuntimeOptions = {}) {
       pendingTriggerTimers.clear()
       stopPeopleUpdates()
       scheduler.stop()
+      for (const s of projects.values()) clearTimeout(s.retry)
       await Promise.all(
         [...projects.values()].flatMap((s) => (s.instance ? [retire(s.project, s.instance, 'host shutting down')] : [])),
       )

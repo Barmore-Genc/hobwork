@@ -1,5 +1,5 @@
 import { expect, test, vi } from 'vitest'
-import { budgetedSandboxFactory, defaultResources, loadGuestCpus, loadMemoryOvercommit, loadVmBudget, memoryMbOf, resolveResources } from './budget.ts'
+import { budgetedSandboxFactory, defaultResources, loadGuestCpus, loadMemoryOvercommit, loadVmBudget, memoryMbOf, overcommittedScheduler, resolveResources } from './budget.ts'
 import { cpuQuota } from './cpu-quota.ts'
 import type { OomVictim } from './oom.ts'
 import type { Sandbox } from './sandbox.ts'
@@ -162,4 +162,12 @@ test('hands every VM to the killer, which can stop it, until it exits', async ()
   expect(scheduler.snapshot().used).toEqual({ memoryMb: 0, cpus: 0 })
   exit()
   await vi.waitFor(() => expect(victims).toHaveLength(0))
+})
+
+test('containers reserve their overcommitted share', async () => {
+  const scheduler = createVmScheduler({ memoryMb: 1024, cpus: 8, waitMs: 10 })
+  const containers = overcommittedScheduler(scheduler, 2)
+  // Four 512MB runtimes: only two would fit if they reserved all of it.
+  for (const project of ['a', 'b', 'c', 'd']) await containers.acquire({ kind: 'runtime', project, memoryMb: 512, cpus: 1 })
+  expect(scheduler.snapshot().used.memoryMb).toBe(1024)
 })

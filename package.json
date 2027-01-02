@@ -7,7 +7,7 @@
     "node": ">=24.12"
   },
   "scripts": {
-    "dev": "pnpm -r --parallel --if-present dev",
+    "dev": "HOBWORK_DEV_SESSION=${HOBWORK_DEV_SESSION:-1} pnpm -r --parallel --if-present dev",
     "typecheck": "pnpm -r --if-present typecheck",
     "lint": "pnpm -r --if-present lint",
     "test": "pnpm -r --if-present test"

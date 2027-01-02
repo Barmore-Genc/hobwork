@@ -13,7 +13,7 @@ import { createInterface } from 'node:readline'
 
 const SESSIONS_DIR = '/run/hobwork/sessions'
 const BASE_URL = 'http://hobwork.internal'
-const ALLOWED_PATHS = [/^\/v1\/workspace\/[a-z]+$/, /^\/v1\/(?:db|ha|devices)$/]
+const ALLOWED_PATHS = [/^\/v1\/workspace\/[a-z-]+$/, /^\/v1\/(?:db|ha|devices)$/]
 const MAX_DEPTH = 64
 
 type BrokerRequest = { id: number; method: string; path: string; body?: string }

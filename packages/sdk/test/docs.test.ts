@@ -131,6 +131,7 @@ test('host docs corpus has stable ids, categories, frontmatter, links and comman
       'index',
       'builds',
       'workflow',
+      'local-testing',
       'runtime',
       'modes',
       'entrypoints',
@@ -157,7 +158,7 @@ test('host docs corpus has stable ids, categories, frontmatter, links and comman
     { category: 'tools', ids: ['tools'] },
     { category: 'troubleshooting', ids: ['troubleshooting'] },
     { category: 'ui', ids: ['ui', 'ui-data'] },
-    { category: 'workflow', ids: ['workflow'] },
+    { category: 'workflow', ids: ['local-testing', 'workflow'] },
   ])
 
   const files = readdirSync(hostDocsDir)

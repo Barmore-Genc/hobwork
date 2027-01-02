@@ -31,11 +31,12 @@ export function registerSshKeyTools(
   const connect = ssh
     ? `ssh -p ${ssh.port} <hob>/<branch>@${ssh.host}`
     : 'the SSH gateway, which is turned off on this Hobwork host'
+  const clone = ssh ? `git clone ssh://git@${ssh.host}:${ssh.port}/<hob>.git` : 'git over SSH'
 
   server.registerTool(
     'add_ssh_key',
     {
-      description: `Register an SSH public key for yourself, so you can open a persistent shell in a branch workspace with ${connect}. Use it for multi-file work, long commands or when you prefer your own shell to one-off bash calls. If you have no key, create a dedicated one with ssh-keygen -t ed25519 -N "" -f ~/.ssh/hobwork_ed25519 and pass its .pub file. The user sees the key and its name on the Agent access page. Revoking the access you use now also revokes this key.`,
+      description: `Register an SSH public key for yourself, so you can open a persistent shell in a branch workspace with ${connect}, and clone, fetch and push hob repositories with git over SSH (${clone}; get_hob returns gitSshUrl). Use it when you cannot check out the repository and work locally, to run what only the workspace VM has (the canonical builder for container and Wasm hobs, hobwork docs), or when you prefer your own shell to one-off bash calls. If you have no key, create a dedicated one with ssh-keygen -t ed25519 -N "" -f ~/.ssh/hobwork_ed25519 and pass its .pub file. The user sees the key and its name on the Agent access page. Revoking the access you use now also revokes this key.`,
       inputSchema: {
         name: z
           .string()
@@ -47,7 +48,9 @@ export function registerSshKeyTools(
     ({ name, public_key }) => {
       try {
         const key = addSshKey(host.db, agent.id, name, public_key, { via: 'agent', credential: agent.credential })
-        return text(`Added SSH key "${key.name}" (${key.fingerprint}). Connect with ${connect}.`)
+        return text(
+          `Added SSH key "${key.name}" (${key.fingerprint}). Connect with ${connect}${ssh ? `, or use git over SSH with ${clone}` : ''}.`,
+        )
       } catch (err) {
         if (err instanceof SshKeyError) return { ...text(err.message), isError: true }
         throw err

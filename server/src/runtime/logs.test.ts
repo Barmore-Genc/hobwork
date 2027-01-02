@@ -84,6 +84,12 @@ test('wakes waiters when lines arrive', async () => {
   expect(Date.now() - started).toBeGreaterThanOrEqual(40)
 })
 
+test('names the crash that interrupted an invocation', () => {
+  const id = invocation()
+  failInterruptedInvocations(host, 'Error: boom')
+  expect(getInvocation(host, id)).toMatchObject({ error: 'Interrupted by a host restart after a crash: Error: boom' })
+})
+
 test('fails invocations interrupted by a restart and prunes old invocations', async () => {
   const id = invocation()
   failInterruptedInvocations(host)

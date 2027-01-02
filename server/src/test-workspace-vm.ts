@@ -38,7 +38,6 @@ export function hostWorkspaceVm(host: Host, workspace: Workspace): ExecWorkspace
           env: {
             ...process.env,
             PATH: `${toolsBin()}:${process.env.PATH}`,
-            HOBWORK_GIT_DIR: workspace.gitDir,
             GIT_CONFIG_COUNT: '1',
             GIT_CONFIG_KEY_0: `url.${repo}.insteadOf`,
             GIT_CONFIG_VALUE_0: `http://${INTERNAL_HOST}/git/${workspace.project}.git`,
@@ -66,7 +65,7 @@ export function hostWorkspaceVm(host: Host, workspace: Workspace): ExecWorkspace
 
 // The migrations of a checkout directory, read the way the host reads them from a workspace VM.
 export function migrationsOf(host: Host, dir: string): () => Promise<Migration[]> {
-  const workspace = { project: 'filament', dir, gitDir: '' } as Workspace
+  const workspace = { project: 'filament', dir } as Workspace
   return () => readMigrationsFromWorkspace(hostWorkspaceVm(host, workspace))
 }
 

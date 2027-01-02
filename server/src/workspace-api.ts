@@ -145,6 +145,12 @@ export function createWorkspaceApi(options: {
     return { output: found.length ? truncateMiddle(found.map(formatInvocation).join('\n')) : 'No invocations yet', ok: true }
   }
 
+  // The credential helper in the workspace asks for a token git can use on the
+  // branch's remote, good for a short time and only for that remote.
+  function gitCredential({ project, branch, agent }: Context): CliResult {
+    return { output: workspaces.gitSession(project, branch, agent), ok: true }
+  }
+
   const routes: Record<string, (ctx: Context) => Promise<CliResult> | CliResult> = {
     'GET /v1/workspace/status': status,
     'GET /v1/workspace/diff': diff,
@@ -154,6 +160,7 @@ export function createWorkspaceApi(options: {
     'GET /v1/workspace/invocations': invocations,
     'POST /v1/workspace/build': (ctx) => buildScript(ctx, 'build'),
     'POST /v1/workspace/test': (ctx) => buildScript(ctx, 'test'),
+    'POST /v1/workspace/git-credential': gitCredential,
   }
 
   const workspaceGit = createWorkspaceGit({ host, workspaces })

@@ -1,0 +1,25 @@
+{
+  "fill-specializations" : [
+    { "value" : { "solid" : "srgb:0.03922,0.06275,0.12549,1.00000" } },
+    { "appearance" : "dark", "value" : { "solid" : "srgb:0.03922,0.06275,0.12549,1.00000" } }
+  ],
+  "groups" : [
+    {
+      "layers" : [
+        { "image-name" : "house.svg", "name" : "House" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    },
+    {
+      "layers" : [
+        { "image-name" : "frame.svg", "name" : "Border" }
+      ],
+      "shadow" : { "kind" : "neutral", "opacity" : 0.5 },
+      "translucency" : { "enabled" : false, "value" : 0.5 }
+    }
+  ],
+  "supported-platforms" : {
+    "squares" : "shared"
+  }
+}

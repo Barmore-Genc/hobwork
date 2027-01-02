@@ -42,6 +42,8 @@ struct ShareView: View {
                     if !isSent {
                         ToolbarItem(placement: .cancellationAction) {
                             Button("Cancel", action: cancel)
+                                // The bar's tap area is 44 points tall; VoiceOver was told only 36.
+                                .contentShape(.accessibility, Rectangle().inset(by: -4))
                         }
                     }
                 }
@@ -171,7 +173,7 @@ private struct SharedSummary: View {
     var body: some View {
         if let url = items.url {
             Label(url.host() ?? url.absoluteString, systemImage: "link")
-                .lineLimit(1)
+                .lineLimit(3)
         }
         if let text = items.text {
             Label(text, systemImage: "text.alignleft")
@@ -179,7 +181,7 @@ private struct SharedSummary: View {
         }
         ForEach(items.files, id: \.file) { file in
             Label {
-                Text(file.name).lineLimit(1)
+                Text(file.name).lineLimit(3)
                 Text(ByteCountFormatter.string(fromByteCount: Int64(file.size), countStyle: .file))
                     .foregroundStyle(.secondary)
             } icon: {

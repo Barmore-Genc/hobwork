@@ -337,6 +337,18 @@ final class WebController: NSObject {
         }
     }
 
+    /// For Try Again while the first page still hasn't loaded: asks for the same page again.
+    func loadAgain() {
+        signInAttempts = 0
+        opening?.cancel()
+        if let url = webView.url, url.absoluteString != "about:blank" {
+            webView.stopLoading()
+            webView.load(URLRequest(url: url))
+        } else {
+            startOpening(currentPath ?? home)
+        }
+    }
+
     /// For Try Again over a blank page. One that has drawn since the last look is uncovered
     /// as it is, so nothing on it is lost.
     func tryAgain() async {

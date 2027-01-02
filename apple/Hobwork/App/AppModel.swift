@@ -275,6 +275,7 @@ final class AppModel {
         connection = nil
         if let host = pairing?.host { push.forget(host: host) }
         StoredPairing.remove()
+        notifier.opened()
         owner = nil
         events.removeAll()
         #if os(iOS)

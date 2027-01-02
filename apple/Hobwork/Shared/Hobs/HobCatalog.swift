@@ -70,6 +70,14 @@ struct WidgetContent: Codable, Equatable, Sendable {
     /// ISO 8601.
     var refreshAt: String?
 
+    /// The one line a control has room for: the subtitle, else the first line of the list,
+    /// else the title.
+    var statusLine: String {
+        if let subtitle, !subtitle.isEmpty { return subtitle }
+        if let line = lines?.first { return [line.text, line.detail].compactMap(\.self).joined(separator: " ") }
+        return title
+    }
+
     func nextRefresh(after now: Date) -> Date {
         guard let date = refreshAt.flatMap(ISODate.parse), date > now else { return now.addingTimeInterval(Self.refreshInterval) }
         return date

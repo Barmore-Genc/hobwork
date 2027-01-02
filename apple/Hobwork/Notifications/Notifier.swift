@@ -22,16 +22,37 @@ final class Notifier: NSObject, CapabilityHandler {
 
     private let center: UNUserNotificationCenter
     private let handled: HandledPushLog
+    private let unread: UnreadAlerts
     /// Set by the app model; called for taps and action buttons.
     var onResponse: ((Response) async -> Void)?
     /// Set by the app model; called with the nonce of a relay proof push shown in the foreground.
     var onProof: ((String) -> Void)?
 
-    init(center: UNUserNotificationCenter = .current(), handled: HandledPushLog = HandledPushLog()) {
+    init(
+        center: UNUserNotificationCenter = .current(),
+        handled: HandledPushLog = HandledPushLog(),
+        unread: UnreadAlerts = UnreadAlerts()
+    ) {
         self.center = center
         self.handled = handled
+        self.unread = unread
         super.init()
         center.delegate = self
+        // Opening the app is reading its alerts.
+        NotificationCenter.default.addObserver(self, selector: #selector(opened), name: Self.becameActive, object: nil)
+    }
+
+    private static var becameActive: Notification.Name {
+        #if os(macOS)
+            NSApplication.didBecomeActiveNotification
+        #else
+            UIApplication.didBecomeActiveNotification
+        #endif
+    }
+
+    @objc func opened() {
+        unread.clear()
+        UnreadAlerts.show(0, on: center)
     }
 
     func requestAuthorization() async {
@@ -63,7 +84,7 @@ final class Notifier: NSObject, CapabilityHandler {
             guard let ids = args?["ids"]?.arrayValue?.compactMap(\.stringValue) else {
                 throw CallError(code: "bad_request", message: "notifications.withdraw needs ids")
             }
-            Self.withdraw(ids, from: center)
+            Self.withdraw(ids, from: center, unread: unread)
             return .object([:])
         default:
             throw CallError(code: "unsupported", message: "Unknown method notifications.\(method)")
@@ -87,6 +108,7 @@ final class Notifier: NSObject, CapabilityHandler {
         if let thread = notification.thread ?? notification.project { content.threadIdentifier = thread }
         content.userInfo = [NotificationPayload.userInfoKey: notification.payload.userInfoValue]
         content.categoryIdentifier = await NotificationCategories.register(notification.payload)
+        content.badge = NSNumber(value: unread.arrived(notification.id))
         var shown: UNNotificationContent = content
         if let hob = HobSender.hob(icon: notification.icon, project: notification.project),
            let icon = await HobSender.icon(hob) {
@@ -99,6 +121,7 @@ final class Notifier: NSObject, CapabilityHandler {
         }
         // A push of the same notification, when the host also sent one, is then dropped.
         handled.claim(NotificationPayload.handledKey(id: notification.id, revision: notification.revision))
+        AlertRefresh.reloadAll()
         return .object(["id": .string(notification.id)])
     }
 
@@ -108,8 +131,13 @@ final class Notifier: NSObject, CapabilityHandler {
     }
 
     /// Removes notifications a hob withdrew, shown or not yet shown.
-    nonisolated static func withdraw(_ ids: [String], from center: UNUserNotificationCenter = .current()) {
+    nonisolated static func withdraw(
+        _ ids: [String],
+        from center: UNUserNotificationCenter = .current(),
+        unread: UnreadAlerts = UnreadAlerts()
+    ) {
         guard !ids.isEmpty else { return }
+        UnreadAlerts.show(unread.removed(ids), on: center)
         center.removeDeliveredNotifications(withIdentifiers: ids)
         center.removePendingNotificationRequests(withIdentifiers: ids)
     }
@@ -157,7 +185,10 @@ extension Notifier: UNUserNotificationCenterDelegate {
         let content = notification.request.content
         let proof: String? = if case let .proof(nonce)? = RelayPush(userInfo: content.userInfo) { nonce } else { nil }
         let options = proof == nil ? Self.presentation(for: content) : []
+        let id = NotificationPayload(userInfo: content.userInfo)?.id
         Self.complete(MainCompletion(completionHandler), with: options) {
+            // Shown with the app open, so it is not unread.
+            if let id { self.seen(id) }
             if let proof { self.proofArrived(proof) }
         }
     }
@@ -170,6 +201,10 @@ extension Notifier: UNUserNotificationCenterDelegate {
         var options: UNNotificationPresentationOptions = content.interruptionLevel == .passive ? [.list] : [.banner, .list]
         if content.sound != nil, content.interruptionLevel != .passive { options.insert(.sound) }
         return options
+    }
+
+    private func seen(_ id: String) {
+        UnreadAlerts.show(unread.removed([id]), on: center)
     }
 
     private func proofArrived(_ nonce: String) {

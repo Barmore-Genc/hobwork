@@ -175,6 +175,7 @@
                 // indicator itself. Still ends above the keyboard.
                 WebView(webView: web.webView)
                     .ignoresSafeArea(.container, edges: .bottom)
+                if !web.hasLoaded, web.loadError == nil { PageLoadingView(web: web) }
                 if web.isBlank { BlankPageView(web: web) }
                 if let error = web.loadError {
                     ContentUnavailableView {
@@ -187,6 +188,43 @@
                     }
                     .background(.background)
                 }
+            }
+        }
+    }
+
+    /// Covers the page until the first one loads, so a slow start is never a plain white
+    /// screen, and offers a way on when it takes long.
+    struct PageLoadingView: View {
+        static let slowAfter: Duration = .seconds(15)
+
+        let web: WebController
+        var slowAfter = Self.slowAfter
+        @State private var slow = false
+
+        var body: some View {
+            Group {
+                if slow {
+                    ContentUnavailableView {
+                        Label("Still loading", systemImage: "hourglass")
+                    } description: {
+                        Text("Your Hobwork host is slow to answer.")
+                    } actions: {
+                        Button("Try Again") {
+                            slow = false
+                            web.loadAgain()
+                        }
+                        .buttonStyle(FamilyPrimaryButton())
+                    }
+                } else {
+                    ProgressView("Loading")
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(.background)
+            .task(id: slow) {
+                guard !slow else { return }
+                try? await Task.sleep(for: slowAfter)
+                if !Task.isCancelled { slow = true }
             }
         }
     }

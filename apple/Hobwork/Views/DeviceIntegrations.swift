@@ -24,7 +24,9 @@
             let items = hobs.map { hob -> CSSearchableItem in
                 let attributes = CSSearchableItemAttributeSet(contentType: .content)
                 attributes.title = HobGrid.displayName(hob.hob)
-                attributes.contentDescription = "Hob in Hobwork"
+                let summary = HobGrid.summary(hob.hob)
+                attributes.contentDescription = summary ?? "Hob in Hobwork"
+                attributes.keywords = [hob.hob, "Hobwork"] + (summary.map { $0.components(separatedBy: CharacterSet.letters.inverted).filter { $0.count > 2 } } ?? [])
                 return CSSearchableItem(uniqueIdentifier: HobGrid.spotlightIdentifier(hob.hob), domainIdentifier: "hobs", attributeSet: attributes)
             }
             let index = CSSearchableIndex.default()

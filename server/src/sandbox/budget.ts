@@ -70,7 +70,7 @@ export function memorySize(memoryMb: number): string {
   return memoryMb % 1024 === 0 ? `${memoryMb / 1024}G` : `${memoryMb}M`
 }
 
-export type VmBudget = { memoryMb: number; cpus: number; waitMs: number }
+export type VmBudget = { memoryMb: number; cpus: number; waitMs: number; runtimeReserveMb: number }
 
 const DEFAULT_WAIT_SECONDS = 60
 
@@ -117,7 +117,8 @@ export function loadVmBudget(
   const waitSeconds = env.HOBWORK_VM_WAIT_SECONDS
     ? positiveInteger('HOBWORK_VM_WAIT_SECONDS', env.HOBWORK_VM_WAIT_SECONDS)
     : DEFAULT_WAIT_SECONDS
-  return { memoryMb, cpus: vcpus, waitMs: waitSeconds * 1000 }
+  // A quarter is kept for main runtimes, so builds and workspaces cannot fill the host.
+  return { memoryMb, cpus: vcpus, waitMs: waitSeconds * 1000, runtimeReserveMb: Math.floor(memoryMb / 4) }
 }
 
 const DEFAULT_MEMORY_OVERCOMMIT = 2

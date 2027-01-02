@@ -36,6 +36,10 @@ export type Clock = {
 export type SchedulerOptions = {
   memoryMb: number
   cpus: number
+  // Memory only main runtimes may use. Builds, pipeline runs, previews and
+  // workspaces together stay within the rest, since a busy one cannot be stopped
+  // and enough of them would leave no room to start a hob.
+  runtimeReserveMb?: number
   // How long a request waits before it fails with HostBusyError.
   waitMs: number
   // How often a blocked request looks again for idle VMs.
@@ -89,13 +93,18 @@ export function createVmScheduler(options: SchedulerOptions) {
   let seq = 0
   let cancelRetry: (() => void) | undefined
 
-  function used() {
-    let memoryMb = 0
-    let cpus = 0
-    for (const { request } of held) {
-      memoryMb += request.memoryMb
-      cpus += request.cpus
+  function sum(entries: Iterable<Held>) {
+    const total = { memoryMb: 0, cpus: 0, otherMemoryMb: 0 }
+    for (const { request } of entries) {
+      total.memoryMb += request.memoryMb
+      total.cpus += request.cpus
+      if (request.kind !== 'runtime') total.otherMemoryMb += request.memoryMb
     }
+    return total
+  }
+
+  function used() {
+    const { memoryMb, cpus } = sum(held)
     return { memoryMb, cpus }
   }
 
@@ -111,12 +120,23 @@ export function createVmScheduler(options: SchedulerOptions) {
     return projects
   }
 
-  function fits(request: VmRequest, extraFree = { memoryMb: 0, cpus: 0 }): boolean {
+  function fitsHost(request: VmRequest, extraFree = { memoryMb: 0, cpus: 0 }): boolean {
     const now = used()
     return (
       now.memoryMb + request.memoryMb <= options.memoryMb + extraFree.memoryMb &&
       now.cpus + request.cpus <= options.cpus + extraFree.cpus
     )
+  }
+
+  // One VM bigger than what is left beside the reserve still runs, on its own.
+  function fitsBesideReserve(request: VmRequest, extraFreeMb = 0): boolean {
+    if (request.kind === 'runtime') return true
+    const limit = Math.max(options.memoryMb - (options.runtimeReserveMb ?? 0), request.memoryMb)
+    return sum(held).otherMemoryMb + request.memoryMb <= limit + extraFreeMb
+  }
+
+  function fits(request: VmRequest): boolean {
+    return fitsHost(request) && fitsBesideReserve(request)
   }
 
   function grant(waiter: Waiter) {
@@ -183,17 +203,16 @@ export function createVmScheduler(options: SchedulerOptions) {
   function reclaimFor(waiter: Waiter) {
     const { reclaim } = options
     if (!reclaim) return
-    const pending = { memoryMb: 0, cpus: 0 }
-    for (const entry of held) {
-      if (!entry.reclaiming) continue
-      pending.memoryMb += entry.request.memoryMb
-      pending.cpus += entry.request.cpus
-    }
+    const pending = sum([...held].filter((entry) => entry.reclaiming))
     for (const entry of reclaimCandidates(waiter)) {
-      if (fits(waiter.request, pending)) return
+      const hostHasRoom = fitsHost(waiter.request, pending)
+      if (hostHasRoom && fitsBesideReserve(waiter.request, pending.otherMemoryMb)) return
+      // Stopping a main runtime does not make room beside the reserve.
+      if (hostHasRoom && entry.request.kind === 'runtime') continue
       entry.reclaiming = true
       pending.memoryMb += entry.request.memoryMb
       pending.cpus += entry.request.cpus
+      if (entry.request.kind !== 'runtime') pending.otherMemoryMb += entry.request.memoryMb
       void reclaim(entry.request)
         .catch(() => false)
         .then((stopped) => {

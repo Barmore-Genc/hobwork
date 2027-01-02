@@ -38,11 +38,14 @@ const vm = (kind: VmRequest['kind'], project: string, memoryMb = 1000, extra: Pa
   ...extra,
 })
 
-function setup(options: { memoryMb?: number; reclaim?: (request: Readonly<VmRequest>) => Promise<boolean> } = {}) {
+function setup(
+  options: { memoryMb?: number; runtimeReserveMb?: number; reclaim?: (request: Readonly<VmRequest>) => Promise<boolean> } = {},
+) {
   const time = fakeClock()
   const scheduler = createVmScheduler({
     memoryMb: options.memoryMb ?? 3000,
     cpus: 100,
+    runtimeReserveMb: options.runtimeReserveMb,
     waitMs: 60_000,
     retryMs: 5_000,
     clock: time.clock,
@@ -257,4 +260,53 @@ test('stops the longest idle workspace before other VMs when a runtime needs roo
   leases.set('old', await scheduler.acquire(vm('workspace', 'old', 800)))
   await scheduler.acquire(vm('runtime', 'live', 500))
   expect(stopped).toEqual(['old'])
+})
+
+test('keeps room for a main runtime when builds and workspaces are all busy', async () => {
+  const { scheduler, acquire, granted } = setup({ memoryMb: 4000, runtimeReserveMb: 1000, reclaim: async () => false })
+  await acquire(vm('workspace', 'a'), 'workspace')
+  await acquire(vm('build', 'b'), 'build')
+  await acquire(vm('pipeline', 'c'), 'pipeline')
+  void acquire(vm('preview', 'd'), 'preview')
+  void acquire(vm('runtime', 'e'), 'runtime')
+  await settle()
+  expect(granted).toEqual(['workspace', 'build', 'pipeline', 'runtime'])
+  expect(scheduler.snapshot().used.memoryMb).toBe(4000)
+})
+
+test('lets main runtimes use the whole budget', async () => {
+  const { acquire, granted } = setup({ memoryMb: 2000, runtimeReserveMb: 1000 })
+  await acquire(vm('runtime', 'a'), 'a')
+  await acquire(vm('runtime', 'b'), 'b')
+  expect(granted).toEqual(['a', 'b'])
+})
+
+test('runs one build bigger than what is left beside the reserve, on its own', async () => {
+  const { scheduler, acquire, granted } = setup({ memoryMb: 2000, runtimeReserveMb: 1000 })
+  const big = await scheduler.acquire(vm('build', 'a', 1500))
+  void acquire(vm('workspace', 'b', 500), 'workspace')
+  await settle()
+  expect(granted).toEqual([])
+  big.release()
+  await settle()
+  expect(granted).toEqual(['workspace'])
+})
+
+test('does not stop runtimes for a build that only the reserve holds back', async () => {
+  const stopped: string[] = []
+  const { scheduler, acquire, granted } = setup({
+    memoryMb: 4000,
+    runtimeReserveMb: 2000,
+    reclaim: async ({ project }) => {
+      stopped.push(project)
+      return false
+    },
+  })
+  await scheduler.acquire(vm('runtime', 'live'))
+  await scheduler.acquire(vm('pipeline', 'a'))
+  await scheduler.acquire(vm('pipeline', 'b'))
+  void acquire(vm('build', 'new'), 'build')
+  await settle()
+  expect(stopped).toEqual([])
+  expect(granted).toEqual([])
 })

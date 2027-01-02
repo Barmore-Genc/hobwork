@@ -65,10 +65,10 @@ test('parses memory sizes', () => {
 
 test('derives the budget from the machine and takes env overrides', () => {
   const machine = { totalMemoryMb: 16_384, cpuCount: 8 }
-  expect(loadVmBudget({}, machine)).toEqual({ memoryMb: 12_288, cpus: 16, waitMs: 60_000 })
+  expect(loadVmBudget({}, machine)).toEqual({ memoryMb: 12_288, cpus: 16, waitMs: 60_000, runtimeReserveMb: 3_072 })
   expect(
     loadVmBudget({ HOBWORK_VM_MEMORY_MB: '4096', HOBWORK_VM_CPUS: '6', HOBWORK_VM_WAIT_SECONDS: '5' }, machine),
-  ).toEqual({ memoryMb: 4096, cpus: 6, waitMs: 5000 })
+  ).toEqual({ memoryMb: 4096, cpus: 6, waitMs: 5000, runtimeReserveMb: 1024 })
   expect(() => loadVmBudget({ HOBWORK_VM_CPUS: '0' }, machine)).toThrow('HOBWORK_VM_CPUS')
 })
 

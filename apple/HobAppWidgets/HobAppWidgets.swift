@@ -6,8 +6,26 @@ struct HobAppWidgets: WidgetBundle {
     var body: some Widget {
         HobAppWidget()
         HobLiveActivity()
+        #if HOB_WICKULA
+            LightCandleControl()
+        #endif
     }
 }
+
+#if HOB_WICKULA
+    /// "Light a candle" in Control Center, on the Lock Screen or on the Action Button.
+    struct LightCandleControl: ControlWidget {
+        var body: some ControlWidgetConfiguration {
+            StaticControlConfiguration(kind: "dev.bgenc.hob.wickula.light") {
+                ControlWidgetButton(action: LightCandleIntent()) {
+                    Label("Light a Candle", systemImage: "flame.fill")
+                }
+            }
+            .displayName("Light a Candle")
+            .description("Opens Wickula at the candle to light next.")
+        }
+    }
+#endif
 
 /// The hob app's widget: the title and lines its page last set with `native.widgets.set`.
 struct HobAppWidget: Widget {

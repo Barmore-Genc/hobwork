@@ -82,7 +82,7 @@ final class Notifier: NSObject, CapabilityHandler {
         let content = UNMutableNotificationContent()
         content.title = notification.title
         if let body = notification.body { content.body = body }
-        content.sound = notification.sound == "none" || notification.level == .passive ? nil : .default
+        content.sound = notification.level == .passive ? nil : AlertSound.sound(notification.sound)
         content.interruptionLevel = notification.level
         if let thread = notification.thread ?? notification.project { content.threadIdentifier = thread }
         content.userInfo = [NotificationPayload.userInfoKey: notification.payload.userInfoValue]

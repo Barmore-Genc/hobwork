@@ -117,6 +117,7 @@ _hob-app-assets hob:
         [ -n "${!key:-}" ] || { echo "$settings has no $key." >&2; exit 1; }
     done
     cp "$icon" HobApp/Assets.xcassets/AppIcon.appiconset/AppIcon.png
+    xcrun swift scripts/tinted-icon.swift "$icon" HobApp/Assets.xcassets/AppIcon.appiconset/AppIcon-tinted.png
     # The launch screen and the loading view show the hob's icon on its own background, so
     # there is no white flash before the page draws. The launch screen draws the image at its
     # own size: 288 pixels at 3x is 96 points, the size the loading view uses.

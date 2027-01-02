@@ -49,7 +49,9 @@ struct PermissionsTests {
         #expect(PermissionMapping.photos(.limited) == .allowed)
         #expect(PermissionMapping.photos(.denied) == .denied)
         #expect(PermissionMapping.photos(.notDetermined) == .notAsked)
+        #if os(iOS)
         #expect(PermissionMapping.location(.authorizedWhenInUse) == .allowed)
+        #endif
         #expect(PermissionMapping.location(.denied) == .denied)
         #expect(PermissionMapping.location(.notDetermined, hasPurpose: false) == .unavailable)
         #expect(PermissionMapping.timeSensitive(.enabled, authorization: .authorized) == .allowed)

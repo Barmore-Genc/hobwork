@@ -15,6 +15,13 @@
 
         let opened = Opened()
 
+        @Test func `the light a candle control opens Wickula's light page`() throws {
+            var pages: [String] = []
+            let wickula = HobAppLinks(hob: "wickula", openPage: { pages.append($0) }, openElsewhere: { _ in })
+            wickula.take(try #require(HobLink.lightCandle))
+            #expect(pages == ["/?open=light"])
+        }
+
         func links() -> HobAppLinks {
             HobAppLinks(
                 hob: "spools",

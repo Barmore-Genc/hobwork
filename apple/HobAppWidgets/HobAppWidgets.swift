@@ -6,6 +6,7 @@ struct HobAppWidgets: WidgetBundle {
     var body: some Widget {
         HobAppWidget()
         HobLiveActivity()
+        AlarmLiveActivity()
         #if HOB_WICKULA
             LightCandleControl()
         #endif

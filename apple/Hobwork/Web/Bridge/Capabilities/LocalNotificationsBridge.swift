@@ -39,11 +39,11 @@ final class LocalNotificationsBridge: BridgeCapability {
         switch await center.notificationSettings().authorizationStatus {
         case .notDetermined:
             let allowed = (try? await center.requestAuthorization(options: [.alert, .sound, .badge])) ?? false
-            if !allowed { throw BridgeError.denied("Notifications are turned off for Hobwork on this device") }
+            if !allowed { throw BridgeError.denied("Notifications are turned off for \(AppName.current). Turn them on in the Settings app.") }
         case let status where status.allowsNotifications:
             return
         default:
-            throw BridgeError.denied("Notifications are turned off for Hobwork on this device")
+            throw BridgeError.denied("Notifications are turned off for \(AppName.current). Turn them on in the Settings app.")
         }
     }
 

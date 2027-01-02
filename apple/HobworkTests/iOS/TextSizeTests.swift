@@ -33,14 +33,11 @@ struct TextSizeTests {
     }
 
     @Test func theScriptSetsTheTextSizeAdjust() {
-        #expect(
-            WebController.textSizeScript(percent: 100)
-                == "document.documentElement.style.webkitTextSizeAdjust = \"100%\""
-        )
-        #expect(
-            WebController.textSizeScript(percent: 310)
-                == "document.documentElement.style.webkitTextSizeAdjust = \"310%\""
-        )
+        for percent in [100, 310] {
+            let script = WebController.textSizeScript(percent: percent)
+            #expect(script.contains("'\(percent)%'"))
+            #expect(script.contains("webkitTextSizeAdjust"))
+        }
     }
 
     @Test func pinchZoomIsOffInsideTheApp() {

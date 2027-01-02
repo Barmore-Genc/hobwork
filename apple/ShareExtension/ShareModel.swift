@@ -22,6 +22,11 @@ final class ShareModel {
         return ShareMatch.problem(for: option.target, payload: payload)
     }
 
+    /// What the chosen target will not get.
+    var leftOut: [String] {
+        selected.map { ShareMatch.leftOut(for: $0.target, items: items) } ?? []
+    }
+
     @ObservationIgnored var finish: () -> Void = {}
     @ObservationIgnored private var task: Task<Void, Never>?
     @ObservationIgnored private let folder = FileManager.default.temporaryDirectory.appending(path: "share-\(UUID().uuidString)", directoryHint: .isDirectory)
@@ -65,6 +70,7 @@ final class ShareModel {
         guard let option = selected, let api = HostAPI.stored, let payload = ShareMatch.payload(for: option.target, items: items),
               problem == nil
         else { return }
+        let missing = leftOut
         choices.remember(option)
         state = .sending(ShareProgress(stage: .uploading(file: 0), sent: 0, total: payload.files.reduce(0) { $0 + $1.size }))
         task = Task {
@@ -74,7 +80,8 @@ final class ShareModel {
                         if case .sending = self.state { self.state = .sending(progress) }
                     }
                 }
-                state = .sent(say ?? "Sent to \(option.target.title).")
+                let note = missing.isEmpty ? "" : "\nNot sent: \(missing.formatted(.list(type: .and)))."
+                state = .sent((say ?? "Sent to \(option.target.title).") + note)
                 cleanUp()
             } catch is CancellationError {
                 return

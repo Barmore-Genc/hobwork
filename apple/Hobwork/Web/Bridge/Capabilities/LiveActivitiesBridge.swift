@@ -32,7 +32,7 @@
                     throw BridgeError.unavailable("Live Activities can't be started from a branch preview")
                 }
                 guard activities.system.areEnabled else {
-                    throw BridgeError.denied("Live Activities are turned off for Hobwork. Turn them on in the Settings app.")
+                    throw BridgeError.denied("Live Activities are turned off for \(AppName.current). Turn them on in the Settings app.")
                 }
                 let answer = try await ask(hob, "start", nil, args)
                 guard let key = answer["id"]?.stringValue, let activity = answer["activity"] else {

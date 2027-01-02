@@ -66,7 +66,7 @@ final class LiveActivities: CapabilityHandler {
             staleDate: Self.date(arguments, "staleAt"),
             relevance: Self.number(arguments, "relevance")
         )
-        guard system.areEnabled else { throw CallError.notAuthorized("Live Activities are turned off for Hobwork on this device") }
+        guard system.areEnabled else { throw CallError.notAuthorized("Live Activities are turned off for \(AppName.current) on this device") }
         _ = await system.end(id: attributes.id, content: nil, dismissal: .immediate)
         do {
             return try .object(["activity": .string(system.start(attributes, content: content))])

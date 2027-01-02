@@ -198,8 +198,7 @@ final class WebDownloads: NSObject, WKDownloadDelegate {
             sheet.popoverPresentationController?.sourceView = view
             sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 0, height: 0)
             sheet.popoverPresentationController?.permittedArrowDirections = []
-            parent.present(sheet, animated: true)
-            return sheet.presentingViewController != nil
+            return Overlay.present(sheet, on: parent, onClose: done)
         }
     }
 #endif

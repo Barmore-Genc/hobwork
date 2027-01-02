@@ -10,6 +10,7 @@ enum ShareItemLoader {
         var url: URL?
         var text: String?
         var files: [SharedFileItem] = []
+        var skipped: [String] = []
         let providers = items.flatMap { $0.attachments ?? [] }
         for provider in providers {
             if url == nil, provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
@@ -17,15 +18,27 @@ enum ShareItemLoader {
                 url = await loadURL(provider)
                 if url != nil { continue }
             }
-            if let type = fileType(of: provider), let file = await copyFile(provider, type: type, into: folder) {
-                files.append(file)
+            if let type = fileType(of: provider) {
+                if let file = await copyFile(provider, type: type, into: folder) {
+                    files.append(file)
+                } else {
+                    skipped.append(provider.suggestedName ?? "a file that couldn't be read")
+                }
                 continue
             }
             if text == nil, provider.hasItemConformingToTypeIdentifier(UTType.plainText.identifier) {
                 text = await loadText(provider)
+                if text != nil { continue }
+            }
+            // A second link or text, or something that could not be read.
+            if provider.hasItemConformingToTypeIdentifier(UTType.url.identifier),
+               let other = await loadURL(provider) {
+                if other != url { skipped.append(other.host() ?? "another link") }
+            } else if !provider.registeredContentTypes.isEmpty {
+                skipped.append(provider.suggestedName ?? "an item that couldn't be read")
             }
         }
-        return SharedItems(url: url, text: text, files: files)
+        return SharedItems(url: url, text: text, files: files, skipped: skipped)
     }
 
     /// The type to read a file as: anything stored as data, but not plain text or links, which

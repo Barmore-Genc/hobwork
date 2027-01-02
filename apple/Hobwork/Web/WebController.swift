@@ -16,6 +16,10 @@ private let log = Logger(subsystem: "dev.bgenc.hobwork", category: "web")
 @Observable
 final class WebController: NSObject {
     private(set) var loadError: String?
+    /// Why the last page asked for did not open, shown over the page that stays.
+    var linkError: String?
+    /// The page last asked for, until one loads, so Try Again goes there.
+    @ObservationIgnored private var requested: URL?
     /// Whether a page has finished loading since `configure`, for a loading screen until then.
     private(set) var hasLoaded = false
     private(set) var canGoBack = false
@@ -90,17 +94,9 @@ final class WebController: NSObject {
     override init() {
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
-        #if os(iOS)
-            // Page text follows the phone's text size (rule 5.14, native-feel A3).
-            configuration.userContentController.addUserScript(
-                WKUserScript(
-                    source: Self.textSizeScript(percent: Self.currentTextSizePercent()),
-                    injectionTime: .atDocumentStart,
-                    forMainFrameOnly: true
-                )
-            )
-        #endif
-        let gatekeeper = BridgeGatekeeper(store: DefaultsPermissionStore(), prompter: AlertPrompter())
+        let store: any BridgePermissionStore = PushSpace.hob == nil
+            ? DefaultsPermissionStore() : AskAgainPermissionStore(base: DefaultsPermissionStore())
+        let gatekeeper = BridgeGatekeeper(store: store, prompter: AlertPrompter())
         bridge = NativeBridge(controller: configuration.userContentController, gatekeeper: gatekeeper)
         let pageView = PageWebView(frame: .zero, configuration: configuration)
         webView = pageView
@@ -114,6 +110,14 @@ final class WebController: NSObject {
         super.init()
         pageView.onShown = { [weak self] in self?.shown() }
         #if os(iOS)
+            // Page text follows the phone's text size (rule 5.14, native-feel A3).
+            bridge.ownScripts = {
+                [WKUserScript(
+                    source: Self.textSizeScript(percent: Self.currentTextSizePercent()),
+                    injectionTime: .atDocumentStart,
+                    forMainFrameOnly: true
+                )]
+            }
             NotificationCenter.default.addObserver(
                 self,
                 selector: #selector(textSizeChanged),
@@ -195,7 +199,10 @@ final class WebController: NSObject {
             onLink?()
             opening?.cancel()
             dialogs.cancelAll()
+            closeOverlays()
             loadError = nil
+            linkError = nil
+            requested = url
             entryItem = nil
             fullScreen = policy.hobOrigin(of: url) != nil || url.path().hasPrefix("/p/")
             awaitingEntry = fullScreen
@@ -205,8 +212,16 @@ final class WebController: NSObject {
         }
     }
 
+    /// The scanner, a share sheet and the like would hide the page a tapped alert asks for.
+    private func closeOverlays() {
+        #if os(iOS)
+            Overlay.closeAll()
+        #endif
+    }
+
     /// For a link that goes to the hob page already open.
     func enterFullScreen() {
+        closeOverlays()
         onLink?()
         entryItem = webView.backForwardList.currentItem
         fullScreen = true
@@ -242,7 +257,8 @@ final class WebController: NSObject {
         /// In-app Safari, which never hands the link back to the app as a universal link would.
         func openInSafari(_ url: URL) {
             guard let parent = bridgeViewController else { return openOutside(url) }
-            parent.present(SFSafariViewController(url: url), animated: true)
+            let safari = SFSafariViewController(url: url)
+            if !Overlay.present(safari, on: parent, onClose: {}) { openOutside(url) }
         }
     #endif
 
@@ -277,15 +293,28 @@ final class WebController: NSObject {
             ))
         }
 
-        /// The script that sets the page's text scale.
+        /// The script that sets the page's text scale. A page that sizes its own root font
+        /// from the phone's text size is left to do it, or its text would be scaled twice.
         nonisolated static func textSizeScript(percent: Int) -> String {
-            "document.documentElement.style.webkitTextSizeAdjust = \"\(percent)%\""
+            """
+            (() => {
+              const root = document.documentElement
+              const apply = () => {
+                const want = root.style.fontSize ? '100%' : '\(percent)%'
+                if (root.style.webkitTextSizeAdjust !== want) root.style.webkitTextSizeAdjust = want
+              }
+              window.__hobworkTextSize?.disconnect()
+              window.__hobworkTextSize = new MutationObserver(apply)
+              window.__hobworkTextSize.observe(root, { attributes: true, attributeFilter: ['style'] })
+              apply()
+            })()
+            """
         }
 
         /// The person changed the phone's text size while a page is open.
         @objc private func textSizeChanged() {
-            let percent = Self.currentTextSizePercent()
-            webView.evaluateJavaScript(Self.textSizeScript(percent: percent))
+            bridge.installScripts()
+            webView.evaluateJavaScript(Self.textSizeScript(percent: Self.currentTextSizePercent()))
         }
     #endif
 
@@ -325,9 +354,22 @@ final class WebController: NSObject {
         }
     }
 
+    /// Asks again for a page that did not open.
+    func retryRequested() {
+        linkError = nil
+        guard let requested else { return }
+        if requested.host == policy?.host.host {
+            startOpening(pathAndQuery(of: requested))
+        } else {
+            open(link: requested.absoluteString)
+        }
+    }
+
     func refresh() {
         signInAttempts = 0
-        if loadError != nil || webView.url == nil || webView.url?.absoluteString == "about:blank" {
+        if loadError != nil, requested != nil {
+            retryRequested()
+        } else if loadError != nil || webView.url == nil || webView.url?.absoluteString == "about:blank" {
             startOpening(currentPath ?? home)
         } else if isBlank {
             // What the page is missing may be what is cached.
@@ -352,6 +394,8 @@ final class WebController: NSObject {
     /// For Try Again over a blank page. One that has drawn since the last look is uncovered
     /// as it is, so nothing on it is lost.
     func tryAgain() async {
+        // A first load that is stuck: reload() would have nothing to reload.
+        guard hasLoaded else { return loadAgain() }
         await checkDrawn()
         if hasDrawn { return }
         refresh()
@@ -494,6 +538,8 @@ final class WebController: NSObject {
         downloads.removeAll()
         hasLoaded = false
         forgetPage()
+        requested = nil
+        linkError = nil
         policy = nil
         bridge.configure(policy: nil)
         requestWebSession = nil
@@ -519,6 +565,8 @@ final class WebController: NSObject {
     private func open(path: String) async {
         guard let policy, let url = policy.url(forPath: path) else { return }
         loadError = nil
+        linkError = nil
+        requested = url
         let signedIn = await hasSessionCookie()
         if Task.isCancelled { return }
         if signedIn {
@@ -546,7 +594,7 @@ final class WebController: NSObject {
             onUnauthorized?()
         } catch {
             if Task.isCancelled { return }
-            loadError = PlainError.text(error)
+            couldNotOpen(PlainError.text(error))
         }
     }
 
@@ -634,8 +682,19 @@ final class WebController: NSObject {
         // Cancelled loads, and loads the navigation policy handed elsewhere
         // (WebKitErrorFrameLoadInterruptedByPolicyChange), are not failures.
         if error.code == NSURLErrorCancelled || (error.domain == "WebKitErrorDomain" && error.code == 102) { return }
-        loadError = PlainError.text(error)
-        isBlank = false
+        if let url = error.userInfo[NSURLErrorFailingURLErrorKey] as? URL { requested = url }
+        couldNotOpen(PlainError.text(error))
+    }
+
+    /// A page that works stays on screen; only without one does the error take its place.
+    private func couldNotOpen(_ reason: String) {
+        if hasLoaded, !isBlank, loadError == nil {
+            linkError = reason
+            awaitingEntry = false
+        } else {
+            loadError = reason
+            isBlank = false
+        }
     }
 }
 
@@ -746,6 +805,7 @@ extension WebController: WKNavigationDelegate {
             }
         #endif
         loadError = nil
+        requested = nil
         hasLoaded = true
         scheduleBlankCheck()
         checkSession()

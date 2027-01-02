@@ -28,12 +28,6 @@ struct HobShortcutQuery: EntityQuery {
     }
 }
 
-/// Where a Siri or Shortcuts request leaves the page it wants, until the app is in front.
-@MainActor
-enum HobShortcutHandoff {
-    static var pending: String?
-}
-
 struct OpenHobShortcutIntent: AppIntent {
     static let title: LocalizedStringResource = "Open a page"
     static let openAppWhenRun = true
@@ -50,7 +44,12 @@ struct OpenHobShortcutIntent: AppIntent {
     @MainActor
     func perform() async throws -> some IntentResult {
         let hob = Bundle.main.object(forInfoDictionaryKey: "HobworkHob") as? String ?? ""
-        HobShortcutHandoff.pending = HobShortcutList.file(hob: hob).read().first { $0.id == shortcut.id }?.url
+        // Opened now: the app may already be in front, and no scene change would follow.
+        if let page = HobShortcutList.file(hob: hob).read().first(where: { $0.id == shortcut.id })?.url,
+           let link = HobLink(hob: hob, path: page)
+        {
+            HobPageOpener.open(link)
+        }
         return .result()
     }
 }

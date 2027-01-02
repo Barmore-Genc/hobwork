@@ -160,6 +160,7 @@ struct HobAppView: View {
                     // only its bar shows (a hardware keyboard), so a page's bottom buttons stay in sight.
                     HobWebView(webView: model.web.webView)
                         .ignoresSafeArea(.container, edges: .bottom)
+                        .linkErrorAlert(model.web)
                     if !model.web.hasLoaded || model.web.isBlank, model.web.loadError == nil {
                         HobLoadingView(name: model.name, blank: model.web.isBlank, retry: { Task { await model.web.tryAgain() } })
                             .transition(.opacity)

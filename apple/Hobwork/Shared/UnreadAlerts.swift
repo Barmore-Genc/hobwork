@@ -4,7 +4,7 @@ import UserNotifications
 /// The number on the app icon: hob alerts that arrived since the app was last open. Kept by
 /// ID in the app group, so an alert sent twice counts once and a withdrawn one stops counting.
 struct UnreadAlerts: Sendable {
-    var file = SharedFile<[String]>(name: "unread-alerts.json", empty: [])
+    var file = SharedFile<[String]>(name: PushSpace.name("unread-alerts.json"), empty: [])
 
     /// Counts an alert and returns the number to show.
     @discardableResult

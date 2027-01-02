@@ -47,6 +47,6 @@ struct ShortcutsBridgeTests {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
         let model = try String(contentsOf: root.appending(path: "HobApp/HobAppModel.swift"), encoding: .utf8)
         #expect(model.contains("router.register(ShortcutsBridge(hob: hob)"))
-        #expect(model.contains("HobShortcutHandoff.pending"))
+        #expect(model.contains("openShortcut"))
     }
 }

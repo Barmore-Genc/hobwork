@@ -93,7 +93,7 @@ final class Notifier: NSObject, CapabilityHandler {
 
     private func send(_ notification: HobworkNotification) async throws -> JSONValue {
         guard await authorizationStatus().allowsNotifications else {
-            throw CallError(code: "not_authorized", message: "Notifications are turned off for Hobwork on this device")
+            throw CallError(code: "not_authorized", message: "Notifications are turned off for \(AppName.current) on this device")
         }
         // An update must not bring back a notification someone dismissed.
         if notification.update == true, !(await isShowing(notification.id)) {

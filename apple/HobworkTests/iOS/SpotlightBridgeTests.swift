@@ -250,7 +250,7 @@ struct SpotlightBridgeTests {
         #expect(try source("Hobwork/App/HobworkApp.swift").contains("delegate.model.openSearchResult(id)"))
         let hobApp = try source("HobApp/HobAppModel.swift")
         #expect(hobApp.contains("router.register(SpotlightBridge(hob: hob))"))
-        #expect(hobApp.components(separatedBy: "SpotlightPages.shared.signedIn(to: nil)").count == 3)
+        #expect(hobApp.components(separatedBy: "SpotlightPages.shared.signedIn(to: nil)").count == 2)
         #expect(try source("HobApp/HobApp.swift").contains("model.openSearchResult(id)"))
     }
 }

@@ -17,12 +17,14 @@ struct AlertPrompter: BridgePrompter {
             guard let window = presenter.bridgeWindow else { return alert.runModal() == .alertFirstButtonReturn }
             return await alert.beginSheetModal(for: window) == .alertFirstButtonReturn
         #else
-            guard let parent = presenter.bridgeViewController else { return nil }
+            guard let parent = Overlay.top(of: presenter.bridgeViewController) else { return nil }
             return await withCheckedContinuation { continuation in
                 let alert = UIAlertController(title: title, message: message, preferredStyle: .alert)
-                alert.addAction(UIAlertAction(title: "Don’t Allow", style: .cancel) { _ in continuation.resume(returning: false) })
-                alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in continuation.resume(returning: true) })
-                parent.present(alert, animated: true)
+                // The buttons hold it, so an alert that goes away untapped answers nil.
+                let once = Once<Bool?>(nil) { continuation.resume(returning: $0) }
+                alert.addAction(UIAlertAction(title: "Don’t Allow", style: .cancel) { _ in once(false) })
+                alert.addAction(UIAlertAction(title: "Allow", style: .default) { _ in once(true) })
+                if !Overlay.present(alert, on: parent) { once(nil) }
             }
         #endif
     }

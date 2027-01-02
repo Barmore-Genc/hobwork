@@ -69,16 +69,20 @@ final class ShareBridge: BridgeCapability {
                 popover.sourceRect = PrintBridge.anchor(in: view)
             }
             return try await withCheckedThrowingContinuation { continuation in
+                let canceled = Result<String?, BridgeError>.failure(.cancelled("Sharing was canceled"))
+                let once = Once(canceled) { continuation.resume(with: $0) }
                 sheet.completionWithItemsHandler = { activity, completed, _, error in
                     if let error {
-                        continuation.resume(throwing: BridgeError.failed(error.localizedDescription))
+                        once(.failure(.failed(error.localizedDescription)))
                     } else if completed {
-                        continuation.resume(returning: activity?.rawValue)
+                        once(.success(activity?.rawValue))
                     } else {
-                        continuation.resume(throwing: BridgeError.cancelled("Sharing was canceled"))
+                        once(canceled)
                     }
                 }
-                parent.present(sheet, animated: true)
+                if !Overlay.present(sheet, on: Overlay.top(of: parent) ?? parent, onClose: { once(canceled) }) {
+                    once(.failure(.failed("The share sheet couldn't be shown. Close what is open and try again.")))
+                }
             }
         }
     #else

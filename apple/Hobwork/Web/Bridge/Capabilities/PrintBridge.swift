@@ -107,15 +107,26 @@ final class PrintBridge: BridgeCapability {
                 controller.delegate = nil
             }
             let completed: Bool = try await withCheckedThrowingContinuation { continuation in
+                let once = Once(Result<Bool, BridgeError>.success(false)) { continuation.resume(with: $0) }
                 let done: UIPrintInteractionController.CompletionHandler = { _, completed, error in
-                    if let error { continuation.resume(throwing: BridgeError.failed(error.localizedDescription)) } else { continuation.resume(returning: completed) }
+                    Overlay.forget(controller)
+                    once(error.map { .failure(.failed($0.localizedDescription)) } ?? .success(completed))
                 }
+                let shown: Bool
                 if !job.dialog, let id = job.printer, let url = URL(string: id) {
-                    controller.print(to: UIPrinter(url: url), completionHandler: done)
+                    shown = controller.print(to: UIPrinter(url: url), completionHandler: done)
                 } else if let view = presenter.bridgeView, view.traitCollection.userInterfaceIdiom == .pad {
-                    controller.present(from: Self.anchor(in: view), in: view, animated: true, completionHandler: done)
+                    shown = controller.present(from: Self.anchor(in: view), in: view, animated: true, completionHandler: done)
                 } else {
-                    controller.present(animated: true, completionHandler: done)
+                    shown = controller.present(animated: true, completionHandler: done)
+                }
+                if !shown {
+                    once(.failure(.failed("The print panel couldn't be shown. Close what is open and try again.")))
+                } else {
+                    Overlay.track(controller) {
+                        controller.dismiss(animated: false)
+                        once(.success(false))
+                    }
                 }
             }
             guard completed else { throw BridgeError.cancelled("Printing was canceled") }
@@ -125,12 +136,24 @@ final class PrintBridge: BridgeCapability {
 
         private func pickPrinter(initial: String?, presenter: any BridgePresenter) async throws -> PrinterMemory.Printer {
             let picker = UIPrinterPickerController(initiallySelectedPrinter: initial.flatMap(URL.init(string:)).map(UIPrinter.init(url:)))
-            let selected: Bool = await withCheckedContinuation { continuation in
-                let done: UIPrinterPickerController.CompletionHandler = { _, selected, _ in continuation.resume(returning: selected) }
-                if let view = presenter.bridgeView, view.traitCollection.userInterfaceIdiom == .pad {
+            let selected: Bool = try await withCheckedThrowingContinuation { continuation in
+                let once = Once(Result<Bool, BridgeError>.success(false)) { continuation.resume(with: $0) }
+                let done: UIPrinterPickerController.CompletionHandler = { _, selected, _ in
+                    Overlay.forget(picker)
+                    once(.success(selected))
+                }
+                let shown = if let view = presenter.bridgeView, view.traitCollection.userInterfaceIdiom == .pad {
                     picker.present(from: Self.anchor(in: view), in: view, animated: true, completionHandler: done)
                 } else {
                     picker.present(animated: true, completionHandler: done)
+                }
+                if !shown {
+                    once(.failure(.failed("The printer list couldn't be shown. Close what is open and try again.")))
+                } else {
+                    Overlay.track(picker) {
+                        picker.dismiss(animated: false)
+                        once(.success(false))
+                    }
                 }
             }
             guard selected, let printer = picker.selectedPrinter else { throw BridgeError.cancelled("No printer was chosen") }

@@ -1,3 +1,4 @@
+import AlarmKit
 import AppIntents
 import Foundation
 import WidgetKit
@@ -51,6 +52,13 @@ final class HobAppModel {
             return (try? await api.send(event)) != nil
         }
     )
+    /// Button presses, alarm answers and scans, kept until the host has them.
+    @ObservationIgnored private lazy var outbox: EventOutbox = makeOutbox()
+    @ObservationIgnored private let pushSetup = RetryOnActive()
+    @ObservationIgnored private let hostMemory = HostMemory()
+    @ObservationIgnored private lazy var alarmEvents = AlarmEventReporter { [weak self] report in
+        await self?.deliver(report)
+    }
     @ObservationIgnored private var themeObservation: NSKeyValueObservation?
 
     init(bundle: Bundle = .main) {
@@ -71,8 +79,10 @@ final class HobAppModel {
             MainActor.assumeIsolated { self?.themeColor = webView.themeColor }
         }
         registerBridge()
-        LiveActivityEvents.send = { [weak self] event in try? await self?.api?.send(event) }
+        LiveActivityEvents.send = { [weak self] event in await self?.outbox.send(event) }
         liveActivitySystem.watch(liveActivityTokens)
+        migrateAlarms()
+        watchAlarms()
         reload()
         // After the web view has its host, so a page asked for while launching loads.
         links.install()
@@ -98,31 +108,33 @@ final class HobAppModel {
     }
 
     /// Picks up the pairing the Hobwork app saved, which can appear or go while this app is
-    /// in the background.
+    /// in the background or closed.
     func reload() {
-        guard let stored = StoredPairing.load() else {
-            if let old = pairing {
-                pairing = nil
-                push.forget(host: old.host)
-                Task {
-                    await web.reset()
-                    SpotlightPages.shared.signedIn(to: nil)
-                    // Signed out: no card or widget keeps the old host's content.
-                    await liveActivitySystem.endAll()
-                    HobAppWidgetData.file(hob: hob).update { $0 = nil }
-                    WidgetCenter.shared.reloadAllTimelines()
-                }
-            } else {
-                // Signed out while this app was closed.
-                SpotlightPages.shared.signedIn(to: nil)
-            }
-            return
-        }
-        let next = Pairing(host: stored.host, credentials: stored.credentials)
-        guard next != pairing else { return }
-        if let old = pairing, old.host != next.host { push.forget(host: old.host) }
+        let next = StoredPairing.load().map { Pairing(host: $0.host, credentials: $0.credentials) }
+        if let next, next == pairing { return }
+        let left = hostMemory.update(next?.host)
+        if next == nil, pairing == nil, left == nil { return }
         pairing = next
         owner = nil
+        guard let left else {
+            if let next { connect(next) }
+            return
+        }
+        // Signed out or on another host: no card or widget keeps the old one's content.
+        pushSetup.cancel()
+        outbox.clear()
+        if let old = left.old { push.forget(host: old) }
+        Task {
+            await web.reset()
+            _ = await SpotlightPages.shared.signedIn(to: nil).result
+            await liveActivitySystem.endAll()
+            HobAppWidgetData.file(hob: hob).update { $0 = nil }
+            WidgetCenter.shared.reloadAllTimelines()
+            if let next, next == pairing { connect(next) }
+        }
+    }
+
+    private func connect(_ next: Pairing) {
         SpotlightPages.shared.signedIn(to: next.host)
         let api = HostAPI(host: next.host, token: next.credentials.token, client: hob)
         web.configure(
@@ -131,26 +143,30 @@ final class HobAppModel {
             requestWebSession: { returnTo in try await api.webSession(returnTo: returnTo) },
             onUnauthorized: { [weak self] in self?.unauthorized() }
         )
-        Task { await setUpPush(api: api, host: next.host) }
+        Task {
+            await pushSetup.start { [weak self] in await self?.setUpPush(api: api, host: next.host) ?? true }
+            await outbox.flush()
+        }
     }
 
     /// Asks once to show notifications, then signs up with the relay and gives the host a
     /// grant, so this hob's notifications come here. The host's keys come over HTTP, since
-    /// this app has no socket.
-    private func setUpPush(api: HostAPI, host: URL) async {
+    /// this app has no socket. False when it must be tried again.
+    private func setUpPush(api: HostAPI, host: URL) async -> Bool {
         await notifier.requestAuthorization()
         let keys: HostPushKeys?
         do {
             keys = try await api.pushKeys()
         } catch {
             log.error("Reading the host's push keys failed: \(error, privacy: .public)")
-            return
+            return false
         }
         if keys == nil { log.error("The host sends no pushes") }
         await push.hostKeysChanged(host: host, keys: keys).value
         // The host forgets a grant it never heard of, for example after the relay said it
         // was gone, so it is sent again on every launch.
-        if let grant = push.hostGrant(for: host) { await sendGrant(grant, to: host) }
+        if let grant = push.hostGrant(for: host) { return await sendGrant(grant, to: host) }
+        return true
     }
 
     func didRegisterForPush(token: Data) {
@@ -170,8 +186,9 @@ final class HobAppModel {
         }
     }
 
-    private func sendGrant(_ grant: HostPushGrant?, to host: URL) async {
-        guard let api, pairing?.host == host else { return }
+    @discardableResult
+    private func sendGrant(_ grant: HostPushGrant?, to host: URL) async -> Bool {
+        guard let api, pairing?.host == host else { return true }
         do {
             try await api.updatePush(grant)
             log.notice("Sent the host this app's grant")
@@ -182,15 +199,18 @@ final class HobAppModel {
         } catch HostError.unauthorized {
             unauthorized()
         } catch {
-            // Sent again on the next launch.
+            // Sent again the next time the app comes to the front.
             log.error("Sending the host this app's grant failed: \(error, privacy: .public)")
+            pushSetup.failed()
+            return false
         }
+        return true
     }
 
     /// A tap on one of this hob's notifications or on one of its buttons.
     private func handle(_ response: Notifier.Response) async {
         if let path = response.path { web.open(link: HobAppLinks.notificationPath(path, hob: hob)) }
-        if let event = response.event { try? await api?.send(event) }
+        if let event = response.event { await outbox.send(event) }
     }
 
     /// The host refused the device token. The Hobwork app may already have signed in again
@@ -206,14 +226,16 @@ final class HobAppModel {
         reload()
         web.checkSession()
         Task { await web.retryIfBlank() }
+        if web.loadError != nil { web.refresh() }
+        migrateAlarms()
         if pairing != nil {
+            Task {
+                await pushSetup.retry()
+                await outbox.flush()
+            }
             push.refresh()
             Task { await liveActivityTokens.reportStartToken(again: true) }
             Task { await liveActivitySystem.refresh() }
-        }
-        if let path = HobShortcutHandoff.pending {
-            HobShortcutHandoff.pending = nil
-            openShortcut(path)
         }
     }
 
@@ -262,8 +284,43 @@ final class HobAppModel {
     /// Sends the scanned link to the host's triggers and to the page that listens for it.
     private func scanned(_ url: URL, origin: HobOrigin) async {
         guard let pairing else { return }
-        try? await api?.send(NFCTagLink.event(url: url, records: nil, host: pairing.host))
+        await outbox.send(NFCTagLink.event(url: url, records: nil, host: pairing.host))
         web.bridge.router.emit("nfc.scanned", data: .object(["url": .string(url.absoluteString)]), to: origin)
+    }
+
+    private func makeOutbox() -> EventOutbox {
+        EventOutbox(
+            queue: StoredEventQueue(),
+            deliver: { [weak self] event in
+                guard let api = self?.api else { throw HostError.unreachable("Signed out") }
+                try await api.send(event)
+            },
+            unauthorized: { [weak self] in self?.unauthorized() }
+        )
+    }
+
+    /// Reports rings, stops and repeats of this hob's alarms. The Stop and repeat intents,
+    /// which iOS runs in this app even when it was closed, report the rest.
+    private func watchAlarms() {
+        AlarmEventHook.report = { [weak self] kind, id in await self?.alarmEvents.answered(kind, id: id) }
+        Task { [weak self] in
+            for await alarms in AlarmManager.shared.alarmUpdates {
+                let scheduled = alarms.map { ScheduledAlarm(id: $0.id, state: AlarmKitScheduler.state($0.state)) }
+                await self?.alarmEvents.observe(scheduled)
+            }
+        }
+    }
+
+    private func deliver(_ report: AlarmEventReporter.Report) async {
+        web.bridge.router.emit("alarms.\(report.kind.rawValue)", data: report.data, toHob: report.hob)
+        var data = report.data.objectValue ?? [:]
+        data["hob"] = .string(report.hob)
+        await outbox.send(DeviceEvent(capability: AlarmsCapability.capability, name: report.kind.rawValue, data: .object(data)))
+    }
+
+    private func migrateAlarms() {
+        guard let shared = AlarmsCapability.sharedFile else { return }
+        AlarmsCapability(scheduler: alarms).migrate(hob: hob, from: shared)
     }
 
     /// The page's native features that work in an app without a socket. Apple Home stays in

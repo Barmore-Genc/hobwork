@@ -42,6 +42,7 @@
                     if isFullScreen { pageColor.ignoresSafeArea() }
                 }
                 // The system turns its swipe back off with the bar, so turn it on again.
+                .starProblemAlert(model.hobs)
                 .background { SwipeBack(active: isFullScreen && !web.webSwipesBack, hidesBar: isFullScreen) }
                 .toolbar {
                     ToolbarItem(placement: .primaryAction) {
@@ -175,6 +176,7 @@
                 // indicator itself. Still ends above the keyboard.
                 WebView(webView: web.webView)
                     .ignoresSafeArea(.container, edges: .bottom)
+                    .linkErrorAlert(web)
                 if !web.hasLoaded, web.loadError == nil { PageLoadingView(web: web) }
                 if web.isBlank { BlankPageView(web: web) }
                 if let error = web.loadError {

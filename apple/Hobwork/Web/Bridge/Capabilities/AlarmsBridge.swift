@@ -29,12 +29,16 @@
         func call(_ method: String, args: JSONValue, context: BridgeContext) async throws -> JSONValue {
             let hob = context.origin.hob
             guard await authorize() else {
-                throw BridgeError.denied("Alarms are turned off for Hobwork. Turn them on in the Settings app.")
+                throw BridgeError.denied("Alarms are turned off for \(AppName.current). Turn them on in the Settings app.")
             }
             var object = args.objectValue ?? [:]
             // Hobs only see and change their own alarms.
             if method != "list", let id = try args.string("id") {
                 let owner = capability.record(id)?.hob
+                // Saying it was canceled would be wrong: another app's alarm still rings.
+                if method == "cancel", owner == nil, capability.isElsewhere(id, hob: hob) {
+                    throw BridgeError.failed(AlarmsCapability.setElsewhere.message, reason: AlarmsCapability.setElsewhere.code)
+                }
                 if method == "cancel", owner != hob { return .null }
                 if method == "reschedule", owner != hob {
                     throw BridgeError.failed("This hob has no timer with this ID", reason: "unknown_alarm")

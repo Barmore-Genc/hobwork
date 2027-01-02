@@ -90,6 +90,7 @@ struct MainView: View {
     private var content: some View {
         ZStack {
             WebView(webView: model.web.webView)
+                .linkErrorAlert(model.web)
             if model.web.isBlank { BlankPageView(web: model.web) }
             if let error = model.web.loadError {
                 ContentUnavailableView {

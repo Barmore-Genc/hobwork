@@ -7,7 +7,7 @@ import Foundation
 final class AlarmEventReporter {
     /// What was last seen per alarm ID: an `AlarmState` raw value, or `answered` once Stop or
     /// repeat was reported for the current ring.
-    nonisolated static let statesFile = SharedFile<[String: String]>(name: "alarm-states.json", empty: [:])
+    nonisolated static let statesFile = SharedFile<[String: String]>(name: PushSpace.name("alarm-states.json"), empty: [:])
     private static let answered = "answered"
 
     struct Report: Equatable {
@@ -19,14 +19,17 @@ final class AlarmEventReporter {
     private let records: SharedFile<[AlarmRecord]>
     private let states: SharedFile<[String: String]>
     private let deliver: (Report) async -> Void
+    private let shared: SharedFile<[AlarmRecord]>?
 
     init(
         records: SharedFile<[AlarmRecord]> = AlarmsCapability.recordsFile,
         states: SharedFile<[String: String]> = AlarmEventReporter.statesFile,
+        shared: SharedFile<[AlarmRecord]>? = AlarmsCapability.sharedFile,
         deliver: @escaping (Report) async -> Void
     ) {
         self.records = records
         self.states = states
+        self.shared = shared
         self.deliver = deliver
     }
 
@@ -71,7 +74,10 @@ final class AlarmEventReporter {
     }
 
     private func report(_ kind: AlarmEventKind, _ id: UUID) async {
-        guard let record = records.read().first(where: { $0.uuid == id }), let hob = record.hob else { return }
+        // The shared file holds an alarm this app set before it had its own file.
+        guard let record = records.read().first(where: { $0.uuid == id }) ?? shared?.read().first(where: { $0.uuid == id }),
+              let hob = record.hob
+        else { return }
         var data: [String: JSONValue] = ["id": .string(record.id.lowercased()), "title": .string(record.title)]
         if kind == .repeated, let seconds = record.repeatSeconds { data["seconds"] = .number(Double(seconds)) }
         await deliver(Report(kind: kind, hob: hob, data: .object(data)))

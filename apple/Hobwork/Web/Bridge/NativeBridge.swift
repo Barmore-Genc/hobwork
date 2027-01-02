@@ -10,6 +10,10 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     private let controller: WKUserContentController
     private weak var presenter: (any BridgePresenter)?
     private var policy: LinkPolicy?
+    /// Scripts of the web view's own, which every `configure` must keep.
+    var ownScripts: () -> [WKUserScript] = { [] } {
+        didSet { installScripts() }
+    }
 
     init(controller: WKUserContentController, gatekeeper: BridgeGatekeeper) {
         self.controller = controller
@@ -38,7 +42,13 @@ final class NativeBridge: NSObject, WKScriptMessageHandlerWithReply {
     func configure(policy: LinkPolicy?) {
         self.policy = policy
         router.reset()
+        installScripts()
+    }
+
+    /// WebKit can only remove all scripts at once, so all are added together.
+    func installScripts() {
         controller.removeAllUserScripts()
+        ownScripts().forEach(controller.addUserScript)
         guard let policy else { return }
         let source = BridgeScript.source(appsHosts: policy.appsHosts, platform: Hello.platform, manifest: router.manifest)
         controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .page))

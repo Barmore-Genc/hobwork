@@ -173,3 +173,21 @@ struct SourceRulesTests {
         #expect(Self.hits(#"^import Foundation"#).count > 20)
     }
 }
+
+/// The hob app is not part of the test build, so what it must wire up is read from its source.
+struct HobAppWiringTests {
+    private func source(_ path: String) throws -> String {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+        return try String(contentsOf: root.appending(path: path), encoding: .utf8)
+    }
+
+    @Test func theHobAppReportsAlarmsRetriesAndQueues() throws {
+        let model = try source("HobApp/HobAppModel.swift")
+        for wired in ["AlarmEventHook.report =", "alarmUpdates", "outbox.send(event)", "outbox.flush()", "pushSetup.retry()", "hostMemory.update("] {
+            #expect(model.contains(wired), "\(wired)")
+        }
+        #expect(!model.contains("try? await api?.send("))
+        #expect(try source("HobApp/HobShortcuts+Intents.swift").contains("HobPageOpener.open(link)"))
+        #expect(try source("HobApp/HobApp.swift").contains("linkErrorAlert"))
+    }
+}

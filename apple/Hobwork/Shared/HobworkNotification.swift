@@ -155,18 +155,36 @@ enum NotificationCategories {
         }
     }
 
-    /// The set to register. Only an alert with actions clears out old categories: an alert
-    /// without them can arrive while another one is still on its way to Notification Center.
+    /// How long a button set is kept without its alert being in Notification Center: one
+    /// that arrived just before may still be on its way there.
+    static let onItsWay: TimeInterval = 10 * 60
+
+    /// The set to register. Only an alert with actions clears out old categories, and only
+    /// those whose alert is neither shown nor `recent`.
     static func adding(
-        _ category: UNNotificationCategory, to existing: Set<UNNotificationCategory>, delivered: Set<String>
+        _ category: UNNotificationCategory, to existing: Set<UNNotificationCategory>, delivered: Set<String>,
+        recent: Set<String> = []
     ) -> Set<UNNotificationCategory> {
         let clears = category.identifier.hasPrefix(prefix)
         var categories = existing.filter {
             $0.identifier != category.identifier
-                && (!clears || !$0.identifier.hasPrefix(prefix) || delivered.contains($0.identifier))
+                && (!clears || !$0.identifier.hasPrefix(prefix) || delivered.contains($0.identifier) || recent.contains($0.identifier))
         }
         categories.insert(category)
         return categories
+    }
+
+    private static var registeredFile: SharedFile<[String: Date]> {
+        SharedFile(name: PushSpace.name("alert-categories.json"), empty: [:])
+    }
+
+    /// Notes when `id` was registered and returns the ones registered a short while ago.
+    static func remember(_ id: String, in file: SharedFile<[String: Date]>, now: Date = Date()) -> Set<String> {
+        file.update { times in
+            times = times.filter { now.timeIntervalSince($0.value) < onItsWay }
+            times[id] = now
+            return Set(times.keys)
+        }
     }
 
     /// Registers the category of a notification, with or without actions, and returns its identifier.
@@ -176,7 +194,8 @@ enum NotificationCategories {
         let center = UNUserNotificationCenter.current()
         let category = category(for: payload)
         let delivered = Set(await center.deliveredNotifications().map(\.request.content.categoryIdentifier))
-        let categories = adding(category, to: await center.notificationCategories(), delivered: delivered)
+        let recent = remember(category.identifier, in: registeredFile)
+        let categories = adding(category, to: await center.notificationCategories(), delivered: delivered, recent: recent)
         center.setNotificationCategories(categories)
         // The setter returns before the change lands; reading back waits for it, so the
         // notification shown next already has its buttons.

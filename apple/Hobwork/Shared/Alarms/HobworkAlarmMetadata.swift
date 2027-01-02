@@ -31,3 +31,9 @@ extension Color {
         )
     }
 }
+
+/// The range a countdown card counts down. The card can be drawn just after the end, and a
+/// range that starts after it stops the widget extension.
+func alarmCountdownRange(to end: Date, now: Date = Date()) -> ClosedRange<Date> {
+    min(now, end) ... end
+}

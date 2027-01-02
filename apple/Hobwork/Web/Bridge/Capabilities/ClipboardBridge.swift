@@ -75,6 +75,7 @@ struct SystemClipboard: Clipboard {
             let pasted = await withCheckedContinuation { continuation in
                 let sheet = PasteViewController(title: title, message: message, board: board) { continuation.resume(returning: $0) }
                 parent.present(sheet, animated: true)
+                Overlay.track(sheet) { sheet.done(nil) }
                 // UIKit only logs a warning when it cannot present, so nothing would ever answer.
                 if sheet.presentingViewController == nil {
                     shown = false

@@ -198,7 +198,6 @@ targets:
           - "*.entitlements"
           - Info.plist
           - Capabilities/NFC/NFCIntents.swift
-          - Alarms/AlarmControlIntent.swift
           - Shared/Hobs/HobIntents.swift
           - Shared/Hobs/HobEntities.swift
           - Shared/Hobs/SiriPhrases.swift
@@ -318,6 +317,10 @@ targets:
       - path: Hobwork/Shared/WidgetLines.swift
       # The hob's Live Activity: the same view as in the Hobwork app, and its buttons.
       - path: Widgets/HobLiveActivity.swift
+      # The countdown card AlarmKit needs, and its buttons.
+      - path: Widgets/AlarmLiveActivity.swift
+      - path: Hobwork/Alarms/AlarmControlIntent.swift
+      - path: Hobwork/Shared/AppName.swift
       - path: Widgets/Assets.xcassets
       - path: Hobwork/Shared/Alarms/HobworkAlarmMetadata.swift
       - path: Hobwork/Shared/LiveActivities
@@ -400,6 +403,7 @@ targets:
       - path: Widgets
       - path: Hobwork/Shared/Alarms/HobworkAlarmMetadata.swift
       - path: Hobwork/Alarms/AlarmControlIntent.swift
+      - path: Hobwork/Shared/AppName.swift
       # Live Activities, widgets and controls talk to the host and open sealed pushes.
       - path: Hobwork/Shared/LiveActivities
       - path: Hobwork/Shared/Hobs

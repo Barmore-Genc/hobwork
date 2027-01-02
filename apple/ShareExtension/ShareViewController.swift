@@ -82,6 +82,12 @@ struct ShareView: View {
                         }
                     }
                 }
+                if !model.leftOut.isEmpty {
+                    Section {
+                        Label("Won't be sent: \(model.leftOut.formatted(.list(type: .and)))", systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.secondary)
+                    }
+                }
                 if let problem = model.problem {
                     Section {
                         Label(problem, systemImage: "exclamationmark.triangle")

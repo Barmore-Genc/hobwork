@@ -35,7 +35,10 @@
             }
             let scanner = ScannerController(options: options, events: events)
             self.scanner = scanner
-            parent.present(scanner, animated: true)
+            guard Overlay.present(scanner, on: parent, onClose: { [weak scanner] in scanner?.finish(.cancelled) }) else {
+                self.scanner = nil
+                throw .failed("The camera couldn't be shown. Close what is open and try again.")
+            }
         }
 
         func updateScan(guidance: String?) {
@@ -63,6 +66,8 @@
             let image: UIImage?
             do {
                 image = try await taker.take(from: parent)
+            } catch let error as CameraError {
+                throw error
             } catch {
                 throw .failed(error.localizedDescription)
             }
@@ -95,21 +100,27 @@
             picker.delegate = self
             return try await withCheckedThrowingContinuation { continuation in
                 self.continuation = continuation
-                parent.present(picker, animated: true)
+                if !Overlay.present(picker, on: parent, onClose: { [weak self] in self?.answer(nil) }) {
+                    self.continuation = nil
+                    continuation.resume(throwing: CameraError.failed("The camera couldn't be shown. Close what is open and try again."))
+                }
             }
         }
 
         func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
             let image = info[.originalImage] as? UIImage
             picker.dismiss(animated: true)
+            answer(image)
+        }
+
+        private func answer(_ image: UIImage?) {
             continuation?.resume(returning: image)
             continuation = nil
         }
 
         func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
             picker.dismiss(animated: true)
-            continuation?.resume(returning: nil)
-            continuation = nil
+            answer(nil)
         }
     }
 

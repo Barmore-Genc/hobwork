@@ -94,15 +94,24 @@ final class BridgeRouter {
         guard capability.methods.contains(method) else {
             throw BridgeError.unavailable("This app has no \(name).\(method)")
         }
-        if let permission = capability.permission(for: method),
-           !(await gatekeeper.allows(permission, origin: origin, presenter: presenter))
-        {
-            throw BridgeError.denied("Not allowed for \(origin.hob). Change this in the Hobwork app's settings.")
+        if let permission = capability.permission(for: method) {
+            switch await gatekeeper.allows(permission, origin: origin, presenter: presenter) {
+            case true?: break
+            case false?: throw BridgeError.denied(Self.deniedMessage(hob: origin.hob))
+            case nil: throw BridgeError.denied("The question could not be shown. Close what is open and try again.")
+            }
         }
         let context = BridgeContext(origin: origin, presenter: presenter) { [weak self] event, data in
             self?.emit("\(name).\(event)", data: data, to: origin)
         }
         return try await capability.call(method, args: args, context: context)
+    }
+
+    /// The Hobwork app lists the answers in its settings; a hob app asks again.
+    static func deniedMessage(hob: String, hobApp: String? = PushSpace.hob, appName: String = AppName.current) -> String {
+        hobApp == nil
+            ? "Not allowed for \(hob). Change this in the Hobwork app's settings."
+            : "Not allowed. Leave \(appName) and open it again to be asked once more."
     }
 
     private func subscribe(method: String, args: JSONValue, page: String?, origin: HobOrigin, frame: Frame) throws -> JSONValue {

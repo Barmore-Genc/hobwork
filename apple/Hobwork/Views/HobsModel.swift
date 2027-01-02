@@ -1,6 +1,8 @@
 #if os(iOS)
 import Foundation
 import Observation
+import SwiftUI
+import WidgetKit
 
 /// The hob list on the Hobs tab: the last one kept on the phone, then the host's.
 @MainActor
@@ -11,6 +13,8 @@ final class HobsModel {
     private(set) var offline = false
     private(set) var loaded = false
     private var demoMode = false
+    /// Why a favorite could not be saved, to tell the person.
+    var starProblem: String?
     @ObservationIgnored private let cache: HobListCache
 
     init(cache: HobListCache = HobListCache()) {
@@ -56,14 +60,16 @@ final class HobsModel {
             return
         }
         guard let api, let index = list.firstIndex(where: { $0.hob == hob }) else { return }
-        let before = list
         let starred = list[index].starred != true
         list[index].starred = starred
         do {
             try await api.setStarred(hob: hob, starred: starred)
+            WidgetCenter.shared.reloadAllTimelines()
             await load(api: api)
         } catch {
-            list = before
+            // Only this hob: another favorite may have been saved meanwhile.
+            if let index = list.firstIndex(where: { $0.hob == hob }) { list[index].starred = !starred }
+            starProblem = "\(HobGrid.displayName(hob)) couldn't be \(starred ? "added to" : "removed from") your favorites. Check your connection and try again."
         }
     }
 
@@ -74,6 +80,20 @@ final class HobsModel {
         list = []
         offline = false
         loaded = false
+    }
+}
+
+extension View {
+    /// Says that a favorite was not saved.
+    func starProblemAlert(_ hobs: HobsModel) -> some View {
+        alert(
+            "Favorite Not Saved",
+            isPresented: Binding(get: { hobs.starProblem != nil }, set: { if !$0 { hobs.starProblem = nil } })
+        ) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(hobs.starProblem ?? "")
+        }
     }
 }
 #endif

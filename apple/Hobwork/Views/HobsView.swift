@@ -63,6 +63,7 @@ struct HobsView: View {
                 .padding(16)
             }
             .refreshable { await model.hobs.load(api: model.api) }
+            .starProblemAlert(model.hobs)
             .overlay {
                 if model.hobs.list.isEmpty, model.hobs.loaded {
                     ContentUnavailableView("No Hobs Yet", systemImage: "square.grid.2x2", description: Text("Ask an agent to make one, then pull to refresh."))

@@ -185,7 +185,7 @@
         private func authorize() async throws {
             switch await device.access() {
             case .allowed: return
-            case .denied: throw BridgeError.denied("Hobwork isn't allowed to use the camera. Allow it in the Settings app.")
+            case .denied: throw BridgeError.denied("\(AppName.current) isn't allowed to use the camera. Allow it in the Settings app.")
             case .restricted: throw BridgeError(code: .unavailable, message: "The camera is restricted on this device", reason: "restricted")
             }
         }

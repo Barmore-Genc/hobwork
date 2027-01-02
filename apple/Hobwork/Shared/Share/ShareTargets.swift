@@ -16,9 +16,11 @@ struct SharedItems: Equatable, Sendable {
     var url: URL?
     var text: String?
     var files: [SharedFileItem]
+    /// What was shared but could not be read, or is a second link.
+    var skipped: [String]
 
     /// Text that is only a web link counts as the link, as Notes and Messages share links.
-    init(url: URL? = nil, text: String? = nil, files: [SharedFileItem] = []) {
+    init(url: URL? = nil, text: String? = nil, files: [SharedFileItem] = [], skipped: [String] = []) {
         var url = url.flatMap { Self.webLink($0.absoluteString) }
         var text = text?.trimmingCharacters(in: .whitespacesAndNewlines)
         if text?.isEmpty == true { text = nil }
@@ -30,6 +32,7 @@ struct SharedItems: Equatable, Sendable {
         self.url = url
         self.text = text
         self.files = files
+        self.skipped = skipped
     }
 
     var isEmpty: Bool {
@@ -76,6 +79,18 @@ enum ShareMatch {
         if text == nil, url == nil, target.accepts.text, let link = items.url { text = link.absoluteString }
         guard url != nil || text != nil || !files.isEmpty else { return nil }
         return SharePayload(url: url, text: text, files: files)
+    }
+
+    /// What was shared that will not be sent to the target, by name.
+    static func leftOut(for target: HostShareTarget, items: SharedItems) -> [String] {
+        let payload = payload(for: target, items: items)
+        let sent = payload?.files ?? []
+        var names = items.files.filter { !sent.contains($0) }.map(\.name)
+        if let url = items.url, payload?.url == nil, payload?.text != url.absoluteString {
+            names.append(url.host() ?? "the link")
+        }
+        if items.text != nil, payload?.text != items.text { names.append("the text") }
+        return names + items.skipped
     }
 
     /// Why the target cannot take the files, worded for the person sharing.

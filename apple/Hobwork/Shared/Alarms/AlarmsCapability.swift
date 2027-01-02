@@ -17,6 +17,11 @@ struct AlarmRecord: Codable, Equatable, Sendable {
     var repeatTitle: String?
     /// The hob that set it, which gets its events.
     var hob: String?
+    /// The app that set it (`AlarmsCapability.appID`), nil in records from before each app
+    /// kept its own.
+    var app: String?
+    /// When it was set, to tell whether another app's timer is still running.
+    var setAt: Date?
 
     init(
         id: String, title: String, at: Date? = nil, time: TimeOfDay? = nil, days: [Weekday]? = nil, seconds: Int? = nil,
@@ -98,21 +103,96 @@ protocol AlarmScheduling: AnyObject {
 final class AlarmsCapability: CapabilityHandler {
     nonisolated static let capability = "alarms"
     static let maxTimerSeconds = 24 * 60 * 60
-    nonisolated static let recordsFile = SharedFile<[AlarmRecord]>(name: "alarms.json", empty: [])
+    /// Each app has its own, since each has its own alarms in AlarmKit.
+    nonisolated static let recordsFile = SharedFile<[AlarmRecord]>(name: PushSpace.name("alarms.json"), empty: [])
+    /// The file every app wrote before: a hob app takes its records out of it once.
+    nonisolated static let sharedFile = PushSpace.hob.map { _ in SharedFile<[AlarmRecord]>(name: "alarms.json", empty: []) }
+    nonisolated static let appID = PushSpace.hob.map { "hob:\($0)" } ?? "hobwork"
 
     private let scheduler: any AlarmScheduling
     private let records: SharedFile<[AlarmRecord]>
     private let now: () -> Date
+    private let app: String
+    /// The records of the other apps for an alarm of `hob`.
+    private let others: (_ hob: String?) -> [SharedFile<[AlarmRecord]>]
 
     init(
         scheduler: any AlarmScheduling,
         records: SharedFile<[AlarmRecord]> = AlarmsCapability.recordsFile,
-        now: @escaping () -> Date = { Date() }
+        now: @escaping () -> Date = { Date() },
+        app: String = AlarmsCapability.appID,
+        others: @escaping (_ hob: String?) -> [SharedFile<[AlarmRecord]>] = AlarmsCapability.otherFiles
     ) {
         self.scheduler = scheduler
         self.records = records
         self.now = now
+        self.app = app
+        self.others = others
     }
+
+    /// For a hob app, the Hobwork app's file. For the Hobwork app, the alarm's hob app's.
+    nonisolated static func otherFiles(hob: String?) -> [SharedFile<[AlarmRecord]>] {
+        if let sharedFile { return [sharedFile] }
+        guard let hob else { return [] }
+        return [SharedFile(name: PushSpace.name("alarms.json", hob: hob), empty: [])]
+    }
+
+    /// Moves a hob app's alarms out of the file all apps shared. Only those AlarmKit has for
+    /// this app: the Hobwork app may have set others for the same hob.
+    func migrate(hob: String, from shared: SharedFile<[AlarmRecord]>) {
+        guard let live = try? Set(scheduler.alarms().map(\.id)), !live.isEmpty else { return }
+        let mine = shared.update { records in
+            let mine = records.filter { $0.hob == hob && $0.app == nil && $0.uuid.map(live.contains) == true }
+            records.removeAll { record in mine.contains { $0.uuid == record.uuid } }
+            return mine
+        }
+        guard !mine.isEmpty else { return }
+        records.update { records in
+            for var record in mine where !records.contains(where: { $0.uuid == record.uuid }) {
+                record.app = app
+                records.append(record)
+            }
+        }
+    }
+
+    /// Whether another app has this alarm of `hob` and it can still ring.
+    func isElsewhere(_ id: String, hob: String) -> Bool {
+        guard let uuid = UUID(uuidString: id) else { return false }
+        return elsewhere(uuid, hob: hob)?.hob == hob
+    }
+
+    /// Another app's record of an alarm that can still ring.
+    private func elsewhere(_ uuid: UUID, hob: String?) -> AlarmRecord? {
+        for file in others(hob) {
+            if let record = file.read().first(where: { $0.uuid == uuid && $0.app != nil && $0.app != app }),
+               mayStillRing(record)
+            {
+                return record
+            }
+        }
+        return nil
+    }
+
+    private func mayStillRing(_ record: AlarmRecord) -> Bool {
+        if let at = record.at { return at > now() }
+        guard let setAt = record.setAt else { return true }
+        if let seconds = record.seconds { return setAt.addingTimeInterval(TimeInterval(seconds)) > now() }
+        return record.days != nil || setAt.addingTimeInterval(24 * 60 * 60) > now()
+    }
+
+    /// Whether setting `new` would ask for what the other app's alarm already does.
+    private func same(_ new: AlarmRecord, as old: AlarmRecord) -> Bool {
+        if let seconds = new.seconds {
+            guard let oldSeconds = old.seconds, let setAt = old.setAt else { return false }
+            return abs(setAt.addingTimeInterval(TimeInterval(oldSeconds)).timeIntervalSince(now().addingTimeInterval(TimeInterval(seconds)))) <= 60
+        }
+        return new.at.map { Int($0.timeIntervalSince1970) } == old.at.map { Int($0.timeIntervalSince1970) }
+            && new.time == old.time && new.days == old.days
+    }
+
+    static let setElsewhere = CallError(
+        code: "set_elsewhere", message: "Another app on this device set this alarm. Change it there."
+    )
 
     func handle(method: String, args: JSONValue?) async throws -> JSONValue {
         let call = "alarms.\(method)"
@@ -203,25 +283,34 @@ final class AlarmsCapability: CapabilityHandler {
 
     private func requireAuthorization() throws(CallError) {
         guard scheduler.isAuthorized else {
-            throw .notAuthorized("Alarms are not allowed for Hobwork on this device. Allow them in the Hobwork app's settings.")
+            throw .notAuthorized("Alarms are not allowed for \(AppName.current) on this device. Allow them in the Settings app.")
         }
     }
 
     private func schedule(_ alarm: AlarmRecord) async throws -> JSONValue {
         try requireAuthorization()
         guard let uuid = alarm.uuid else { throw CallError.badRequest("id must be a UUID") }
+        var alarm = alarm
+        alarm.app = app
+        alarm.setAt = now()
+        // A second copy in this app would ring twice.
+        if !records.read().contains(where: { $0.uuid == uuid }), let other = elsewhere(uuid, hob: alarm.hob) {
+            guard same(alarm, as: other) else { throw Self.setElsewhere }
+            return .object(["id": .string(alarm.id)])
+        }
         // Scheduling a known ID again replaces that alarm.
         scheduler.cancel(uuid)
         do {
             try await scheduler.schedule(alarm)
         } catch AlarmSchedulingError.limitReached {
-            throw CallError(code: "limit_reached", message: "This device has as many alarms from Hobwork as iOS allows")
+            throw CallError(code: "limit_reached", message: "This device has as many alarms from \(AppName.current) as iOS allows")
         } catch AlarmSchedulingError.notAuthorized {
-            throw CallError.notAuthorized("Alarms are not allowed for Hobwork on this device")
+            throw CallError.notAuthorized("Alarms are not allowed for \(AppName.current) on this device. Allow them in the Settings app.")
         }
+        let stored = alarm
         records.update { records in
             records.removeAll { $0.uuid == uuid }
-            records.append(alarm)
+            records.append(stored)
         }
         return .object(["id": .string(alarm.id)])
     }
@@ -239,6 +328,10 @@ final class AlarmsCapability: CapabilityHandler {
         try Self.applyRepeat(args, to: &record, allowNull: true)
         if let seconds = try args.optionalInt("seconds", in: 1 ... Self.maxTimerSeconds) {
             record.seconds = seconds
+        } else if live.state == .paused {
+            // AlarmKit does not say what a paused timer has left, so setting it again would
+            // start it over at its full length.
+            throw CallError(code: "paused", message: "This timer is paused. Resume it to change it.")
         } else if let endsAt = live.endsAt {
             record.seconds = max(1, Int(endsAt.timeIntervalSince(now()).rounded()))
         }
@@ -248,6 +341,9 @@ final class AlarmsCapability: CapabilityHandler {
     private func cancel(_ args: Arguments) throws -> JSONValue {
         let id = try args.string("id")
         if let uuid = UUID(uuidString: id) {
+            if !records.read().contains(where: { $0.uuid == uuid }), elsewhere(uuid, hob: try args.optionalString("hob")) != nil {
+                throw Self.setElsewhere
+            }
             scheduler.cancel(uuid)
             records.update { $0.removeAll { $0.uuid == uuid } }
         }
@@ -258,8 +354,17 @@ final class AlarmsCapability: CapabilityHandler {
         try requireAuthorization()
         let alarms = try scheduler.alarms()
         let live = Set(alarms.map(\.id))
+        let app = app
         let records = records.update { records in
-            records.removeAll { record in record.uuid.map { !live.contains($0) } ?? true }
+            // The Hobwork app's file can still hold a hob app's records from before each
+            // app had its own, and those are not this app's to remove or claim.
+            for index in records.indices where records[index].app == nil && records[index].uuid.map(live.contains) == true {
+                records[index].app = app
+            }
+            records.removeAll { record in
+                guard let uuid = record.uuid else { return true }
+                return !live.contains(uuid) && (record.app == app || record.hob == nil)
+            }
             return records
         }
         return .array(alarms.map { alarm in

@@ -299,8 +299,8 @@ final class HobAppModel {
         )
     }
 
-    /// Reports rings, stops and repeats of this hob's alarms. The Stop and repeat intents,
-    /// which iOS runs in this app even when it was closed, report the rest.
+    /// Reports this hob's alarms: rings from AlarmKit's updates, Stop and repeat only from
+    /// their buttons' intents, which iOS runs in this app even when it was closed.
     private func watchAlarms() {
         AlarmEventHook.report = { [weak self] kind, id in await self?.alarmEvents.answered(kind, id: id) }
         Task { [weak self] in

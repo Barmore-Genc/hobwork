@@ -1,14 +1,17 @@
 import Foundation
 
-/// Tells hobs when their alarms ring, are stopped or repeated: from AlarmKit's updates while
-/// the app runs, and from the Stop and repeat intents, which iOS runs in the app even when it
-/// was not running. Each ring is reported once, `fired` before `stopped` or `repeated`.
+/// Tells hobs when their alarms ring, are stopped or repeated. AlarmKit's updates only ever
+/// report a ring: iOS can end an alert with nobody tapping anything, so an alarm that stops
+/// alerting says nothing. Stop and repeat come from the buttons that did them: the alert's and
+/// the Live Activity's intents, which iOS runs in the app even when it was not running, and
+/// the alarms screen. Each ring is reported once, `fired` before `stopped` or `repeated`.
 @MainActor
 final class AlarmEventReporter {
-    /// What was last seen per alarm ID: an `AlarmState` raw value, or `answered` once Stop or
-    /// repeat was reported for the current ring.
+    /// What was last seen per alarm ID: an `AlarmState` raw value, `rang` once a ring is over
+    /// with no button heard from yet, or `answered` once Stop or repeat was reported for it.
     nonisolated static let statesFile = SharedFile<[String: String]>(name: PushSpace.name("alarm-states.json"), empty: [:])
     private static let answered = "answered"
+    private static let rang = "rang"
 
     struct Report: Equatable {
         var kind: AlarmEventKind
@@ -35,7 +38,7 @@ final class AlarmEventReporter {
 
     /// AlarmKit's current alarms.
     func observe(_ alarms: [ScheduledAlarm]) async {
-        var reports: [(AlarmEventKind, UUID)] = []
+        var rings: [UUID] = []
         states.update { states in
             let current = Dictionary(alarms.map { ($0.id.uuidString.lowercased(), $0.state) }) { first, _ in first }
             for id in Set(states.keys).union(current.keys) {
@@ -43,29 +46,29 @@ final class AlarmEventReporter {
                 let now = current[id]
                 guard let uuid = UUID(uuidString: id) else { continue }
                 if now == .alerting {
-                    if previous != AlarmState.alerting.rawValue { reports.append((.fired, uuid)) }
+                    if previous != AlarmState.alerting.rawValue { rings.append(uuid) }
                 } else if previous == AlarmState.alerting.rawValue {
-                    reports.append((now == .countdown ? .repeated : .stopped, uuid))
-                    states[id] = Self.answered
+                    // A button's intent can still follow; it must not report the ring again.
+                    states[id] = Self.rang
                     continue
-                } else if previous == Self.answered {
+                } else if previous == Self.answered || previous == Self.rang {
                     // Kept until the next ring, so a late intent for this one is not reported again.
                     continue
                 }
                 states[id] = now?.rawValue
             }
         }
-        for (kind, id) in reports { await report(kind, id) }
+        for id in rings { await report(.fired, id) }
     }
 
-    /// Stop or repeat, from the alarm's intents.
+    /// Someone tapped Stop or the repeat button.
     func answered(_ kind: AlarmEventKind, id: UUID) async {
         let key = id.uuidString.lowercased()
         var reports: [AlarmEventKind] = []
         states.update { states in
             switch states[key] {
             case Self.answered?: return
-            case AlarmState.alerting.rawValue?: reports = [kind]
+            case AlarmState.alerting.rawValue?, Self.rang?: reports = [kind]
             default: reports = [.fired, kind]
             }
             states[key] = Self.answered

@@ -181,6 +181,10 @@ struct HobAppWiringTests {
         return try String(contentsOf: root.appending(path: path), encoding: .utf8)
     }
 
+    @Test func theAlarmsScreenReportsItsStopButton() throws {
+        #expect(try source("Hobwork/Alarms/AlarmList.swift").contains("AlarmEventHook.report?(.stopped, item.id)"))
+    }
+
     @Test func theHobAppReportsAlarmsRetriesAndQueues() throws {
         let model = try source("HobApp/HobAppModel.swift")
         for wired in ["AlarmEventHook.report =", "alarmUpdates", "outbox.send(event)", "outbox.flush()", "pushSetup.retry()", "hostMemory.update("] {

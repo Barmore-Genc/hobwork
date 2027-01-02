@@ -247,6 +247,38 @@ struct AlarmEventReporterTests {
         #expect(sink.kinds == [.fired, .stopped])
     }
 
+    /// Opening the app can make iOS end the alert. That is not a tap on Stop.
+    @Test(arguments: [nil, AlarmState.countdown, .scheduled])
+    func aRingThatEndsWithoutATapIsNotReportedAsAnswered(after: AlarmState?) async {
+        let sink = Sink()
+        let reporter = reporter(sink)
+        await reporter.observe([ScheduledAlarm(id: id, state: .alerting)])
+        let later = after.map { [ScheduledAlarm(id: id, state: $0)] } ?? []
+        await reporter.observe(later)
+        await reporter.observe(later)
+        #expect(sink.kinds == [.fired])
+        // A real Stop whose intent runs after AlarmKit's update still counts, once.
+        await reporter.answered(.stopped, id: id)
+        await reporter.answered(.stopped, id: id)
+        #expect(sink.kinds == [.fired, .stopped])
+    }
+
+    @Test func theNextLaunchDoesNotReportAStopEither() async {
+        let sink = Sink()
+        await reporter(sink).observe([ScheduledAlarm(id: id, state: .alerting)])
+        await reporter(sink).observe([])
+        #expect(sink.kinds == [.fired])
+    }
+
+    @Test func theSameAlarmRingingAgainIsReportedAgain() async {
+        let sink = Sink()
+        let reporter = reporter(sink)
+        await reporter.observe([ScheduledAlarm(id: id, state: .alerting)])
+        await reporter.observe([])
+        await reporter.observe([ScheduledAlarm(id: id, state: .alerting)])
+        #expect(sink.kinds == [.fired, .fired])
+    }
+
     @Test func ignoresAlarmsWithoutAHob() async {
         records.update { $0[0].hob = nil }
         let sink = Sink()

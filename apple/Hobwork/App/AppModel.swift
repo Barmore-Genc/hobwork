@@ -512,8 +512,8 @@ final class AppModel {
             nfcNotice = "Tag scanned."
         }
 
-        /// Reports rings, stops and repeats of hobs' alarms while the app runs. The Stop and
-        /// repeat intents report the rest.
+        /// Reports hobs' alarms: rings from AlarmKit's updates while the app runs, Stop and
+        /// repeat only from their buttons.
         private func watchAlarms() {
             AlarmEventHook.report = { [weak self] kind, id in await self?.alarmEvents.answered(kind, id: id) }
             Task { [weak self] in

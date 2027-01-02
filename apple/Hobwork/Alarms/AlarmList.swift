@@ -30,7 +30,9 @@ final class AlarmList {
             switch action {
             case .pause: try manager.pause(id: item.id)
             case .resume: try manager.resume(id: item.id)
-            case .stop: try manager.stop(id: item.id)
+            case .stop:
+                try manager.stop(id: item.id)
+                Task { await AlarmEventHook.report?(.stopped, item.id) }
             case .cancel:
                 try manager.cancel(id: item.id)
                 records.update { $0.removeAll { $0.uuid == item.id } }

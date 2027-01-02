@@ -64,12 +64,24 @@ export type DeliveryOptions = {
   mergeRetryMs?: number
   // How often it may find no room before it gives up.
   mergeAttempts?: number
+  // How long the MCP merge tool waits before it answers that the merge is still
+  // going. The merge runs on either way.
+  mergeAnswerMs?: number
 }
 
-export type MergeRequest = { project: string; branch: string; summary: string; agent: Agent }
+export type MergeRequest = {
+  project: string
+  branch: string
+  summary: string
+  agent: Agent
+  // Called once the merge has its place in the queue, before it is waited for.
+  onQueued?: (entry: MergeQueueEntry) => void
+}
 
 const DEFAULT_MERGE_RETRY_MS = 30_000
 const DEFAULT_MERGE_ATTEMPTS = 10
+// Well under the minute an MCP client waits for an answer by default.
+const DEFAULT_MERGE_ANSWER_MS = 45_000
 
 type Waiter = { resolve: (result: MergeResult) => void; reject: (err: unknown) => void }
 
@@ -88,7 +100,7 @@ export function restartingMessage(entry: Pick<MergeQueueEntry, 'project' | 'bran
 
 function queuedMessage(entry: MergeQueueEntry): string {
   const state = entry.status === 'running' ? 'is merging now' : 'is waiting in the merge queue'
-  return `${entry.project}/${entry.branch} ${state} (merge ${entry.id}). Wait for it to finish instead of merging it twice: the versions list says how it went.`
+  return `${entry.project}/${entry.branch} ${state} (merge ${entry.id}). Wait for it to finish instead of merging it twice: merge_status says how it went.`
 }
 
 function authorEnv(agent: Agent): Record<string, string> {
@@ -219,6 +231,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
     )
     const deferred = Promise.withResolvers<MergeResult>()
     waiting.set(entry.id, { resolve: deferred.resolve, reject: deferred.reject })
+    request.onQueued?.(entry)
     pump()
     return deferred.promise
   }
@@ -453,6 +466,7 @@ export function createDelivery(host: Host, options: DeliveryOptions) {
   return {
     merge,
     restore,
+    mergeAnswerMs: options.mergeAnswerMs ?? DEFAULT_MERGE_ANSWER_MS,
     interrupt,
     // Runs fn while no merge or restore of the project runs, e.g. to delete it.
     exclusive: <T>(project: string, fn: () => Promise<T>): Promise<T> => serialized(project, fn),

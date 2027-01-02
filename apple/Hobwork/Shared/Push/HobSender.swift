@@ -117,6 +117,11 @@ enum HobSender {
         return CGImageDestinationFinalize(destination) ? output as Data : icon
     }
 
+    /// Icons are kept by hob name, and another host's hob of the same name has its own.
+    static func clearIcons() {
+        try? FileManager.default.removeItem(at: cacheDirectory)
+    }
+
     private static let maxAge: TimeInterval = 24 * 60 * 60
 
     private static var cacheDirectory: URL {

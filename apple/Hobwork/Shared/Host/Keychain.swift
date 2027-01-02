@@ -95,9 +95,11 @@ struct KeychainError: Error, LocalizedError {
     }
 }
 
-/// The host this device is paired with and its credentials, readable by the extensions.
+/// The hosts this device is paired with, readable by the extensions. One of them is
+/// selected: the app, its extensions and the hob apps talk to that one only.
 enum StoredPairing {
     private static let hostKey = "host"
+    private static let listKey = "hosts"
 
     static func load() -> (host: URL, credentials: DeviceCredentials)? {
         migrateHost()
@@ -109,15 +111,49 @@ enum StoredPairing {
         AppGroup.defaults.url(forKey: hostKey)
     }
 
-    static func save(host: URL, credentials: DeviceCredentials) throws {
+    /// Every saved host, in the order they were added. A version before the list had only
+    /// the selected one.
+    static var hosts: [URL] {
+        migrateHost()
+        var hosts = (AppGroup.defaults.stringArray(forKey: listKey) ?? []).compactMap { URL(string: $0) }
+        if let host, !hosts.contains(host) { hosts.insert(host, at: 0) }
+        return hosts
+    }
+
+    /// Saves the host's credentials and lists it. The selection stays as it is.
+    static func add(host: URL, credentials: DeviceCredentials) throws {
+        let hosts = hosts
         try Keychain.save(credentials, for: host)
+        if !hosts.contains(host) { store(hosts + [host]) }
+    }
+
+    static func save(host: URL, credentials: DeviceCredentials) throws {
+        try add(host: host, credentials: credentials)
         AppGroup.defaults.set(host, forKey: hostKey)
     }
 
+    /// Selects a saved host and returns its credentials, or nil when it has none.
+    static func select(_ host: URL) -> DeviceCredentials? {
+        guard hosts.contains(host), let credentials = Keychain.load(for: host) else { return nil }
+        // Written out before the selection moves away from a host only the selection named.
+        store(hosts)
+        AppGroup.defaults.set(host, forKey: hostKey)
+        return credentials
+    }
+
+    /// Forgets the selected host. The others stay, none of them selected.
     static func remove() {
-        if let host = AppGroup.defaults.url(forKey: hostKey) { Keychain.delete(for: host) }
+        let hosts = hosts
+        if let host = AppGroup.defaults.url(forKey: hostKey) {
+            Keychain.delete(for: host)
+            store(hosts.filter { $0 != host })
+        }
         AppGroup.defaults.removeObject(forKey: hostKey)
         UserDefaults.standard.removeObject(forKey: hostKey)
+    }
+
+    private static func store(_ hosts: [URL]) {
+        AppGroup.defaults.set(hosts.map(\.absoluteString), forKey: listKey)
     }
 
     /// Earlier versions kept the host in the app's own defaults.

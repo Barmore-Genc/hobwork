@@ -76,6 +76,10 @@ struct MainView: View {
                 Button("OK") {}
             }
             .signOutQuestion($model.confirmingSignOut, model: model)
+            // With another host to fall back on, there is no pairing screen to say it on.
+            .alert(model.notice ?? "", isPresented: noticeShown) {
+                Button("OK") {}
+            }
         #endif
     }
 
@@ -109,6 +113,10 @@ struct MainView: View {
     #if os(iOS)
         private var sheet: Binding<AppModel.Sheet?> {
             Binding(get: { model.sheet }, set: { model.sheet = $0 })
+        }
+
+        private var noticeShown: Binding<Bool> {
+            Binding(get: { model.pairing != nil && model.notice != nil }, set: { if !$0 { model.notice = nil } })
         }
 
         private var nfcNoticeShown: Binding<Bool> {

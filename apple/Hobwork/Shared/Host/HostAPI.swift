@@ -1,6 +1,12 @@
 import Foundation
 
 enum HostURL {
+    /// The address as a person reads it, without the `https://` every host has.
+    static func name(_ host: URL) -> String {
+        let address = host.absoluteString
+        return address.hasPrefix("https://") ? String(address.dropFirst(8)) : address
+    }
+
     enum Invalid: Error, Equatable, LocalizedError {
         case malformed
         case insecure

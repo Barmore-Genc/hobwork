@@ -2,6 +2,8 @@
 
 SwiftUI app for iOS 26 and macOS 26 (`dev.bgenc.hobwork`). It pairs with a Hobwork host, shows the web UI and hob apps in a web view, keeps the device WebSocket open, shows notifications from hobs and runs their device commands: alarms and timers, Focus, NFC tags and Health on iOS, Focus on macOS. The protocol is in "Device protocol" in `docs/architecture.md`.
 
+**More than one host.** Settings, Host, Add Host signs in to another host and keeps the first. One host is selected at a time: notifications, widgets, hob apps and the web view use it, and alerts from the others wait in their Activity logs. Switching back needs no new sign-in. Sign Out removes the selected host only.
+
 Needs Xcode 26 or newer, [XcodeGen](https://github.com/yonaskolb/XcodeGen) and [just](https://github.com/casey/just).
 
 ## Project

@@ -10,6 +10,9 @@ enum ReleaseNotes {
     }
 
     static let entries = [
+        Entry(title: "January 2027", notes: [
+            "Add another host in Settings and switch between hosts without signing in again.",
+        ]),
         Entry(title: "December 2026", notes: [
             "Widgets keep the last content, with its time, while your host can't be reached.",
             "A link opened before you connect is opened once you do.",

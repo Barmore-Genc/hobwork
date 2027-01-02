@@ -6,6 +6,7 @@
 import Foundation
 import Network
 import Observation
+import UserNotifications
 
 @MainActor
 @Observable
@@ -16,6 +17,8 @@ final class AppModel {
     }
 
     private(set) var pairing: Pairing?
+    /// Every saved host. `pairing` is the selected one.
+    private(set) var hosts: [URL] = []
     private(set) var connection: DeviceConnection?
     private(set) var capabilities = CapabilityStatus()
     /// Shown on the pairing screen, for example after the host removed this device.
@@ -130,6 +133,7 @@ final class AppModel {
             web.hidesWebHeader = true
             activityWeb.hidesWebHeader = true
         #endif
+        hosts = StoredPairing.hosts
         if let stored = StoredPairing.load() {
             activate(Pairing(host: stored.host, credentials: stored.credentials))
         }
@@ -241,8 +245,17 @@ final class AppModel {
         pairing.map { HostAPI(host: $0.host, token: $0.credentials.token) }
     }
 
-    func completePairing(host: URL, exchange: PairingExchange) throws {
+    func completePairing(host: URL, exchange: PairingExchange) async throws {
+        if let current = pairing?.host, current != host {
+            try StoredPairing.add(host: host, credentials: exchange.credentials)
+            hosts = StoredPairing.hosts
+            notice = nil
+            push.hostKeysChanged(host: host, keys: exchange.push)
+            await switchHost(to: host)
+            return
+        }
         try StoredPairing.save(host: host, credentials: exchange.credentials)
+        hosts = StoredPairing.hosts
         notice = nil
         push.hostKeysChanged(host: host, keys: exchange.push)
         activate(Pairing(host: host, credentials: exchange.credentials))
@@ -258,8 +271,9 @@ final class AppModel {
 
     static let stillListedNotice = "This device is still listed on your host. Remove it there."
 
-    /// Removes the device from the host and forgets the host: the device token, the web
-    /// view's session and queued events. Local state goes even when the host can't be reached.
+    /// Removes the device from the selected host and forgets it: the device token, the web
+    /// view's session and queued events. Local state goes even when the host can't be
+    /// reached. Another saved host is selected next.
     func signOut(notice: String? = nil) async {
         var stillListed = false
         if notice == nil, let api {
@@ -271,26 +285,80 @@ final class AppModel {
                 stillListed = true
             }
         }
+        let left = pairing?.host
+        disconnect()
+        StoredPairing.remove()
+        hosts = StoredPairing.hosts
+        events.removeAll()
+        pairing = nil
+        self.notice = stillListed ? Self.stillListedNotice : notice
+        await clearLocalState(keepWebData: false)
+        for host in hosts where host != left {
+            guard let credentials = StoredPairing.select(host) else { continue }
+            HostStash.swap(from: nil, to: host)
+            events.reload()
+            #if os(iOS)
+                swapHealthSharing(from: nil, to: host)
+            #endif
+            activate(Pairing(host: host, credentials: credentials))
+            break
+        }
+    }
+
+    /// Selects another saved host. Nothing is removed from either host, and what waits for
+    /// the one left behind is kept for the way back.
+    func switchHost(to host: URL) async {
+        guard !switching, let old = pairing?.host, old != host, hosts.contains(host) else { return }
+        switching = true
+        defer { switching = false }
+        disconnect()
+        // While the old host is still the selected one, so it hears its cards ended.
+        #if os(iOS)
+            await liveActivitySystem.endAll()
+        #endif
+        guard let credentials = StoredPairing.select(host) else {
+            notice = "This device has no sign-in for \(HostURL.name(host)) any more. Add the host again."
+            if let pairing { activate(pairing) }
+            return
+        }
+        HostStash.swap(from: old, to: host)
+        events.reload()
+        #if os(iOS)
+            swapHealthSharing(from: old, to: host)
+        #endif
+        let next = Pairing(host: host, credentials: credentials)
+        pairing = next
+        notice = nil
+        // Tapping one would open its page on the new host.
+        UNUserNotificationCenter.current().removeAllDeliveredNotifications()
+        await clearLocalState(keepWebData: true)
+        activate(next)
+    }
+
+    @ObservationIgnored private var switching = false
+
+    /// Ends the socket and the pushes of the selected host.
+    private func disconnect() {
         connection?.stop()
         connection = nil
         if let host = pairing?.host { push.forget(host: host) }
-        StoredPairing.remove()
+    }
+
+    /// What the selected host left on this device outside the Keychain. Web storage is per
+    /// host, so switching keeps it.
+    private func clearLocalState(keepWebData: Bool) async {
         notifier.opened()
         owner = nil
-        events.removeAll()
+        HobSender.clearIcons()
         #if os(iOS)
             homeKitCommands.removeAll()
-        #endif
-        pairing = nil
-        self.notice = stillListed ? Self.stillListedNotice : notice
-        #if os(iOS)
             hobs.clear()
             keys.clear()
             hobPath = []
-            tab = .hobs
-            await activityWeb.reset()
+            if !keepWebData { tab = .hobs }
+            await activityWeb.reset(keepData: keepWebData)
         #endif
-        await web.reset()
+        await web.reset(keepData: keepWebData)
         // After the pages are gone, so none can put an item back.
         #if os(iOS)
             _ = await SpotlightPages.shared.signedIn(to: nil).result
@@ -299,6 +367,22 @@ final class AppModel {
             reloadWidgets()
         #endif
     }
+
+    #if os(iOS)
+        /// Health was turned on for one host, so another gets nothing until it is turned on
+        /// there too.
+        private func swapHealthSharing(from old: URL?, to new: URL) {
+            let defaults = UserDefaults.standard
+            if let old, let data = try? JSONEncoder().encode(HealthSharing.file.read()) {
+                defaults.set(data, forKey: HostStash.name("healthSharing", old))
+            }
+            let key = HostStash.name("healthSharing", new)
+            let sharing = defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(HealthSharing.self, from: $0) }
+            defaults.removeObject(forKey: key)
+            HealthSharing.file.update { $0 = sharing ?? HealthSharing() }
+            health.start()
+        }
+    #endif
 
     func sceneBecameActive() {
         guard pairing != nil else { return }
@@ -360,7 +444,7 @@ final class AppModel {
         do {
             try await api.updatePush(grant)
         } catch HostError.unauthorized {
-            await revoked()
+            await revoked(by: host)
             return
         } catch {
             // The next hello carries the grant.
@@ -379,13 +463,13 @@ final class AppModel {
             return
         }
         // iOS gives work in the background only a few seconds, too short to open a socket.
-        guard let api else { return }
+        guard let api, let host = pairing?.host else { return }
         do {
             try await api.send(event)
         } catch HostError.unauthorized {
-            await revoked()
+            await revoked(by: host)
         } catch {
-            events.append(event)
+            if pairing?.host == host { events.append(event) } else if hosts.contains(host) { events.keep(event, for: host) }
         }
     }
 
@@ -565,7 +649,7 @@ final class AppModel {
             queue: events,
             runner: runner
         )
-        connection.onUnauthorized = { [weak self] in Task { await self?.revoked() } }
+        connection.onUnauthorized = { [weak self] in Task { await self?.revoked(by: pairing.host) } }
         connection.isRemoved = {
             do {
                 _ = try await api.describeSelf()
@@ -584,14 +668,14 @@ final class AppModel {
         web.configure(
             host: pairing.host,
             requestWebSession: { returnTo in try await api.webSession(returnTo: returnTo) },
-            onUnauthorized: { [weak self] in Task { await self?.revoked() } }
+            onUnauthorized: { [weak self] in Task { await self?.revoked(by: pairing.host) } }
         )
         #if os(iOS)
             activityWeb.configure(
                 host: pairing.host,
                 home: "/activity",
                 requestWebSession: { returnTo in try await api.webSession(returnTo: returnTo) },
-                onUnauthorized: { [weak self] in Task { await self?.revoked() } }
+                onUnauthorized: { [weak self] in Task { await self?.revoked(by: pairing.host) } }
             )
         #endif
         Task {
@@ -721,9 +805,11 @@ final class AppModel {
         )
     }
 
-    private func revoked() async {
-        guard let host = pairing?.host.host() else { return }
-        await signOut(notice: "This device was removed from \(host). Connect again to keep using it.")
+    /// A late answer from a host that is no longer selected changes nothing; it is asked
+    /// again when selected.
+    private func revoked(by host: URL) async {
+        guard pairing?.host == host else { return }
+        await signOut(notice: "This device was removed from \(HostURL.name(host)). Connect again to keep using it.")
     }
 
     private func handle(_ response: Notifier.Response) async {

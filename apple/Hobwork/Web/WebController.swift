@@ -532,8 +532,9 @@ final class WebController: NSObject {
         Task { await checkSession(at: url) }
     }
 
-    /// Clears cookies and storage, for signing out.
-    func reset() async {
+    /// Leaves the host's pages. Signing out also clears cookies and storage; switching
+    /// hosts keeps them, since each host has its own.
+    func reset(keepData: Bool = false) async {
         dialogs.cancelAll()
         downloads.removeAll()
         hasLoaded = false
@@ -546,6 +547,7 @@ final class WebController: NSObject {
         onUnauthorized = nil
         webView.stopLoading()
         emptyPage = webView.loadHTMLString("", baseURL: nil)
+        if keepData { return }
         let store = webView.configuration.websiteDataStore
         await store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast)
     }

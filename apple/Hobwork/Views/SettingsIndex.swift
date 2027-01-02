@@ -68,7 +68,7 @@ enum SettingsItem: CaseIterable {
         case .faceID: ["face", "lock", "biometric", "passcode", "privacy"]
         case .hobPermissions: ["camera", "clipboard", "allow", "ask", "permission"]
         case .permissions: ["camera", "photos", "microphone", "location", "face id", "live activities", "background", "allow", "settings"]
-        case .connection: ["host", "address", "device name", "reconnect", "server"]
+        case .connection: ["host", "address", "device name", "reconnect", "server", "add host", "switch"]
         case .keys: ["key", "token", "secret", "api"]
         case .siri: ["shortcuts", "voice", "open a hob"]
         case .support: ["help", "contact", "email"]

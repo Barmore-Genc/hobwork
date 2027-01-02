@@ -239,6 +239,7 @@ final class HobAppModel {
         Task { await web.retryIfBlank() }
         if web.loadError != nil { web.refresh() }
         migrateAlarms()
+        AlarmsCapability(scheduler: alarms).prune()
         if pairing != nil {
             Task {
                 await pushSetup.retry()
@@ -313,6 +314,7 @@ final class HobAppModel {
     /// Reports this hob's alarms: rings from AlarmKit's updates, Stop and repeat only from
     /// their buttons' intents, which iOS runs in this app even when it was closed.
     private func watchAlarms() {
+        AlarmEventHook.canceled = { AlarmsCapability.forget($0) }
         AlarmEventHook.report = { [weak self] kind, id in await self?.alarmEvents.answered(kind, id: id) }
         Task { [weak self] in
             for await alarms in AlarmManager.shared.alarmUpdates {

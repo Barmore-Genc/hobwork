@@ -36,10 +36,12 @@
             if method != "list", let id = try args.string("id") {
                 let owner = capability.record(id)?.hob
                 // Saying it was canceled would be wrong: another app's alarm still rings.
-                if method == "cancel", owner == nil, capability.isElsewhere(id, hob: hob) {
+                // This app's own live copy of an alarm is canceled, record or not.
+                let unrecorded = owner == nil && capability.isLive(id)
+                if method == "cancel", owner == nil, !unrecorded, capability.isElsewhere(id, hob: hob) {
                     throw BridgeError.failed(AlarmsCapability.setElsewhere.message, reason: AlarmsCapability.setElsewhere.code)
                 }
-                if method == "cancel", owner != hob { return .null }
+                if method == "cancel", owner != hob, !unrecorded { return .null }
                 if method == "reschedule", owner != hob {
                     throw BridgeError.failed("This hob has no timer with this ID", reason: "unknown_alarm")
                 }

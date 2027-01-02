@@ -165,7 +165,7 @@ struct AskAgainTests {
             json(#"{"id":"\#(id)","title":"Dryer","seconds":\#(seconds),"hob":"spools"}"#)
         }
 
-        @Test func takesItsOwnRunningAlarmOutOfTheSharedFile() async throws {
+        @Test func copiesItsOwnRunningAlarmFromTheSharedFile() async throws {
             scheduler.states = [uuid: .countdown]
             shared.update { $0 = [AlarmRecord(id: id, title: "Dryer", seconds: 60, hob: "spools")] }
             let other = AlarmRecord(id: UUID().uuidString, title: "Theirs", seconds: 60, hob: "spools")
@@ -173,7 +173,7 @@ struct AskAgainTests {
             spools(scheduler).migrate(hob: "spools", from: shared)
             #expect(spoolsFile.read().map(\.title) == ["Dryer"])
             #expect(spoolsFile.read().first?.app == "hob:spools")
-            #expect(shared.read().map(\.title) == ["Theirs"])
+            #expect(shared.read().map(\.title) == ["Dryer", "Theirs"])
         }
 
         @Test func anotherAppListingKeepsTheRecord() async throws {
@@ -193,6 +193,66 @@ struct AskAgainTests {
                 try await hobwork(theirs).handle(method: "cancel", args: json(#"{"id":"\#(id)","hob":"spools"}"#))
             }
             #expect(theirs.scheduled.isEmpty)
+        }
+
+        @Test func eachAppCancelsItsOwnCopyWhenBothHaveTheAlarm() async throws {
+            let theirs = FakeAlarmScheduler()
+            theirs.states = [uuid: .countdown]
+            scheduler.states = [uuid: .countdown]
+            shared.update { $0 = [AlarmRecord(id: id, title: "Dryer", seconds: 7200, hob: "spools")] }
+            spools(scheduler).migrate(hob: "spools", from: shared)
+            let cancel = json(#"{"id":"\#(id)","hob":"spools"}"#)
+            _ = try await hobwork(theirs).handle(method: "cancel", args: cancel)
+            #expect(theirs.cancelled == [uuid])
+            _ = try await spools(scheduler).handle(method: "cancel", args: cancel)
+            #expect(scheduler.cancelled == [uuid])
+        }
+
+        @Test func cancelsItsOwnAlarmWhoseRecordIsGone() async throws {
+            let theirs = FakeAlarmScheduler()
+            theirs.states = [uuid: .countdown]
+            spoolsFile.update { $0 = [record(app: "hob:spools")] }
+            _ = try await hobwork(theirs).handle(method: "cancel", args: json(#"{"id":"\#(id)","hob":"spools"}"#))
+            #expect(theirs.cancelled == [uuid])
+        }
+
+        @Test func anAlarmFromBeforeIsClaimedSoItIsNotSetTwice() async throws {
+            let theirs = FakeAlarmScheduler()
+            theirs.states = [uuid: .countdown]
+            shared.update { $0 = [record(app: nil)] }
+            hobwork(theirs).claim()
+            // From before records said when they were set, so the time cannot be compared.
+            await #expect(throws: CallError.self) { try await spools(scheduler).handle(method: "timer", args: timer(7200)) }
+            #expect(scheduler.scheduled.isEmpty)
+        }
+
+        @Test func anAlarmCanceledOnItsCardCanBeSetElsewhere() async throws {
+            _ = try await spools(scheduler).handle(method: "timer", args: timer(7200))
+            scheduler.states = [:]
+            AlarmsCapability.forget(uuid, in: spoolsFile)
+            let theirs = FakeAlarmScheduler()
+            _ = try await hobwork(theirs).handle(method: "timer", args: timer(7200))
+            #expect(theirs.scheduled.count == 1)
+        }
+
+        @Test func comingToTheFrontDropsAlarmsThatAreGone() async throws {
+            _ = try await spools(scheduler).handle(method: "timer", args: timer(7200))
+            let waiting = AlarmRecord(id: UUID().uuidString, title: "Old", seconds: 60, hob: "spools")
+            shared.update { $0 = [waiting] }
+            spools(scheduler).prune()
+            #expect(spoolsFile.read().count == 1)
+            scheduler.states = [:]
+            spools(scheduler).prune()
+            #expect(spoolsFile.read().isEmpty)
+            // A record with no app can be a hob app's, which the Hobwork app leaves.
+            hobwork(FakeAlarmScheduler()).prune()
+            #expect(shared.read() == [waiting])
+        }
+
+        func record(app: String?) -> AlarmRecord {
+            var record = AlarmRecord(id: id, title: "Dryer", seconds: 7200, hob: "spools")
+            record.app = app
+            return record
         }
 
         @Test func aStopIsReportedForAnAlarmStillInTheSharedFile() async {

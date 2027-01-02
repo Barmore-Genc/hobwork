@@ -29,7 +29,9 @@ struct AlarmControlIntent: LiveActivityIntent {
         switch action {
         case .pause: try manager.pause(id: id)
         case .resume: try manager.resume(id: id)
-        case .cancel: try manager.cancel(id: id)
+        case .cancel:
+            try manager.cancel(id: id)
+            AlarmEventHook.canceled?(id)
         case .stop:
             try manager.stop(id: id)
             await AlarmEventHook.report?(.stopped, id)

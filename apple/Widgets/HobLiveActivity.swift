@@ -344,12 +344,12 @@ struct HobActivityButton: View {
 
     @ViewBuilder private func control(_ button: HobworkActivityAttributes.ContentState.Action, second: Bool) -> some View {
         if button.opensApp == true {
-            Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open, second: second)) {
+            Button(intent: LiveActivityOpenButtonIntent(id: attributes.id, hob: attributes.hob, path: state.open, second: second, button: button.id)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
             .buttonStyle(ActivityButtonStyle(tint: tint, filled: !second))
         } else {
-            Button(intent: LiveActivityButtonIntent(id: attributes.id, second: second)) {
+            Button(intent: LiveActivityButtonIntent(id: attributes.id, second: second, button: button.id)) {
                 Text(button.title).frame(maxWidth: .infinity)
             }
             .buttonStyle(ActivityButtonStyle(tint: tint, filled: !second))

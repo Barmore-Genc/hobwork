@@ -128,7 +128,7 @@ const dryerState = {
   swatches: ['#1E5BD7', '#5B5E63'],
   endsAt: Date.parse(ENDS) / 1000,
   startedAt: Date.parse('2026-10-09T10:00:00Z') / 1000,
-  button: { title: '+2 h' },
+  button: { title: '+2 h', id: expect.any(String) as unknown as string },
   open: '/dry',
 }
 
@@ -387,6 +387,27 @@ test('the button runs its route as the person who tapped it', async () => {
   ])
 })
 
+test('a press sent twice, made long ago or on a button that has changed does not run', async () => {
+  const { device, id } = await startedByPush()
+  const button = () => (pushes('kaan-iphone').at(-1)!.plaintext.hobwork.liveActivity as { state: { button: { id: string } } }).state.button.id
+  const press = (data: Record<string, unknown>) => devices.handleEvent(device.id, { capability: 'liveActivities', name: 'action', data: { id, ...data } })
+  const first = { press: '6a1d3b3e-8a55-4f4c-9d6f-0a2f5b0c7e11', at: clock / 1000, button: button() }
+  await press(first)
+  await press(first)
+  expect(routed).toHaveLength(1)
+
+  await press({ press: '7a1d3b3e-8a55-4f4c-9d6f-0a2f5b0c7e12', at: clock / 1000 - 13 * 60 * 60, button: button() })
+  expect(routed).toHaveLength(1)
+
+  await devices.liveActivities.update('filament', 'dryer', { button: { title: 'Done', route: '/dryer/stop' } }, 'all')
+  await press({ press: '8a1d3b3e-8a55-4f4c-9d6f-0a2f5b0c7e13', at: clock / 1000, button: first.button })
+  expect(routed).toHaveLength(1)
+
+  // An app from before sends none of this.
+  await press({})
+  expect(routed).toHaveLength(2)
+})
+
 test('a second button runs its own route, and a flag that is not true or false is refused', async () => {
   const device = pair('kaan-iphone')
   await devices.liveActivities.startOnDevice('filament', 'kaan-iphone', {
@@ -504,7 +525,7 @@ test('the size check matches the payload the relay builds', async () => {
       staleDate: Number(body.staleDate),
       relevanceScore: 50,
       expiresAt: 0,
-      payload: { hob: 'filament', id, state: dryerState },
+      payload: { hob: 'filament', id, state: (pushes('kaan-iphone')[0]!.plaintext.hobwork.liveActivity as { state: typeof dryerState }).state },
     },
     clock,
     'grant-kaan-iphone',

@@ -139,6 +139,7 @@ final class AppModel {
         }
         #if os(iOS)
             health.start()
+            AlarmsCapability(scheduler: alarms).claim()
             watchAlarms()
             LiveActivityEvents.send = { [weak self] event in await self?.send(event) }
             web.onLink = { [weak self] in self?.showHobPage() }
@@ -388,6 +389,7 @@ final class AppModel {
         guard pairing != nil else { return }
         #if os(iOS)
             homeKitCommands.sceneBecameActive()
+            AlarmsCapability(scheduler: alarms).prune()
             Task { await liveActivitySystem.refresh() }
             if scanWhenActive {
                 scanWhenActive = false
@@ -599,6 +601,7 @@ final class AppModel {
         /// Reports hobs' alarms: rings from AlarmKit's updates while the app runs, Stop and
         /// repeat only from their buttons.
         private func watchAlarms() {
+            AlarmEventHook.canceled = { AlarmsCapability.forget($0) }
             AlarmEventHook.report = { [weak self] kind, id in await self?.alarmEvents.answered(kind, id: id) }
             Task { [weak self] in
                 for await alarms in AlarmManager.shared.alarmUpdates {

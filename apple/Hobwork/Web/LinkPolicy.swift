@@ -59,6 +59,11 @@ struct LinkPolicy: Sendable {
         url.host?.lowercased() == host.host?.lowercased() && url.path == "/login"
     }
 
+    /// The sign-in page, or the one-time link that signs this device's web view in.
+    func isSignInStep(_ url: URL) -> Bool {
+        url.host?.lowercased() == host.host?.lowercased() && ["/login", "/auth/device"].contains(url.path)
+    }
+
     /// Where to go after signing in, when `url` is the sign-in page. A used or expired
     /// sign-in link lands there without a destination, so that falls back to where the
     /// link was headed.

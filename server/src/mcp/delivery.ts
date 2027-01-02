@@ -4,6 +4,7 @@ import * as z from 'zod'
 import type { Agent } from '../agents.ts'
 import type { Delivery, MergeResult } from '../delivery.ts'
 import type { Host } from '../host.ts'
+import { getMergeEntry, latestMergeOf, mergesAhead, type MergeQueueEntry } from '../merge-queue.ts'
 import { getRun, latestRun, type PipelineRun } from '../pipeline/runner.ts'
 import { DEFAULT_BRANCH, ProjectError, requireProject } from '../projects.ts'
 import { listVersions } from '../versions.ts'
@@ -70,11 +71,32 @@ export function formatMerge(branch: string, result: MergeResult): CallToolResult
   return text(lines.join('\n'), result.deployError !== undefined)
 }
 
+// Where a merge stands, from its queue entry.
+export function formatMergeState(host: Host, entry: MergeQueueEntry): CallToolResult {
+  const name = `Merge ${entry.id} of ${entry.project}/${entry.branch}`
+  const ask = `merge_status with hob "${entry.project}" and merge_id ${entry.id}`
+  const noRepeat = `It runs by itself, so do not call merge again. Check it in a few minutes with ${ask}.`
+  if (entry.status === 'queued') {
+    const ahead = mergesAhead(host, entry)
+    const place = ahead === 0 ? 'next in line' : `${ahead} ${ahead === 1 ? 'merge' : 'merges'} ahead of it`
+    return text([`${name} is not finished: it is waiting in the merge queue, ${place}.`, entry.message, noRepeat].filter(Boolean).join('\n'))
+  }
+  if (entry.status === 'running') {
+    const doing = entry.phase === 'landing' ? `passed its pipeline and is landing on ${DEFAULT_BRANCH}` : 'is running now'
+    return text(`${name} is not finished: it ${doing}.\n${noRepeat}`)
+  }
+  if (entry.status === 'merged') {
+    return text(`${name} merged. ${entry.message}.\nFor more work, start a new branch from the latest ${DEFAULT_BRANCH}.`)
+  }
+  const details = entry.pipelineRunId === null ? '' : `\nThe step output is in pipeline_status with run_id ${entry.pipelineRunId}.`
+  return text(`${name} did not merge: ${DEFAULT_BRANCH} was not changed by it unless the message says otherwise.\n${entry.message}${details}`, true)
+}
+
 export function registerDeliveryTools(server: McpServer, { host, delivery, agent }: { host: Host; delivery: Delivery; agent: Agent }) {
   server.registerTool(
     'merge',
     {
-      description: `Merge a branch into ${DEFAULT_BRANCH} and deploy it. The branch is normally one you pushed from a local clone (pushing a new branch creates it). Only committed changes are merged, so commit and push first. The branch's changes are squashed and rebased onto the current ${DEFAULT_BRANCH}, then the pipeline runs in the version's build sandbox (a fresh Gondolin VM for runtime "vm", or a rootless Podman builder container for "container"/"wasm"): validate hobwork.json, install dependencies, typecheck, lint, test, build, migration dry run. If every step passes, the change lands on ${DEFAULT_BRANCH} as one commit with the summary as its message, becomes a new version and is deployed. Otherwise ${DEFAULT_BRANCH} is unchanged and the failing step's output is returned. After a successful merge the branch and its workspace are reset to the new ${DEFAULT_BRANCH}, so you can keep working on the same branch. One merge runs at a time on the host, so the call waits while another merge is running, and a merge that finds no room for a build sandbox waits for room instead of failing. If Hobwork restarts during the merge, the call answers that the host is restarting and the merge runs again by itself once Hobwork is back; check the versions list later to see whether it landed. Can take several minutes. Current host docs are at /opt/hobwork/docs in the workspace (skill: /opt/hobwork/docs/SKILL.md; hobwork docs).`,
+      description: `Merge a branch into ${DEFAULT_BRANCH} and deploy it. The branch is normally one you pushed from a local clone (pushing a new branch creates it). Only committed changes are merged, so commit and push first. The branch's changes are squashed and rebased onto the current ${DEFAULT_BRANCH}, then the pipeline runs in the version's build sandbox (a fresh Gondolin VM for runtime "vm", or a rootless Podman builder container for "container"/"wasm"): validate hobwork.json, install dependencies, typecheck, lint, test, build, migration dry run. If every step passes, the change lands on ${DEFAULT_BRANCH} as one commit with the summary as its message, becomes a new version and is deployed. Otherwise ${DEFAULT_BRANCH} is unchanged and the failing step's output is returned. After a successful merge the branch and its workspace are reset to the new ${DEFAULT_BRANCH}, so you can keep working on the same branch. One merge runs at a time on the host, so the others wait in a queue, and a merge that finds no room for a build sandbox waits for room instead of failing. If the merge has not finished within about 45 seconds, the call answers with its merge number and how many are ahead of it; the merge carries on by itself, so do not call merge again, and check it with merge_status. If Hobwork restarts during the merge, the call answers that the host is restarting and the merge runs again by itself once Hobwork is back; check merge_status later to see whether it landed. A merge can take several minutes. Current host docs are at /opt/hobwork/docs in the workspace (skill: /opt/hobwork/docs/SKILL.md; hobwork docs).`,
       inputSchema: {
         hob,
         branch: z.string().describe(`Branch to merge. Must not be ${DEFAULT_BRANCH}`),
@@ -83,8 +105,45 @@ export function registerDeliveryTools(server: McpServer, { host, delivery, agent
           .describe('What the change does and why, for the version list: a short summary line, optionally followed by a blank line and details'),
       },
     },
-    async ({ hob: p, branch, summary }) =>
-      formatMerge(branch, await delivery.merge({ project: p, branch, summary, agent })),
+    async ({ hob: p, branch, summary }) => {
+      let mergeId: number | undefined
+      const merging = delivery.merge({ project: p, branch, summary, agent, onQueued: (entry) => (mergeId = entry.id) })
+      let timer: NodeJS.Timeout | undefined
+      const late = new Promise<undefined>((resolve) => {
+        timer = setTimeout(() => resolve(undefined), delivery.mergeAnswerMs)
+      })
+      try {
+        const result = await Promise.race([merging, late])
+        if (result) return formatMerge(branch, result)
+        const entry = mergeId === undefined ? undefined : getMergeEntry(host, mergeId)
+        // No place in the queue yet means merge() is about to refuse it.
+        return entry ? formatMergeState(host, entry) : formatMerge(branch, await merging)
+      } finally {
+        clearTimeout(timer)
+      }
+    },
+  )
+
+  server.registerTool(
+    'merge_status',
+    {
+      description:
+        'Show where a merge stands: waiting in the merge queue (and how many are ahead), running, merged, or failed and why. Without merge_id, shows the latest merge of the hob, or of a branch if given.',
+      inputSchema: {
+        hob,
+        merge_id: z.number().int().optional().describe('Merge number, as returned by merge'),
+        branch: z.string().optional().describe('Show the latest merge of this branch'),
+      },
+      annotations: { readOnlyHint: true },
+    },
+    async ({ hob: p, merge_id, branch }) => {
+      requireProject(host, p)
+      const entry = merge_id === undefined ? latestMergeOf(host, p, branch) : getMergeEntry(host, merge_id)
+      if (!entry || entry.project !== p) {
+        throw new ProjectError(merge_id === undefined ? `No merges in ${p}${branch ? ` for ${branch}` : ''}` : `Merge ${merge_id} does not exist in ${p}`)
+      }
+      return formatMergeState(host, entry)
+    },
   )
 
   server.registerTool(

@@ -70,6 +70,14 @@ export function activeMergeOf(host: Host, project: string): MergeQueueEntry | un
   return row ? toEntry(row) : undefined
 }
 
+// The newest merge of this hob, or of one of its branches.
+export function latestMergeOf(host: Host, project: string, branch?: string): MergeQueueEntry | undefined {
+  const row = host.db
+    .prepare(`${SELECT_ENTRY} WHERE p.name = ? AND (? IS NULL OR q.branch = ?) ORDER BY q.id DESC LIMIT 1`)
+    .get(project, branch ?? null, branch ?? null)
+  return row ? toEntry(row) : undefined
+}
+
 // The merge running now, if any.
 export function runningMerge(host: Host): MergeQueueEntry | undefined {
   const row = host.db.prepare(`${SELECT_ENTRY} WHERE q.status = 'running' ORDER BY q.id LIMIT 1`).get()

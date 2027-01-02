@@ -20,11 +20,12 @@ let host: ReturnType<typeof createTestHost>
 let server: Server
 let client: Client
 
-async function start(withPipeline: boolean): Promise<void> {
+async function start(withPipeline: boolean, more: Partial<Parameters<typeof createDelivery>[1]> = {}): Promise<void> {
   const workspaces = createWorkspaceManager<ExecWorkspaceVm>(host, { startVm: startHostWorkspaceVm(host) })
   const delivery = createDelivery(host, {
     workspaces,
     pipeline: withPipeline ? { startVm: startHostPipelineVm } : undefined,
+    ...more,
   })
   server = createApp(host, { workspaces, delivery })
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
@@ -105,6 +106,47 @@ test('merges, reports pipeline status, lists versions and restores', async () =>
 
   expect(await ok('restore_version', { ...p, version: 1 })).toMatch(/^Restored version 1 as version 3 \(commit/)
   expect(await fails('read_file', { ...p, branch: 'main', path: 'src/spools.ts' })).toBeTruthy()
+})
+
+test('a merge that takes long answers with its place in the queue and carries on', async () => {
+  const held = Promise.withResolvers<void>()
+  await start(true, {
+    mergeAnswerMs: 20,
+    pipeline: {
+      startVm: async (options) => {
+        await held.promise
+        return startHostPipelineVm(options)
+      },
+    },
+  })
+  for (const branch of ['one', 'two', 'three']) {
+    await ok('create_branch', { ...p, branch })
+    await commitOnBranch(branch, `src/${branch}.ts`, '1\n')
+  }
+
+  const running = await ok('merge', { ...p, branch: 'one', summary: 'One' })
+  expect(running).toContain('Merge 1 of filament/one is not finished: it is running now.')
+  expect(running).toContain('do not call merge again')
+  expect(running).toContain('merge_status with hob "filament" and merge_id 1')
+  expect(await ok('merge', { ...p, branch: 'two', summary: 'Two' })).toContain('waiting in the merge queue, 1 merge ahead of it.')
+  expect(await ok('merge', { ...p, branch: 'three', summary: 'Three' })).toContain('2 merges ahead of it')
+  expect(await ok('merge_status', { ...p, branch: 'two' })).toContain('Merge 2 of filament/two is not finished')
+  expect(await fails('merge', { ...p, branch: 'two', summary: 'Two' })).toContain('merge_status says how it went')
+
+  held.resolve()
+  await vi.waitFor(async () => expect(await ok('merge_status', p)).toContain('Merge 3 of filament/three merged. Version 4 on main.'), { timeout: 20_000 })
+  expect(await ok('merge_status', { ...p, merge_id: 1 })).toContain('Version 2 on main')
+  expect(await fails('merge_status', { ...p, merge_id: 99 })).toContain('Merge 99 does not exist in filament')
+})
+
+test('merge_status says why a merge did not land', async () => {
+  await start(true, { mergeAnswerMs: 1 })
+  await ok('create_branch', { ...p, branch: 'spools' })
+  await commitOnBranch('spools', 'package.json', fakePackageJson({ lint: 'exit 1' }))
+  await ok('merge', { ...p, branch: 'spools', summary: 'Break lint' })
+  await vi.waitFor(async () => expect(await fails('merge_status', p)).toContain('The lint step failed in pipeline run 1'), { timeout: 20_000 })
+  expect(await fails('merge_status', p)).toContain('pipeline_status with run_id 1')
+  expect(await fails('merge_status', { ...p, branch: 'other' })).toContain('No merges in filament for other')
 })
 
 test('merge refuses without a pipeline backend', async () => {

@@ -133,6 +133,7 @@ test('lists tools and sends instructions pointing at AGENTS.md', async () => {
       'list_versions',
       'log',
       'merge',
+      'merge_status',
       'pipeline_status',
       'read_file',
       'request_secret_hosts',
